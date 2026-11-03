@@ -41,3 +41,28 @@ export type ServerMessage =
 	| { type: "toast"; text: string; level: "info" | "warning" | "error" }
 	/** Final import report, posted to open Extractor chats. */
 	| { type: "report"; subject: string; text: string };
+
+/** GET /api/jobs: the latest import with its jobs (jobs panel). */
+export interface JobListEntry {
+	id: string;
+	kind: "document" | "graph";
+	title: string;
+	status: "queued" | "running" | "done" | "failed" | "paused";
+	error: string | null;
+	attempts: number;
+	started_at: string | null;
+	finished_at: string | null;
+}
+
+export interface JobsOverview {
+	state: JobsStateMessage;
+	import?: {
+		id: string;
+		subject: string;
+		status: "queued" | "running" | "done" | "failed";
+		report: string | null;
+		created_at: string;
+		finished_at: string | null;
+	};
+	jobs: JobListEntry[];
+}

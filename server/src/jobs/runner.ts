@@ -15,35 +15,13 @@ import { loadAgent } from "../vault/agents.ts";
 import { renderNotes } from "../vault/knowledge.ts";
 import { notifyQueueChanged, onQueueChanged, takeFinished } from "./signals.ts";
 import { getImport, type ImportRow, type Job, updateJob } from "./store.ts";
+import type { JobsOverview, JobsStateMessage } from "../protocol.ts";
 
 const HOST = os.hostname();
 const JOB_SESSIONS_DIR = path.join(config.sessionsDir, "jobs");
 const LIMIT_RE = /usage.?limit|rate.?limit|limit reached|too many requests|(?<![0-9])429(?![0-9])|quota|exceeded your/i;
 
-export interface JobsState {
-	running: number;
-	queued: number;
-	failed: number;
-	paused: boolean;
-	current?: { id: string; title: string; import_id: string; started_at: string | null };
-}
-
-export interface JobListEntry {
-	id: string;
-	kind: "document" | "graph";
-	title: string;
-	status: Job["status"];
-	error: string | null;
-	attempts: number;
-	started_at: string | null;
-	finished_at: string | null;
-}
-
-export interface JobsOverview {
-	state: JobsState;
-	import?: { id: string; subject: string; status: ImportRow["status"]; report: string | null; created_at: string; finished_at: string | null };
-	jobs: JobListEntry[];
-}
+export type JobsState = JobsStateMessage;
 
 type Listener = {
 	state: (s: JobsState) => void;

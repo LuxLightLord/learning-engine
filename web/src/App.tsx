@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { ImageAttachment } from "../../server/src/protocol.ts";
+import { JobsPanel, jobsBadge } from "./JobsPanel.tsx";
 import { Markdown } from "./Markdown.tsx";
-import { useEngine, type ChatItem, type Part } from "./useEngine.ts";
+import { useEngine, type Attachment, type ChatItem, type Part } from "./useEngine.ts";
 
 function readImage(file: File): Promise<ImageAttachment> {
 	return new Promise((resolve, reject) => {
@@ -44,6 +45,15 @@ function Item({ item }: { item: ChatItem }) {
 							))}
 						</div>
 					)}
+					{item.files.length > 0 && (
+						<div className="chips">
+							{item.files.map((f, i) => (
+								<span key={i} className="chip">
+									📄 {f}
+								</span>
+							))}
+						</div>
+					)}
 					{item.text && <div className="user-text">{item.text}</div>}
 				</div>
 			);
@@ -79,74 +89,111 @@ function Item({ item }: { item: ChatItem }) {
 			);
 		case "notice":
 			return <div className="msg notice">{item.text}</div>;
+		case "report":
+			return (
+				<div className="msg report">
+					<div className="report-title">Importrapport · {item.subject}</div>
+					<Markdown text={item.text} />
+				</div>
+			);
 	}
 }
 
+const isImageFile = (f: File) => f.type.startsWith("image/");
+const isPdfFile = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+
 export function App() {
-	const { items, running, connected, agent, sync, send, abort, newChat } = useEngine();
+	const e = useEngine();
+	const { items, running, connected, agent, agents, sync, send, abort, newChat } = e;
 	const [text, setText] = useState("");
-	const [images, setImages] = useState<ImageAttachment[]>([]);
+	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [dragging, setDragging] = useState(false);
+	const [jobsOpen, setJobsOpen] = useState(false);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const bottom = useRef<HTMLDivElement>(null);
+	const acceptsPdf = agent?.uploads === "material";
 
 	useEffect(() => {
 		bottom.current?.scrollIntoView({ block: "end" });
 	}, [items]);
 
 	const addFiles = async (files: Iterable<File>) => {
-		const imgs = [...files].filter((f) => f.type.startsWith("image/"));
-		const read = await Promise.all(imgs.map(readImage));
-		if (read.length) setImages((cur) => [...cur, ...read]);
+		const list = [...files];
+		const imgs = list.filter(isImageFile);
+		const pdfs = acceptsPdf ? list.filter((f) => !isImageFile(f) && isPdfFile(f)) : [];
+		const read = await Promise.all(imgs.map(async (file) => ({ file, image: await readImage(file) })));
+		const next: Attachment[] = [...read, ...pdfs.map((file) => ({ file }))];
+		if (next.length) setAttachments((cur) => [...cur, ...next]);
 	};
 
 	const submit = () => {
 		if (running || !connected) return;
-		if (!text.trim() && images.length === 0) return;
-		send(text.trim(), images);
+		if (!text.trim() && attachments.length === 0) return;
+		void send(text.trim(), attachments);
 		setText("");
-		setImages([]);
+		setAttachments([]);
 	};
 
-	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-		if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-			e.preventDefault();
+	const onKeyDown = (ev: KeyboardEvent<HTMLTextAreaElement>) => {
+		if (ev.key === "Enter" && !ev.shiftKey && !ev.nativeEvent.isComposing) {
+			ev.preventDefault();
 			submit();
 		}
 	};
 
-	const onPaste = (e: ClipboardEvent) => {
-		const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+	const onPaste = (ev: ClipboardEvent) => {
+		const files = [...ev.clipboardData.files].filter((f) => isImageFile(f) || (acceptsPdf && isPdfFile(f)));
 		if (files.length) {
-			e.preventDefault();
+			ev.preventDefault();
 			void addFiles(files);
 		}
 	};
 
-	const onDrop = (e: DragEvent) => {
-		e.preventDefault();
+	const onDrop = (ev: DragEvent) => {
+		ev.preventDefault();
 		setDragging(false);
-		void addFiles(e.dataTransfer.files);
+		void addFiles(ev.dataTransfer.files);
 	};
+
+	const pickerOptions = agent && !agents.includes(agent.agent) ? [agent.agent, ...agents] : agents;
 
 	return (
 		<div
 			className={`app ${dragging ? "dragging" : ""}`}
-			onDragOver={(e) => {
-				e.preventDefault();
+			onDragOver={(ev) => {
+				ev.preventDefault();
 				setDragging(true);
 			}}
-			onDragLeave={(e) => {
-				if (e.currentTarget === e.target) setDragging(false);
+			onDragLeave={(ev) => {
+				if (ev.currentTarget === ev.target) setDragging(false);
 			}}
 			onDrop={onDrop}
 		>
 			<header>
 				<div className="agent">
-					<strong>{agent?.agent ?? "…"}</strong>
-					{agent && <span className="model">{agent.model} · {agent.thinking}</span>}
+					<select
+						value={agent?.agent ?? ""}
+						onChange={(ev) => e.switchAgent(ev.target.value)}
+						disabled={!connected || running}
+						title="Agent (byte startar en ny chatt)"
+					>
+						{!agent && <option value="">…</option>}
+						{pickerOptions.map((a) => (
+							<option key={a} value={a}>
+								{a}
+							</option>
+						))}
+					</select>
+					{agent && (
+						<span className="model">
+							{agent.model} · {agent.thinking}
+						</span>
+					)}
 					{!connected && <span className="offline">disconnected</span>}
 				</div>
+				<button className={`jobs-badge ${e.jobs.failed ? "has-failed" : ""}`} onClick={() => setJobsOpen(true)} title="Jobb">
+					{jobsBadge(e.jobs)}
+				</button>
 				<div className={`sync sync-${sync.state}`} title={sync.message ?? ""}>
 					● {SYNC_LABEL[sync.state]}
 				</div>
@@ -166,12 +213,12 @@ export function App() {
 			</main>
 
 			<footer>
-				{images.length > 0 && (
+				{attachments.length > 0 && (
 					<div className="thumbs pending">
-						{images.map((img, i) => (
+						{attachments.map((a, i) => (
 							<div key={i} className="thumb">
-								<img src={imgSrc(img)} alt="" />
-								<button onClick={() => setImages((cur) => cur.filter((_, j) => j !== i))} title="Remove">
+								{a.image ? <img src={imgSrc(a.image)} alt="" /> : <span className="chip">📄 {a.file.name}</span>}
+								<button onClick={() => setAttachments((cur) => cur.filter((_, j) => j !== i))} title="Remove">
 									×
 								</button>
 							</div>
@@ -179,23 +226,23 @@ export function App() {
 					</div>
 				)}
 				<div className="composer">
-					<button onClick={() => fileInput.current?.click()} title="Attach image">
+					<button onClick={() => fileInput.current?.click()} title={acceptsPdf ? "Bifoga bilder eller PDF" : "Attach image"}>
 						📎
 					</button>
 					<input
 						ref={fileInput}
 						type="file"
-						accept="image/*"
+						accept={acceptsPdf ? "image/*,application/pdf,.pdf" : "image/*"}
 						multiple
 						hidden
-						onChange={(e) => {
-							if (e.target.files) void addFiles(e.target.files);
-							e.target.value = "";
+						onChange={(ev) => {
+							if (ev.target.files) void addFiles(ev.target.files);
+							ev.target.value = "";
 						}}
 					/>
 					<textarea
 						value={text}
-						onChange={(e) => setText(e.target.value)}
+						onChange={(ev) => setText(ev.target.value)}
 						onKeyDown={onKeyDown}
 						onPaste={onPaste}
 						placeholder="Message (Enter to send, Shift+Enter for newline, paste or drop images)"
@@ -212,6 +259,25 @@ export function App() {
 					)}
 				</div>
 			</footer>
+
+			{jobsOpen && (
+				<JobsPanel
+					state={e.jobs}
+					version={e.jobsVersion}
+					onStart={e.jobsStart}
+					onPause={e.jobsPause}
+					onRetry={e.jobRetry}
+					onClose={() => setJobsOpen(false)}
+				/>
+			)}
+
+			<div className="toasts">
+				{e.toasts.map((t) => (
+					<div key={t.id} className={`toast toast-${t.level}`} onClick={() => e.dismissToast(t.id)}>
+						{t.text}
+					</div>
+				))}
+			</div>
 		</div>
 	);
 }
