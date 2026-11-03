@@ -2,6 +2,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { CANVAS_TOOLS } from "../canvas/tools.ts";
 import { listTestRecords, saveTestRecord } from "./test.ts";
 import { fetchWebpage } from "./web.ts";
+import { readDocument } from "../documents/tools.ts";
 
 /** Per-session context for tools (e.g. which background job the session runs). */
 export interface ToolContext {
@@ -27,7 +28,7 @@ export function registerToolFactory(name: string, build: (ctx: ToolContext) => A
 	entries.push({ name, build });
 }
 
-registerTools([saveTestRecord, listTestRecords, fetchWebpage, ...CANVAS_TOOLS]);
+registerTools([saveTestRecord, listTestRecords, fetchWebpage, ...CANVAS_TOOLS, readDocument]);
 
 /** Built-in pi tools that may be named in agent frontmatter (they run with cwd = vault). */
 export const BUILTIN_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls", "powershell"] as const;
