@@ -63,10 +63,11 @@ export function buildNoteIndex(): void {
 	console.log(`[knowledge] note index: ${index.size} notes`);
 }
 
-/** Current path of a note by id (rescans once if the indexed file is gone). */
+/** Current path of a note by id (rescans once if the indexed file is gone, e.g. moved in Obsidian). */
 function locate(id: string): string | undefined {
 	const rel = index.get(id);
-	if (rel && existsSync(vaultAbs(rel))) return rel;
+	if (!rel) return undefined; // the index is complete after start; new notes are added on write
+	if (existsSync(vaultAbs(rel))) return rel;
 	buildNoteIndex();
 	const again = index.get(id);
 	return again && existsSync(vaultAbs(again)) ? again : undefined;
