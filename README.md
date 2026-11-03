@@ -8,6 +8,8 @@ Obsidian vault (`learning-vault`). Design: `Plans/learning-system.md` and
 
 Requirements: **Node 24**, **git**, **GitHub CLI** (`gh`), and **pi** installed and logged in
 (`~/.pi/agent/auth.json` exists; run `pi` once and log in to Anthropic).
+For the Extractor's Canvas tools: a Canvas token in `~/.pi/agent/canvas.json` (run `/canvas-login`
+in pi once; the Engine reads the same file).
 
 1. Log in to GitHub: `gh auth login` (HTTPS, authenticate git with your credentials).
 2. Clone both repos next to each other, using the same paths as on the other machine:
@@ -35,6 +37,10 @@ SQL migrations are in `supabase/migrations/`. Apply each new file by hand in the
 SQL editor, in order. The server uses the service-role key, so tables have RLS enabled and no
 public policies.
 
+- `0001_test_records.sql`: Foundation test table.
+- `0002_extractor.sql`: subjects, knowledge graph (topics, items, prerequisites), documents,
+  sources, past exams, imports and jobs (Step 1, Extractor).
+
 ## What happens on start
 
 - `git pull --rebase` in the vault. If it fails (conflict or offline), a warning banner is shown
@@ -42,6 +48,28 @@ public policies.
 - The vault is watched. 60 s after the last change, everything is committed
   (`auto-sync from <hostname> <time>`) and pushed. A rejected push does a pull --rebase and
   retries once.
+- The knowledge-note index is built (scans `Kunskap/` and `Subjects/` for frontmatter `id`).
+- Import jobs left `running` by this machine go back to `queued`. **The job queue is paused**
+  until you press Start.
+
+## Extractor and the jobs panel
+
+Pick **Extractor** in the agent picker (header) and write e.g. "Importera TMA976". It saves the
+course goal and proposes documents. After you confirm, it queues an import: one background job per
+document (or page range) plus a final graph pass.
+
+- The **jobs badge** in the header (e.g. "⚙ 1 körs · 12 i kö · 1 fel") opens the jobs panel:
+  the latest import, its jobs with status/errors, **Start/Pausa**, "Försök igen" on failed jobs, and
+  the import report. Pause lets the running job finish, then stops.
+- Jobs run one at a time, each a fresh headless pi session (`Agent/ExtractorDocument.md` or
+  `Agent/ExtractorGraph.md`). Their sessions are saved in `.sessions/jobs/` for debugging.
+- On a usage/rate-limit error the job goes back to the queue and the queue pauses (toast). Press
+  Start to continue. Dev test without using the model: `JOBS_SIMULATE_LIMIT=1` in `.env`.
+- Notes are written to the vault: `Kunskap/<Topic>/…`, `Subjects/<CODE>.md`, originals in
+  `Material/<CODE>/`. Frontmatter and the generated blocks (`engine:start/end`) are overwritten;
+  change structure through the Extractor chat.
+- In an Extractor chat, 📎 also accepts PDFs. Attachments are stored in `Material/_inbox/` (photos
+  downscaled) and filed under a subject by the Extractor.
 
 ## Layout
 
@@ -51,14 +79,22 @@ server/   Node + TypeScript (Express + ws, pi SDK)
   src/vault/agents.ts    Agent/<Role>.md → agent definition + system prompt
   src/vault/skills.ts    frontmatter skills → Skills/<name>/SKILL.md
   src/vault/sync.ts      git pull/commit/push of the vault
-  src/tools/registry.ts  custom tools by name (+ allowed built-in pi tools)
+  src/vault/knowledge.ts Kunskap/ + Subjects/ note rendering (one-way from Supabase)
+  src/tools/registry.ts  custom tools by name (+ allowed built-in pi tools), per-session context
   src/tools/test.ts      save_test_record / list_test_records
+  src/tools/web.ts       fetch_webpage
+  src/canvas/            Canvas client + the 5 canvas_* tools (copied from the pi extension)
+  src/documents/         PDFs (mupdf text + page images), photos (sharp), read_document
+  src/graph/             subjects, knowledge graph, documents, exams (store + tools)
+  src/jobs/              job runner, queue_import / job_status / finish_job
+  src/uploads.ts         register_upload;  src/uploadRoute.ts  POST /api/upload
   src/agentSession.ts    pi session from an agent definition
   src/ws.ts              WebSocket protocol (types in src/protocol.ts)
-web/      React + Vite chat UI (Markdown + KaTeX, images, tool activity)
+web/      React + Vite chat UI (Markdown + KaTeX, images/PDFs, tool activity, agent picker, jobs panel)
 sympy/    Python/SymPy helper (placeholder)
 supabase/migrations/     SQL
-.sessions/               local pi chat sessions (gitignored, not synced)
+.sessions/               local pi chat + job sessions (gitignored, not synced)
+.cache/pages/            rendered PDF pages (gitignored, not synced)
 ```
 
 ## Agent definitions (in the vault)
@@ -66,6 +102,10 @@ supabase/migrations/     SQL
 `Agent/<Role>.md`: frontmatter `model` (id, or `provider/id`), `thinking`
 (off|minimal|low|medium|high|xhigh|max), `tools` (custom tool names or built-in pi tools:
 read, bash, edit, write, grep, find, ls, powershell; built-ins run in the vault folder),
-`skills` (names of `Skills/<name>/`; they need the `read` or `bash` tool). The body holds the
-role instructions. The system prompt is `Agent/_System.md` + role body + `USER.md` (in XML
-tags), and it replaces pi's default prompt. A new chat re-reads the notes.
+`skills` (names of `Skills/<name>/`; they need the `read` or `bash` tool), `include` (names of
+shared rule notes `Agent/<name>.md`, inserted after the role body), `chat` (default true; `false` =
+job-only role, hidden from the picker) and `uploads` (`material` = chat attachments are stored in
+the vault). The body holds the role instructions. The system prompt is `Agent/_System.md` + role
+body + included notes + `USER.md` (in XML tags), and it replaces pi's default prompt. A new chat
+re-reads the notes. The picker lists `Agent/*.md` not starting with `_` that have a `model` and
+no `chat: false`.
