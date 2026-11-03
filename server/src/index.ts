@@ -2,11 +2,15 @@ import { createServer } from "node:http";
 import express from "express";
 import { config } from "./config.ts";
 import { attachWebSocket } from "./ws.ts";
+import { listChatAgents } from "./vault/agents.ts";
 import { getSyncStatus, startVaultSync, stopVaultSync } from "./vault/sync.ts";
 
 const app = express();
 app.get("/api/health", (_req, res) => {
 	res.json({ ok: true, vault: config.vaultPath, sync: getSyncStatus() });
+});
+app.get("/api/agents", (_req, res) => {
+	res.json({ agents: listChatAgents() });
 });
 
 const server = createServer(app);

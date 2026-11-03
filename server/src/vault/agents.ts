@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
 import path from "node:path";
 import matter from "gray-matter";
 import type { CreateAgentSessionOptions } from "@earendil-works/pi-coding-agent";
@@ -17,7 +17,11 @@ export interface AgentDefinition {
 	thinking: ThinkingLevel;
 	tools: string[];
 	skills: ResolvedSkills;
-	/** Full system prompt: _System + role body + USER.md. Replaces pi's default prompt. */
+	/** false = headless role (jobs only), hidden from the picker. */
+	chat: boolean;
+	/** "material": chat attachments are saved to Material/_inbox/. */
+	uploads: "material" | undefined;
+	/** Full system prompt: _System + role body + included notes + USER.md. Replaces pi's default prompt. */
 	systemPrompt: string;
 }
 
@@ -81,14 +85,57 @@ export function loadAgent(name: string): AgentDefinition {
 		problems.push(`Agent/${name}.md: skills need the "read" (or "bash") tool so the agent can open SKILL.md`);
 	}
 
+	const chat = fm.chat === undefined ? true : fm.chat;
+	if (typeof chat !== "boolean") problems.push(`Agent/${name}.md: frontmatter "chat" must be true or false`);
+
+	const uploads = fm.uploads === "material" ? ("material" as const) : undefined;
+	if (fm.uploads !== undefined && fm.uploads !== null && fm.uploads !== "material") {
+		problems.push(`Agent/${name}.md: frontmatter "uploads" must be "material" or absent`);
+	}
+
+	// include: shared rule notes Agent/<name>.md, inserted after the role body.
+	const includes: string[] = [];
+	for (const inc of asStringList(fm.include, "include", problems)) {
+		if (!/^[A-Za-z0-9_-]+$/.test(inc)) {
+			problems.push(`Agent/${name}.md: invalid include name "${inc}"`);
+			continue;
+		}
+		const raw = readVaultNote(`Agent/${inc}.md`, problems);
+		if (raw !== undefined) includes.push(`<shared_rules name="${inc}">\n${matter(raw).content.trim()}\n</shared_rules>`);
+	}
+
 	if (problems.length > 0) throw new AgentLoadError(problems);
 
 	// Strip frontmatter from _System.md / USER.md too, in case they get some later.
 	const systemPrompt = [
 		`<system_overview>\n${matter(systemRaw).content.trim()}\n</system_overview>`,
 		`<role name="${name}">\n${role.content.trim()}\n</role>`,
+		...includes,
 		`<user_profile>\n${matter(userRaw).content.trim()}\n</user_profile>`,
 	].join("\n\n");
 
-	return { name, model, thinking, tools, skills, systemPrompt };
+	return { name, model, thinking, tools, skills, chat: chat as boolean, uploads, systemPrompt };
+}
+
+/**
+ * Chat roles for the picker: Agent/*.md not starting with "_", with a frontmatter `model`,
+ * and without `chat: false`. (Notes without frontmatter, e.g. drafts, are not listed.)
+ */
+export function listChatAgents(): string[] {
+	const dir = path.join(config.vaultPath, "Agent");
+	const out: string[] = [];
+	for (const file of readdirSync(dir)) {
+		if (!file.endsWith(".md") || file.startsWith("_")) continue;
+		const name = file.slice(0, -3);
+		if (!/^[A-Za-z0-9_-]+$/.test(name)) continue;
+		try {
+			const fm = matter(readFileSync(path.join(dir, file), "utf8")).data as Record<string, unknown>;
+			if (typeof fm.model !== "string" || !fm.model.trim()) continue;
+			if (fm.chat === false) continue;
+			out.push(name);
+		} catch {
+			// Broken frontmatter: not listed (loading it would show the error).
+		}
+	}
+	return out.sort((a, b) => a.localeCompare(b));
 }

@@ -107,6 +107,7 @@ class Connection {
 	private async start(agentName: string): Promise<void> {
 		this.disposeSession();
 		const def = loadAgent(agentName);
+		if (!def.chat) throw new AgentLoadError([`Agent/${agentName}.md has chat: false (job role, not a chat role)`]);
 		const session = await createSessionForAgent(def);
 		this.session = session;
 		this.unsubscribe = session.subscribe((event) => {
