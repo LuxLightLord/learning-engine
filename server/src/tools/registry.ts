@@ -4,6 +4,7 @@ import { listTestRecords, saveTestRecord } from "./test.ts";
 import { fetchWebpage } from "./web.ts";
 import { readDocument } from "../documents/tools.ts";
 import { GRAPH_TOOL_FACTORIES, GRAPH_TOOLS } from "../graph/tools.ts";
+import { JOB_TOOL_FACTORIES, JOB_TOOLS } from "../jobs/tools.ts";
 
 /** Per-session context for tools (e.g. which background job the session runs). */
 export interface ToolContext {
@@ -29,8 +30,8 @@ export function registerToolFactory(name: string, build: (ctx: ToolContext) => A
 	entries.push({ name, build });
 }
 
-registerTools([saveTestRecord, listTestRecords, fetchWebpage, ...CANVAS_TOOLS, readDocument, ...GRAPH_TOOLS]);
-for (const [name, build] of GRAPH_TOOL_FACTORIES) registerToolFactory(name, build);
+registerTools([saveTestRecord, listTestRecords, fetchWebpage, ...CANVAS_TOOLS, readDocument, ...GRAPH_TOOLS, ...JOB_TOOLS]);
+for (const [name, build] of [...GRAPH_TOOL_FACTORIES, ...JOB_TOOL_FACTORIES]) registerToolFactory(name, build);
 
 /** Built-in pi tools that may be named in agent frontmatter (they run with cwd = vault). */
 export const BUILTIN_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls", "powershell"] as const;

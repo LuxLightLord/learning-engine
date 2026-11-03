@@ -7,7 +7,7 @@ import {
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { config } from "./config.ts";
-import { customToolsFor } from "./tools/registry.ts";
+import { customToolsFor, type ToolContext } from "./tools/registry.ts";
 import { AgentLoadError, type AgentDefinition } from "./vault/agents.ts";
 
 let modelRuntimePromise: Promise<ModelRuntime> | undefined;
@@ -39,8 +39,15 @@ async function findModel(runtime: ModelRuntime, spec: string, agentName: string)
 	return matches[0];
 }
 
+export interface SessionOptions {
+	/** Per-session tool context (e.g. the job a headless session runs). */
+	toolContext?: ToolContext;
+	/** Where the session file is stored (default: config.sessionsDir). */
+	sessionsDir?: string;
+}
+
 /** Creates a persistent pi session for an agent definition loaded from the vault. */
-export async function createSessionForAgent(def: AgentDefinition): Promise<AgentSession> {
+export async function createSessionForAgent(def: AgentDefinition, opts: SessionOptions = {}): Promise<AgentSession> {
 	const cwd = config.vaultPath;
 	const modelRuntime = await getModelRuntime();
 	const model = await findModel(modelRuntime, def.model, def.name);
@@ -68,8 +75,8 @@ export async function createSessionForAgent(def: AgentDefinition): Promise<Agent
 		thinkingLevel: def.thinking,
 		resourceLoader,
 		tools: def.tools,
-		customTools: customToolsFor(def.tools),
-		sessionManager: SessionManager.create(cwd, config.sessionsDir),
+		customTools: customToolsFor(def.tools, opts.toolContext ?? {}),
+		sessionManager: SessionManager.create(cwd, opts.sessionsDir ?? config.sessionsDir),
 	});
 	return session;
 }
