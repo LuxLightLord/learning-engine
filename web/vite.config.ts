@@ -4,7 +4,7 @@ import { defineConfig, loadEnv } from "vite";
 
 export default defineConfig(({ mode }) => {
 	// Server port comes from the Engine root .env (PORT).
-	const env = loadEnv(mode, path.resolve(__dirname, ".."), "");
+	const env = loadEnv(mode, path.resolve(import.meta.dirname, ".."), "");
 	const serverPort = env.PORT || "5174";
 	return {
 		plugins: [react()],
