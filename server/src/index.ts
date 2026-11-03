@@ -4,6 +4,8 @@ import { config } from "./config.ts";
 import { attachWebSocket } from "./ws.ts";
 import { listChatAgents } from "./vault/agents.ts";
 import { buildNoteIndex } from "./vault/knowledge.ts";
+import { jobRunner } from "./jobs/runner.ts";
+import { uploadRoute } from "./uploadRoute.ts";
 import { getSyncStatus, startVaultSync, stopVaultSync } from "./vault/sync.ts";
 
 const app = express();
@@ -13,12 +15,21 @@ app.get("/api/health", (_req, res) => {
 app.get("/api/agents", (_req, res) => {
 	res.json({ agents: listChatAgents() });
 });
+app.get("/api/jobs", async (_req, res) => {
+	try {
+		res.json(await jobRunner.overview());
+	} catch (err) {
+		res.status(500).json({ error: (err as Error).message });
+	}
+});
+app.post("/api/upload", uploadRoute);
 
 const server = createServer(app);
 attachWebSocket(server);
 
 await startVaultSync();
 buildNoteIndex();
+await jobRunner.init();
 
 server.listen(config.port, "127.0.0.1", () => {
 	console.log(`[engine] server on http://127.0.0.1:${config.port} (vault: ${config.vaultPath})`);

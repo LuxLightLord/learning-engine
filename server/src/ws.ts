@@ -5,6 +5,10 @@ import { createSessionForAgent } from "./agentSession.ts";
 import type { ClientMessage, ServerMessage } from "./protocol.ts";
 import { AgentLoadError, loadAgent } from "./vault/agents.ts";
 import { getSyncStatus, onSyncStatus } from "./vault/sync.ts";
+import { jobRunner } from "./jobs/runner.ts";
+
+/** Role that receives final import reports in its open chats. */
+const REPORT_AGENT = "Extractor";
 
 function toolResultText(result: unknown): string {
 	const content = (result as { content?: Array<{ type: string; text?: string }> } | undefined)?.content;
@@ -50,13 +54,23 @@ function translate(event: AgentSessionEvent): ServerMessage | undefined {
 class Connection {
 	private session: AgentSession | undefined;
 	private unsubscribe: (() => void) | undefined;
+	private agentName: string | undefined;
 
 	constructor(private readonly ws: WebSocket) {
 		const offSync = onSyncStatus((s) => this.send({ type: "sync", ...s }));
 		this.send({ type: "sync", ...getSyncStatus() });
+		const offJobs = jobRunner.subscribe({
+			state: (s) => this.send({ type: "jobs", ...s }),
+			toast: (text, level) => this.send({ type: "toast", text, level }),
+			report: (subject, text) => {
+				if (this.agentName === REPORT_AGENT) this.send({ type: "report", subject, text });
+			},
+		});
+		void jobRunner.state().then((s) => this.send({ type: "jobs", ...s })).catch(() => undefined);
 		ws.on("message", (raw) => void this.onMessage(raw.toString()));
 		ws.on("close", () => {
 			offSync();
+			offJobs();
 			this.disposeSession();
 		});
 	}
@@ -86,10 +100,19 @@ class Connection {
 					await this.start(msg.agent);
 					break;
 				case "prompt":
-					await this.prompt(msg.text, msg.images ?? []);
+					await this.prompt(msg.text, msg.images ?? [], msg.files ?? []);
 					break;
 				case "abort":
 					await this.session?.abort();
+					break;
+				case "jobs_start":
+					jobRunner.start();
+					break;
+				case "jobs_pause":
+					jobRunner.pause();
+					break;
+				case "job_retry":
+					await jobRunner.retry(msg.id);
 					break;
 			}
 		} catch (err) {
@@ -110,6 +133,7 @@ class Connection {
 		if (!def.chat) throw new AgentLoadError([`Agent/${agentName}.md has chat: false (job role, not a chat role)`]);
 		const session = await createSessionForAgent(def);
 		this.session = session;
+		this.agentName = def.name;
 		this.unsubscribe = session.subscribe((event) => {
 			const out = translate(event);
 			if (out) this.send(out);
@@ -120,12 +144,14 @@ class Connection {
 			model: `${session.model?.provider}/${session.model?.id}`,
 			thinking: session.thinkingLevel,
 			tools: session.getActiveToolNames(),
+			uploads: def.uploads,
 		});
 	}
 
-	private async prompt(text: string, images: { data: string; mimeType: string }[]): Promise<void> {
+	private async prompt(text: string, images: { data: string; mimeType: string }[], files: string[]): Promise<void> {
 		if (!this.session) throw new Error("No active chat. Start one first.");
 		if (this.session.isStreaming) throw new Error("The agent is still answering. Stop it or wait.");
+		if (files.length) text = `${text}\n\nBifogade filer: ${files.join(", ")}`.trim();
 		await this.session.prompt(text, {
 			images: images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType })),
 			expandPromptTemplates: false,

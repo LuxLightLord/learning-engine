@@ -8,13 +8,25 @@ export interface ImageAttachment {
 
 export type ClientMessage =
 	| { type: "start"; agent: string }
-	| { type: "prompt"; text: string; images: ImageAttachment[] }
-	| { type: "abort" };
+	/** files: vault paths of attachments stored via POST /api/upload (roles with uploads: material) */
+	| { type: "prompt"; text: string; images: ImageAttachment[]; files?: string[] }
+	| { type: "abort" }
+	| { type: "jobs_start" }
+	| { type: "jobs_pause" }
+	| { type: "job_retry"; id: string };
 
 export type SyncState = "synced" | "pending" | "syncing" | "warning";
 
+export interface JobsStateMessage {
+	running: number;
+	queued: number;
+	failed: number;
+	paused: boolean;
+	current?: { id: string; title: string; import_id: string; started_at: string | null };
+}
+
 export type ServerMessage =
-	| { type: "started"; agent: string; model: string; thinking: string; tools: string[] }
+	| { type: "started"; agent: string; model: string; thinking: string; tools: string[]; uploads?: "material" }
 	| { type: "text_delta"; delta: string }
 	| { type: "thinking_delta"; delta: string }
 	| { type: "tool_start"; id: string; name: string; args: unknown }
@@ -23,4 +35,9 @@ export type ServerMessage =
 	| { type: "error"; message: string; problems?: string[] }
 	/** The run is finished and pi will not continue automatically. */
 	| { type: "done"; aborted: boolean }
-	| { type: "sync"; state: SyncState; message?: string };
+	| { type: "sync"; state: SyncState; message?: string }
+	/** Job queue state (broadcast on change). */
+	| ({ type: "jobs" } & JobsStateMessage)
+	| { type: "toast"; text: string; level: "info" | "warning" | "error" }
+	/** Final import report, posted to open Extractor chats. */
+	| { type: "report"; subject: string; text: string };
