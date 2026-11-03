@@ -3,6 +3,7 @@ import express from "express";
 import { config } from "./config.ts";
 import { attachWebSocket } from "./ws.ts";
 import { listChatAgents } from "./vault/agents.ts";
+import { buildNoteIndex } from "./vault/knowledge.ts";
 import { getSyncStatus, startVaultSync, stopVaultSync } from "./vault/sync.ts";
 
 const app = express();
@@ -17,6 +18,7 @@ const server = createServer(app);
 attachWebSocket(server);
 
 await startVaultSync();
+buildNoteIndex();
 
 server.listen(config.port, "127.0.0.1", () => {
 	console.log(`[engine] server on http://127.0.0.1:${config.port} (vault: ${config.vaultPath})`);
