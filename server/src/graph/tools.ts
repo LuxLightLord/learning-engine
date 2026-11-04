@@ -21,8 +21,11 @@ import {
 	assertNameFree,
 	assertNoCycle,
 	type DocumentKind,
+	type Coverage,
 	type DocumentRow,
+	documentCoverage,
 	type Edge,
+	fmtRanges,
 	findItemByName,
 	findPath,
 	findSubject,
@@ -260,9 +263,9 @@ export const getSubjectTool = defineTool({
 
 // ---------- documents ----------
 
-function fmtDoc(d: DocumentRow): string {
+function fmtDoc(d: DocumentRow, cov?: Coverage): string {
 	const canvas = d.canvas_file_id ? ` · canvas file ${d.canvas_file_id} (course ${d.canvas_course_id}, updated ${fmtDate(d.canvas_updated_at)})` : "";
-	return `- [${d.id}] ${d.title} · ${d.kind} · ${d.origin}${d.page_count ? ` · ${d.page_count} pages` : ""} · ${d.extracted_at ? `extracted ${fmtDate(d.extracted_at)}` : "not extracted"}${canvas}${d.material_path ? ` · ${d.material_path}` : ""}`;
+	return `- [${d.id}] ${d.title} · ${d.kind} · ${d.origin}${d.page_count ? ` · ${d.page_count} pages` : ""} · ${d.extracted_at ? `extracted ${fmtDate(d.extracted_at)}` : cov?.ranges.length ? `partly extracted: pages ${fmtRanges(cov.ranges)} of ${d.page_count ?? "?"}` : "not extracted"}${canvas}${d.material_path ? ` · ${d.material_path}` : ""}`;
 }
 
 export const listDocumentsTool = defineTool({
@@ -273,7 +276,8 @@ export const listDocumentsTool = defineTool({
 	async execute(_id, p) {
 		const s = await getSubject(p.subject);
 		const docs = await listDocuments(s.id);
-		return ok(docs.length ? docs.map(fmtDoc).join("\n") : `No documents registered for ${s.code}.`);
+		const cov = await documentCoverage(docs);
+		return ok(docs.length ? docs.map((d) => fmtDoc(d, cov.get(d.id))).join("\n") : `No documents registered for ${s.code}.`);
 	},
 });
 

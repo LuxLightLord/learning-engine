@@ -9,7 +9,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { createSessionForAgent } from "../agentSession.ts";
 import { config } from "../config.ts";
 import { graphListing } from "../graph/tools.ts";
-import { type DocumentRow, getDocument, getSubjectById, q, type Subject } from "../graph/store.ts";
+import { type DocumentRow, documentCoverage, getDocument, getSubjectById, q, type Subject } from "../graph/store.ts";
 import { supabase } from "../supabase.ts";
 import { loadAgent } from "../vault/agents.ts";
 import { renderNotes } from "../vault/knowledge.ts";
@@ -250,15 +250,11 @@ class JobRunner {
 	private async onDone(job: JobWithDoc, report: string): Promise<void> {
 		const imp = await getImport(job.import_id);
 		if (job.kind === "document" && job.document_id) {
-			// A document counts as extracted when no other job of this import for it is still pending/failed.
-			const pending = await q<{ id: string }[]>(
-				supabase.from("jobs").select("id").eq("import_id", imp.id).eq("document_id", job.document_id).neq("status", "done").neq("id", job.id),
-				"jobs",
-			);
-			if (pending.length === 0) {
-				const ids = [job.document_id, job.solutions_document_id].filter((x): x is string => !!x);
-				await q(supabase.from("documents").update({ extracted_at: new Date().toISOString() }).in("id", ids), "documents");
-			}
+			// A document counts as extracted when done jobs (across imports) cover all its pages.
+			const docs = await Promise.all([job.document_id, job.solutions_document_id].filter((x): x is string => !!x).map((id) => getDocument(id)));
+			const coverage = await documentCoverage(docs);
+			const full = docs.filter((d) => coverage.get(d.id)?.full).map((d) => d.id);
+			if (full.length) await q(supabase.from("documents").update({ extracted_at: new Date().toISOString() }).in("id", full), "documents");
 			await renderNotes({ subjects: [imp.subject_id] });
 			return;
 		}

@@ -13,6 +13,8 @@ import { safeFileName, vaultAbs } from "../documents/material.ts";
 import {
 	allEdges,
 	type DocumentRow,
+	documentCoverage,
+	fmtRanges,
 	getSubjectById,
 	type Item,
 	listDocuments,
@@ -359,10 +361,12 @@ async function renderSubjectNow(subjectId: string): Promise<void> {
 
 	out.push("## Dokument");
 	if (docs.length) {
+		const cov = await documentCoverage(docs);
 		for (const d of docs as DocumentRow[]) {
+			const ranges = cov.get(d.id)?.ranges ?? [];
 			const file = d.material_path ? ` · \`${d.material_path}\`` : "";
 			const pages = d.page_count ? ` · ${d.page_count} s.` : "";
-			const status = d.extracted_at ? "extraherad" : "ej extraherad";
+			const status = d.extracted_at ? "extraherad" : ranges.length ? `delvis extraherad: s. ${fmtRanges(ranges)} av ${d.page_count ?? "?"}` : "ej extraherad";
 			out.push(`- ${d.title} (${DOC_KIND_SV[d.kind] ?? d.kind}${pages}, ${status})${file}`);
 		}
 	} else out.push("–");

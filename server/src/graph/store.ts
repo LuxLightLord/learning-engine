@@ -266,4 +266,57 @@ export async function listDocuments(subjectId: string): Promise<DocumentRow[]> {
 	return q<DocumentRow[]>(supabase.from("documents").select("*").eq("subject_id", subjectId).order("created_at"), "documents");
 }
 
+/** Which pages of a document done import jobs have covered (across all imports). */
+export interface Coverage {
+	full: boolean;
+	/** Merged, sorted page ranges [from, to] (1-based, inclusive). */
+	ranges: [number, number][];
+}
+
+/**
+ * Page coverage per document from done document jobs (as main or solutions document). Jobs finished
+ * before the document's Canvas update time are ignored (they read an older version of the file).
+ */
+export async function documentCoverage(docs: DocumentRow[]): Promise<Map<string, Coverage>> {
+	const out = new Map<string, Coverage>();
+	if (docs.length === 0) return out;
+	const ids = docs.map((d) => d.id);
+	const jobs = await q<{ document_id: string | null; solutions_document_id: string | null; page_from: number | null; page_to: number | null; finished_at: string | null }[]>(
+		supabase
+			.from("jobs")
+			.select("document_id, solutions_document_id, page_from, page_to, finished_at")
+			.eq("kind", "document")
+			.eq("status", "done")
+			.or(`document_id.in.(${ids.join(",")}),solutions_document_id.in.(${ids.join(",")})`),
+		"jobs",
+	);
+	for (const d of docs) {
+		const since = d.canvas_updated_at ? new Date(d.canvas_updated_at).getTime() : 0;
+		const relevant = jobs.filter((j) => (j.document_id === d.id || j.solutions_document_id === d.id) && new Date(j.finished_at ?? 0).getTime() >= since);
+		const max = d.page_count ?? 0;
+		let full = false;
+		const raw: [number, number][] = [];
+		for (const j of relevant) {
+			// Solutions documents and range-less jobs cover the whole document.
+			if (j.solutions_document_id === d.id || j.page_from === null || j.page_to === null) full = true;
+			else raw.push([j.page_from, j.page_to]);
+		}
+		raw.sort((a, b) => a[0] - b[0]);
+		const ranges: [number, number][] = [];
+		for (const r of raw) {
+			const last = ranges[ranges.length - 1];
+			if (last && r[0] <= last[1] + 1) last[1] = Math.max(last[1], r[1]);
+			else ranges.push([r[0], r[1]]);
+		}
+		if (!full && max > 0 && ranges.length === 1 && ranges[0][0] <= 1 && ranges[0][1] >= max) full = true;
+		out.set(d.id, { full, ranges: full ? [] : ranges });
+	}
+	return out;
+}
+
+/** "s. 1–40, 81–120" */
+export function fmtRanges(ranges: [number, number][]): string {
+	return ranges.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(", ");
+}
+
 export { isUuid };
