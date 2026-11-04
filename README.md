@@ -75,6 +75,7 @@ document (or page range) plus a final graph pass.
 
 ```
 server/   Node + TypeScript (Express + ws, pi SDK)
+  dev.mjs                dev runner: restarts the server when src/ files change (chokidar, mtime-based)
   src/config.ts          .env loading/validation
   src/vault/agents.ts    Agent/<Role>.md → agent definition + system prompt
   src/vault/skills.ts    frontmatter skills → Skills/<name>/SKILL.md
