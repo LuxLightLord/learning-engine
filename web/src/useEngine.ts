@@ -1,10 +1,42 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ClientMessage, ImageAttachment, JobsStateMessage, ServerMessage, SyncState } from "../../server/src/protocol.ts";
+import type {
+	ClientMessage,
+	ImageAttachment,
+	JobsStateMessage,
+	McqAnswer,
+	McqResult,
+	ServerMessage,
+	SyncState,
+} from "../../server/src/protocol.ts";
+
+/** Tool whose call is shown as an McqCard instead of a tool line (its args contain the key). */
+const MCQ_TOOL = "ask_mcq";
+
+export type McqPart = {
+	kind: "mcq";
+	id: string;
+	question: string;
+	options: string[];
+	/** open: waiting for the user; sent: answered, waiting for the result; done: result shown; aborted: never answered. */
+	status: "open" | "sent" | "done" | "aborted";
+	answer?: McqAnswer;
+	result?: McqResult;
+};
 
 export type Part =
 	| { kind: "text"; text: string }
 	| { kind: "thinking"; text: string }
-	| { kind: "tool"; id: string; name: string; args: unknown; status: "running" | "ok" | "error"; result?: string };
+	| { kind: "tool"; id: string; name: string; args: unknown; status: "running" | "ok" | "error"; result?: string }
+	| McqPart;
+
+/** Update the mcq part with this id anywhere in the chat. */
+function updateMcq(items: ChatItem[], id: string, fn: (p: McqPart) => McqPart): ChatItem[] {
+	return items.map((it) =>
+		it.role === "assistant" && it.parts.some((p) => p.kind === "mcq" && p.id === id)
+			? { ...it, parts: it.parts.map((p) => (p.kind === "mcq" && p.id === id ? fn(p) : p)) }
+			: it,
+	);
+}
 
 export type ChatItem =
 	| { role: "user"; text: string; images: ImageAttachment[]; files: string[] }
@@ -114,11 +146,17 @@ export function useEngine() {
 					setItems((it) => appendDelta(it, "thinking", msg.delta));
 					break;
 				case "tool_start":
+					if (msg.name === MCQ_TOOL) break; // shown as a card when the mcq message arrives
 					setItems((it) =>
 						updateTurn(it, (parts) => [...parts, { kind: "tool", id: msg.id, name: msg.name, args: msg.args, status: "running" }]),
 					);
 					break;
 				case "tool_end":
+					if (msg.name === MCQ_TOOL) {
+						// A card that never got its result was aborted (Stop, chat closed, error).
+						setItems((it) => updateMcq(it, msg.id, (p) => (p.status === "done" ? p : { ...p, status: "aborted" })));
+						break;
+					}
 					setItems((it) =>
 						updateTurn(it, (parts) =>
 							parts.map((p) => (p.kind === "tool" && p.id === msg.id ? { ...p, status: msg.isError ? "error" : "ok", result: msg.result } : p)),
@@ -147,6 +185,16 @@ export function useEngine() {
 				case "report":
 					setItems((it) => [...it, { role: "report", subject: msg.subject, text: msg.text }]);
 					break;
+				case "mcq":
+					setItems((it) =>
+						updateTurn(it, (parts) => [...parts, { kind: "mcq", id: msg.id, question: msg.question, options: msg.options, status: "open" }]),
+					);
+					break;
+				case "mcq_result": {
+					const { type: _t, id, ...result } = msg;
+					setItems((it) => updateMcq(it, id, (p) => ({ ...p, status: "done", result })));
+					break;
+				}
 			}
 		},
 		[addToast],
@@ -171,7 +219,16 @@ export function useEngine() {
 			ws.onopen = () => {
 				setConnected(true);
 				if (everConnected.current) {
-					setItems((it) => (it.length ? [...it, { role: "notice", text: "Reconnected to the Engine. A new chat was started." }] : it));
+					setItems((it) => {
+						if (!it.length) return it;
+						// Cards of the old chat can no longer be answered.
+						const closed = it.map((x) =>
+							x.role === "assistant"
+								? { ...x, parts: x.parts.map((p) => (p.kind === "mcq" && p.status !== "done" ? { ...p, status: "aborted" as const } : p)) }
+								: x,
+						);
+						return [...closed, { role: "notice", text: "Reconnected to the Engine. A new chat was started." }];
+					});
 				}
 				everConnected.current = true;
 				setRunning(false);
@@ -214,6 +271,14 @@ export function useEngine() {
 
 	const abort = useCallback(() => sendRaw({ type: "abort" }), [sendRaw]);
 
+	const answerMcq = useCallback(
+		(id: string, answer: McqAnswer) => {
+			setItems((it) => updateMcq(it, id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p)));
+			sendRaw({ type: "mcq_answer", id, ...answer });
+		},
+		[sendRaw],
+	);
+
 	const newChat = useCallback(() => {
 		setItems([]);
 		setRunning(false);
@@ -253,6 +318,7 @@ export function useEngine() {
 		dismissToast,
 		send,
 		abort,
+		answerMcq,
 		newChat,
 		switchAgent,
 		jobsStart,

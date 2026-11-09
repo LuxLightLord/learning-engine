@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { ImageAttachment } from "../../server/src/protocol.ts";
 import { JobsPanel, jobsBadge } from "./JobsPanel.tsx";
+import type { McqAnswer } from "../../server/src/protocol.ts";
 import { Markdown } from "./Markdown.tsx";
+import { McqCard } from "./McqCard.tsx";
 import { useEngine, type Attachment, type ChatItem, type Part } from "./useEngine.ts";
+
+/** Tool whose successful result is shown as a visible summary box (end of a calibration). */
+const SUMMARY_TOOL = "finish_calibration";
 
 function readImage(file: File): Promise<ImageAttachment> {
 	return new Promise((resolve, reject) => {
@@ -33,7 +38,7 @@ function ToolLine({ part }: { part: Extract<Part, { kind: "tool" }> }) {
 	);
 }
 
-function Item({ item }: { item: ChatItem }) {
+function Item({ item, onMcqAnswer }: { item: ChatItem; onMcqAnswer: (id: string, answer: McqAnswer) => void }) {
 	switch (item.role) {
 		case "user":
 			return (
@@ -68,6 +73,13 @@ function Item({ item }: { item: ChatItem }) {
 								<summary>Thinking</summary>
 								<div className="thinking-text">{p.text}</div>
 							</details>
+						) : p.kind === "mcq" ? (
+							<McqCard key={i} part={p} onAnswer={onMcqAnswer} />
+						) : p.name === SUMMARY_TOOL && p.status === "ok" && p.result ? (
+							<div key={i} className="msg report summary">
+								<div className="report-title">Kalibrering klar</div>
+								<Markdown text={p.result} />
+							</div>
 						) : (
 							<ToolLine key={i} part={p} />
 						),
@@ -206,7 +218,7 @@ export function App() {
 
 			<main>
 				{items.map((item, i) => (
-					<Item key={i} item={item} />
+					<Item key={i} item={item} onMcqAnswer={e.answerMcq} />
 				))}
 				{running && <div className="working">…</div>}
 				<div ref={bottom} />

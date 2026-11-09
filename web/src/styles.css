@@ -100,3 +100,35 @@ header select { background: var(--bg); color: var(--text); border: 1px solid #55
 
 .msg.report { border-left: 3px solid var(--ok); padding: 6px 12px; background: #24262b; border-radius: 6px; }
 .report-title { color: var(--ok); font-weight: 600; margin-bottom: 4px; }
+
+/* Quizzer MCQ card + calibration summary */
+.mcq { background: #24262b; border: 1px solid #3a3d44; border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+.mcq-question { margin-bottom: 8px; }
+.mcq-options { display: flex; flex-direction: column; gap: 6px; }
+.mcq-option { display: flex; gap: 10px; align-items: baseline; text-align: left; padding: 8px 12px; background: #2f3238; }
+.mcq-option:disabled { opacity: 1; }
+.mcq-option .md p { margin: 0; }
+.mcq-letter { font-weight: 700; color: var(--muted); min-width: 1.2em; }
+.mcq-option.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.mcq-option.chosen { border-color: var(--text); }
+.mcq-option.key { border-color: var(--ok); background: #23352a; }
+.mcq-option.wrong { border-color: var(--err); background: #3a2328; }
+.mcq-confidence { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.mcq-confidence input[type="range"] { flex: 1; accent-color: var(--accent); }
+.mcq-confidence input.unset { opacity: 0.35; }
+.mcq-conf-value { min-width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.mcq-actions { display: flex; gap: 8px; margin-top: 10px; }
+.mcq-flag { margin-left: auto; font-size: 0.85em; }
+.mcq-flagbox { display: flex; gap: 8px; align-items: flex-end; margin-top: 8px; }
+.mcq-flagbox textarea { flex: 1; background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 6px; font: inherit; }
+.mcq-meta { margin-top: 10px; }
+.mcq-verdict { font-weight: 700; }
+.mcq-verdict.right { color: var(--ok); }
+.mcq-verdict.wrong { color: var(--err); }
+.mcq-verdict.dontknow { color: var(--warn); }
+.mcq-verdict.flagged { color: var(--warn); }
+.mcq-result { margin-top: 4px; }
+.mcq-why-toggle { margin-top: 8px; font-size: 0.85em; padding: 3px 10px; }
+.mcq-why { margin-top: 6px; padding: 6px 10px; border-left: 2px solid #444; }
+.mcq-aborted { opacity: 0.6; }
+.msg.report.summary { margin: 10px 0; }
