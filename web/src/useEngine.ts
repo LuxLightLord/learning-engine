@@ -6,6 +6,7 @@ import type {
 	McqAnswer,
 	McqResult,
 	ServerMessage,
+	SessionSeed,
 	SyncState,
 } from "../../server/src/protocol.ts";
 
@@ -43,6 +44,8 @@ export type ChatItem =
 	| { role: "assistant"; parts: Part[] }
 	| { role: "error"; message: string; problems?: string[] }
 	| { role: "notice"; text: string }
+	/** A prompt the server sent by itself (seeded start / fresh session). */
+	| { role: "system"; text: string }
 	| { role: "report"; subject: string; text: string };
 
 export interface AgentInfo {
@@ -67,6 +70,8 @@ export interface Attachment {
 }
 
 const FALLBACK_AGENT = "Assistant";
+/** Role of a seeded start (mirrors the server). */
+const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher" };
 const AGENT_KEY = "engine.agent";
 const TOAST_MS = 8000;
 
@@ -115,6 +120,8 @@ export function useEngine() {
 	const [jobs, setJobs] = useState<JobsStateMessage>({ running: 0, queued: 0, failed: 0, paused: true });
 	const [jobsVersion, setJobsVersion] = useState(0);
 	const [toasts, setToasts] = useState<Toast[]>([]);
+	/** Bumped on graph_changed: the course graph refetches. */
+	const [graphVersion, setGraphVersion] = useState(0);
 	const wsRef = useRef<WebSocket | undefined>(undefined);
 	const everConnected = useRef(false);
 	const wantedAgent = useRef(initialAgent());
@@ -138,6 +145,14 @@ export function useEngine() {
 			switch (msg.type) {
 				case "started":
 					setAgent({ agent: msg.agent, model: msg.model, thinking: msg.thinking, tools: msg.tools, uploads: msg.uploads });
+					if (msg.auto_prompt) {
+						const text = msg.auto_prompt;
+						setItems((it) => [...it, { role: "system", text }]);
+						setRunning(true);
+					}
+					break;
+				case "graph_changed":
+					setGraphVersion((v) => v + 1);
 					break;
 				case "text_delta":
 					setItems((it) => appendDelta(it, "text", msg.delta));
@@ -301,6 +316,23 @@ export function useEngine() {
 		[sendRaw],
 	);
 
+	/** Start a seeded chat from the course graph (replaces the current chat). */
+	const startSeeded = useCallback(
+		(seed: SessionSeed) => {
+			const name = SEED_AGENT[seed.kind];
+			wantedAgent.current = name;
+			try {
+				localStorage.setItem(AGENT_KEY, name);
+			} catch {
+				// ignore
+			}
+			setItems([]);
+			setRunning(false);
+			sendRaw({ type: "start", agent: name, seed });
+		},
+		[sendRaw],
+	);
+
 	const jobsStart = useCallback(() => sendRaw({ type: "jobs_start" }), [sendRaw]);
 	const jobsPause = useCallback(() => sendRaw({ type: "jobs_pause" }), [sendRaw]);
 	const jobRetry = useCallback((id: string) => sendRaw({ type: "job_retry", id }), [sendRaw]);
@@ -321,6 +353,8 @@ export function useEngine() {
 		answerMcq,
 		newChat,
 		switchAgent,
+		startSeeded,
+		graphVersion,
 		jobsStart,
 		jobsPause,
 		jobRetry,

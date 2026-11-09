@@ -7,6 +7,8 @@
  *           doesn't count for availability).
  * Used by GET /api/course-graph and analyze_graph.
  */
+import path from "node:path";
+import { config } from "../config.ts";
 import { supabase } from "../supabase.ts";
 import { difficultiesOf, levelValue, LEVELS, localDate, masteryOf, type CalibrationRun } from "../mastery/store.ts";
 import type { TeachingRun } from "../teaching/store.ts";
@@ -209,5 +211,5 @@ export async function courseGraph(subjectCode: string): Promise<CourseGraph> {
 		const reqs = g.edges.filter((e) => e.to === n.id && !e.broken).map((e) => byId.get(e.from));
 		n.available = !n.done && reqs.every((r) => r?.done);
 	}
-	return { subject: s.code, nodes, edges: g.edges.map((e) => ({ ...e })) };
+	return { subject: s.code, vault: path.basename(config.vaultPath), nodes, edges: g.edges.map((e) => ({ ...e })) };
 }

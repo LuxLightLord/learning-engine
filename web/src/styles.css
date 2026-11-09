@@ -132,3 +132,58 @@ header select { background: var(--bg); color: var(--text); border: 1px solid #55
 .mcq-why { margin-top: 6px; padding: 6px 10px; border-left: 2px solid #444; }
 .mcq-aborted { opacity: 0.6; }
 .msg.report.summary { margin: 10px 0; }
+
+/* Split screen: course graph (left, resizable/collapsible) + chat (right) */
+.workspace { flex: 1; display: flex; min-height: 0; }
+.chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.graph-pane { display: flex; flex-direction: column; min-width: 280px; background: #222327; border-right: 1px solid #000; }
+.graph-pane.collapsed { min-width: 0; width: 34px; align-items: center; padding-top: 8px; }
+.divider { width: 5px; cursor: col-resize; background: transparent; margin-left: -3px; z-index: 5; }
+.divider:hover, body.resizing .divider { background: var(--accent); }
+body.resizing { cursor: col-resize; user-select: none; }
+.graph-head { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid #000; }
+.graph-head select { flex: 1; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 3px 6px; font: inherit; }
+.graph-body { position: relative; flex: 1; min-height: 0; }
+.graph-error { color: var(--err); padding: 6px 10px; font-size: 0.9em; }
+.graph-empty { padding: 16px; }
+button.icon { padding: 2px 8px; }
+.small { font-size: 0.82em; }
+
+.topic-node { width: 210px; min-height: 70px; background: #2b2d31; border: 1px solid #4a4d55; border-left: 5px solid #6b6f78; border-radius: 8px; padding: 6px 8px; font-size: 12px; color: var(--text); cursor: pointer; }
+.topic-node .topic-name { font-weight: 600; font-size: 13px; line-height: 1.25; }
+.topic-node .topic-status { color: var(--muted); font-size: 11px; margin: 1px 0 4px; }
+.topic-node .topic-meta { color: var(--muted); font-size: 11px; margin-top: 4px; }
+.topic-node.status-calibrated { border-left-color: var(--accent); }
+.topic-node.status-in_progress { border-left-color: var(--warn); }
+.topic-node.status-done { border-left-color: var(--ok); background: #263029; }
+.topic-node.start-layer { opacity: 0.72; background: #26272b; }
+.topic-node.available { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(122, 162, 247, 0.55), 0 0 12px rgba(122, 162, 247, 0.35); opacity: 1; }
+.topic-node.selected { outline: 2px solid var(--text); outline-offset: 2px; }
+.react-flow__edge.edge-broken path { stroke: var(--warn); }
+.react-flow__handle { opacity: 0; }
+
+.mastery-bar { display: flex; gap: 3px; margin: 2px 0; }
+.mastery-seg { flex: 1; height: 6px; background: #3a3d44; border-radius: 3px; overflow: hidden; }
+.mastery-seg > div { height: 100%; }
+.mastery-seg.seg-1 > div { background: #8fb3ff; }
+.mastery-seg.seg-2 > div { background: #7dcfb6; }
+.mastery-seg.seg-3 > div { background: var(--ok); }
+
+.node-panel { position: absolute; top: 0; right: 0; bottom: 0; width: min(380px, 100%); overflow-y: auto; background: var(--panel); border-left: 1px solid #000; padding: 10px 12px; z-index: 6; box-shadow: -6px 0 16px rgba(0, 0, 0, 0.35); }
+.node-panel-head { display: flex; align-items: flex-start; gap: 8px; }
+.node-panel-head strong { flex: 1; font-size: 1.05em; }
+.node-panel h4 { margin: 12px 0 4px; }
+.node-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+.button-link { display: inline-block; background: #3a3d44; color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 6px 12px; text-decoration: none; font-size: 0.9em; }
+.node-items { list-style: none; padding: 0; margin: 0; }
+.node-items > li { padding: 3px 0; border-bottom: 1px solid #34363c; }
+.level-dots { display: inline-flex; gap: 3px; margin-right: 8px; vertical-align: middle; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: #4a4d55; }
+.dot-yes { background: var(--ok); }
+.dot-inferred { background: transparent; border: 2px solid var(--ok); width: 9px; height: 9px; }
+.dot-no { background: var(--err); }
+.node-diffs { list-style: none; padding: 0 0 0 40px; margin: 2px 0; font-size: 0.85em; color: var(--warn); }
+.node-summary { margin-top: 8px; }
+.node-summary summary { cursor: pointer; font-weight: 600; }
+.msg.system { color: var(--muted); font-size: 0.85em; font-family: ui-monospace, monospace; }
+.chat main { min-height: 0; }

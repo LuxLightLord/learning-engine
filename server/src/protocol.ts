@@ -126,6 +126,8 @@ export interface CourseGraphEdge {
 
 export interface CourseGraph {
 	subject: string;
+	/** Vault folder name (obsidian://open?vault=…). */
+	vault: string;
 	nodes: CourseGraphNode[];
 	edges: CourseGraphEdge[];
 }

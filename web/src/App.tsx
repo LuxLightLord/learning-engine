@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { ImageAttachment } from "../../server/src/protocol.ts";
+import { GraphPane } from "./GraphPane.tsx";
 import { JobsPanel, jobsBadge } from "./JobsPanel.tsx";
 import type { McqAnswer } from "../../server/src/protocol.ts";
 import { Markdown } from "./Markdown.tsx";
@@ -101,6 +102,8 @@ function Item({ item, onMcqAnswer }: { item: ChatItem; onMcqAnswer: (id: string,
 			);
 		case "notice":
 			return <div className="msg notice">{item.text}</div>;
+		case "system":
+			return <div className="msg system">▸ {item.text}</div>;
 		case "report":
 			return (
 				<div className="msg report">
@@ -216,61 +219,66 @@ export function App() {
 
 			{sync.state === "warning" && sync.message && <div className="banner">⚠ {sync.message}</div>}
 
-			<main>
-				{items.map((item, i) => (
-					<Item key={i} item={item} onMcqAnswer={e.answerMcq} />
-				))}
-				{running && <div className="working">…</div>}
-				<div ref={bottom} />
-			</main>
-
-			<footer>
-				{attachments.length > 0 && (
-					<div className="thumbs pending">
-						{attachments.map((a, i) => (
-							<div key={i} className="thumb">
-								{a.image ? <img src={imgSrc(a.image)} alt="" /> : <span className="chip">📄 {a.file.name}</span>}
-								<button onClick={() => setAttachments((cur) => cur.filter((_, j) => j !== i))} title="Remove">
-									×
-								</button>
-							</div>
+			<div className="workspace">
+				<GraphPane version={e.graphVersion} connected={connected} running={running} onStart={e.startSeeded} />
+				<div className="chat">
+					<main>
+						{items.map((item, i) => (
+							<Item key={i} item={item} onMcqAnswer={e.answerMcq} />
 						))}
-					</div>
-				)}
-				<div className="composer">
-					<button onClick={() => fileInput.current?.click()} title={acceptsPdf ? "Bifoga bilder eller PDF" : "Attach image"}>
-						📎
-					</button>
-					<input
-						ref={fileInput}
-						type="file"
-						accept={acceptsPdf ? "image/*,application/pdf,.pdf" : "image/*"}
-						multiple
-						hidden
-						onChange={(ev) => {
-							if (ev.target.files) void addFiles(ev.target.files);
-							ev.target.value = "";
-						}}
-					/>
-					<textarea
-						value={text}
-						onChange={(ev) => setText(ev.target.value)}
-						onKeyDown={onKeyDown}
-						onPaste={onPaste}
-						placeholder="Message (Enter to send, Shift+Enter for newline, paste or drop images)"
-						rows={3}
-					/>
-					{running ? (
-						<button className="stop" onClick={abort}>
-							Stop
-						</button>
-					) : (
-						<button className="send" onClick={submit} disabled={!connected}>
-							Send
-						</button>
-					)}
+						{running && <div className="working">…</div>}
+						<div ref={bottom} />
+					</main>
+
+					<footer>
+						{attachments.length > 0 && (
+							<div className="thumbs pending">
+								{attachments.map((a, i) => (
+									<div key={i} className="thumb">
+										{a.image ? <img src={imgSrc(a.image)} alt="" /> : <span className="chip">📄 {a.file.name}</span>}
+										<button onClick={() => setAttachments((cur) => cur.filter((_, j) => j !== i))} title="Remove">
+											×
+										</button>
+									</div>
+								))}
+							</div>
+						)}
+						<div className="composer">
+							<button onClick={() => fileInput.current?.click()} title={acceptsPdf ? "Bifoga bilder eller PDF" : "Attach image"}>
+								📎
+							</button>
+							<input
+								ref={fileInput}
+								type="file"
+								accept={acceptsPdf ? "image/*,application/pdf,.pdf" : "image/*"}
+								multiple
+								hidden
+								onChange={(ev) => {
+									if (ev.target.files) void addFiles(ev.target.files);
+									ev.target.value = "";
+								}}
+							/>
+							<textarea
+								value={text}
+								onChange={(ev) => setText(ev.target.value)}
+								onKeyDown={onKeyDown}
+								onPaste={onPaste}
+								placeholder="Message (Enter to send, Shift+Enter for newline, paste or drop images)"
+								rows={3}
+							/>
+							{running ? (
+								<button className="stop" onClick={abort}>
+									Stop
+								</button>
+							) : (
+								<button className="send" onClick={submit} disabled={!connected}>
+									Send
+								</button>
+							)}
+						</div>
+					</footer>
 				</div>
-			</footer>
+			</div>
 
 			{jobsOpen && (
 				<JobsPanel
