@@ -111,10 +111,13 @@ export const setLessonPlan = defineTool({
 	name: "set_lesson_plan",
 	label: "Set lesson plan",
 	description:
-		"Replace the run's lesson plan with the approved items, in teaching order. Items already done stay done (done items left out are kept first); items that were planned but are left out become skipped. The first item not done becomes active.",
+		"Replace the run's lesson plan with the approved items, in teaching order. Items already done stay done (done items left out are kept first), unless listed in reopen; items that were planned but are left out become skipped. The first item not done becomes active.",
 	parameters: Type.Object({
 		run_id: Type.String(),
 		items: Type.Array(Type.String(), { minItems: 1, description: "Item ids or names, in teaching order" }),
+		reopen: Type.Optional(
+			Type.Array(Type.String(), { description: "Done items to teach again (e.g. weak in the final check): they go back to pending. Must also be in items." }),
+		),
 	}),
 	async execute(_id, p) {
 		const run = await getActiveTeachingRun(p.run_id);
@@ -124,9 +127,15 @@ export const setLessonPlan = defineTool({
 			if (ids.includes(it.id)) throw new ToolError(`${it.name} is listed twice.`);
 			ids.push(it.id);
 		}
+		const reopen = new Set<string>();
+		for (const ref of p.reopen ?? []) {
+			const it = await resolveItem(ref);
+			if (!ids.includes(it.id)) throw new ToolError(`${it.name} is in reopen but not in items.`);
+			reopen.add(it.id);
+		}
 		const old = new Map(run.plan.map((e) => [e.item_id, e.status]));
 		const keptDone = run.plan.filter((e) => e.status === "done" && !ids.includes(e.item_id));
-		const listed: PlanEntry[] = ids.map((id) => ({ item_id: id, status: old.get(id) === "done" ? "done" : "pending" }));
+		const listed: PlanEntry[] = ids.map((id) => ({ item_id: id, status: old.get(id) === "done" && !reopen.has(id) ? "done" : "pending" }));
 		const dropped: PlanEntry[] = run.plan
 			.filter((e) => !ids.includes(e.item_id) && e.status !== "done")
 			.map((e) => ({ item_id: e.item_id, status: "skipped" }));
