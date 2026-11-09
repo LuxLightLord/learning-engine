@@ -538,7 +538,7 @@ export const mergeItems = defineTool({
 	name: "merge_items",
 	label: "Merge items",
 	description:
-		"Merge duplicate items: everything of `remove` (sources, prerequisites both ways, exam problem tags, subject links, week links, mastery levels, difficulties, quiz attempts; its name becomes an alias) moves to `keep`, then `remove` and its note are deleted. Rejected if it would create a cycle.",
+		"Merge duplicate items: everything of `remove` (sources, prerequisites both ways, exam problem tags, subject links, week links, mastery levels, difficulties, quiz attempts, exercises, teaching notes and lesson plans; its name becomes an alias) moves to `keep`, then `remove` and its note are deleted. Rejected if it would create a cycle.",
 	parameters: Type.Object({
 		keep: Type.String({ description: "Item id or name to keep" }),
 		remove: Type.String({ description: "Item id or name to merge into keep and delete" }),
@@ -625,6 +625,15 @@ export const mergeItems = defineTool({
 		if (masteryMoved.length) await q(supabase.from("item_mastery").upsert(masteryMoved, { onConflict: "item_id,level" }), "item_mastery");
 		await q(supabase.from("item_difficulties").update({ item_id: keep.id }).eq("item_id", remove.id), "item_difficulties");
 		await q(supabase.from("quiz_attempts").update({ item_id: keep.id }).eq("item_id", remove.id), "quiz_attempts");
+		// exercises, teaching notes, lesson plans
+		await q(supabase.from("exercises").update({ item_id: keep.id }).eq("item_id", remove.id), "exercises");
+		await q(supabase.from("teaching_notes").update({ item_id: keep.id }).eq("item_id", remove.id), "teaching_notes");
+		const plans = await q<{ id: string; plan: { item_id: string; status: string }[] }[]>(supabase.from("teaching_runs").select("id, plan"), "teaching_runs");
+		for (const r of plans.filter((x) => x.plan.some((e) => e.item_id === remove.id))) {
+			const hasKeep = r.plan.some((e) => e.item_id === keep.id);
+			const plan = r.plan.flatMap((e) => (e.item_id !== remove.id ? [e] : hasKeep ? [] : [{ ...e, item_id: keep.id }]));
+			await q(supabase.from("teaching_runs").update({ plan }).eq("id", r.id), "teaching_runs");
+		}
 		// aliases + summary
 		const aliases = [...new Set([...keep.aliases, remove.name, ...remove.aliases])].filter((a) => a.toLowerCase() !== keep.name.toLowerCase());
 		await updateItem(keep.id, { aliases, ...(keep.summary?.trim() ? {} : { summary: remove.summary }) });
@@ -760,8 +769,8 @@ export const getItem = defineTool({
 				supabase.from("subject_items").select("role, proof_required, subjects(code)").eq("item_id", item.id) as any,
 				"subject_items",
 			),
-			q<{ location: string; documents: { title: string } | null }[]>(
-				supabase.from("item_sources").select("location, documents(title)").eq("item_id", item.id) as any,
+			q<{ location: string; document_id: string; documents: { title: string } | null }[]>(
+				supabase.from("item_sources").select("location, document_id, documents(title)").eq("item_id", item.id) as any,
 				"item_sources",
 			),
 			q<{ subject_id: string; parts: number; points: number }[]>(supabase.from("item_exam_weight").select("*").eq("item_id", item.id), "item_exam_weight"),
@@ -774,7 +783,7 @@ export const getItem = defineTool({
 			`Requires: ${edges.filter((e) => e.item_id === item.id).map((e) => name(e.prerequisite_id)).join(", ") || "–"}`,
 			`Required by: ${edges.filter((e) => e.prerequisite_id === item.id).map((e) => name(e.item_id)).join(", ") || "–"}`,
 			`Subjects: ${links.map((l) => `${l.subjects?.code} (${l.role}${l.proof_required ? ", proof required" : ""})`).join(", ") || "–"}`,
-			`Sources: ${sources.map((s) => `${s.location} (${s.documents?.title})`).join("; ") || "–"}`,
+			`Sources: ${sources.map((s) => `${s.location} (${s.documents?.title} [${s.document_id}])`).join("; ") || "–"}`,
 			`Exams: ${weights.map((w) => `${w.parts} parts, ${w.points} p`).join("; ") || "–"}`,
 			`Note: ${notePath(item.id) ?? "–"}`,
 			"",

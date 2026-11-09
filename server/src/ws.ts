@@ -2,7 +2,7 @@ import type { Server } from "node:http";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createSessionForAgent } from "./agentSession.ts";
-import type { ClientMessage, McqAnswer, McqCard, ServerMessage } from "./protocol.ts";
+import type { ClientMessage, ExerciseAnswer, ExerciseCard, McqAnswer, McqCard, ServerMessage } from "./protocol.ts";
 import type { ToolUi } from "./tools/registry.ts";
 import { AgentLoadError, loadAgent } from "./vault/agents.ts";
 import { getSyncStatus, onSyncStatus } from "./vault/sync.ts";
@@ -56,33 +56,48 @@ class Connection {
 	private session: AgentSession | undefined;
 	private unsubscribe: (() => void) | undefined;
 	private agentName: string | undefined;
-	/** Open MCQ cards waiting for an answer, by card id. */
-	private readonly pending = new Map<string, { resolve: (a: McqAnswer) => void; reject: (e: Error) => void }>();
+	/** Open cards (MCQ / exercise) waiting for an answer, by card id. */
+	private readonly pending = new Map<string, { kind: "mcq" | "exercise"; resolve: (a: unknown) => void; reject: (e: Error) => void }>();
 
-	/** Interactive UI for this connection's chat sessions (ask_mcq). */
+	/** Send a card and wait for its answer; rejects on Stop (signal), socket close or chat replaced. */
+	private ask<A>(kind: "mcq" | "exercise", id: string, msg: ServerMessage, signal?: AbortSignal): Promise<A> {
+		return new Promise<A>((resolve, reject) => {
+			if (signal?.aborted) return reject(new Error("Stopped by the user before the card was answered."));
+			if (this.ws.readyState !== this.ws.OPEN) return reject(new Error("The chat is closed."));
+			const onAbort = () => {
+				this.pending.delete(id);
+				reject(new Error("Stopped by the user before the card was answered."));
+			};
+			signal?.addEventListener("abort", onAbort, { once: true });
+			this.pending.set(id, {
+				kind,
+				resolve: (a) => {
+					signal?.removeEventListener("abort", onAbort);
+					resolve(a as A);
+				},
+				reject: (e) => {
+					signal?.removeEventListener("abort", onAbort);
+					reject(e);
+				},
+			});
+			this.send(msg);
+		});
+	}
+
+	/** Resolve an open card with the user's answer. */
+	private answer(kind: "mcq" | "exercise", id: string, value: unknown): void {
+		const p = this.pending.get(id);
+		if (!p || p.kind !== kind) throw new Error("This card is no longer open.");
+		this.pending.delete(id);
+		p.resolve(value);
+	}
+
+	/** Interactive UI for this connection's chat sessions (ask_mcq, ask_exercise). */
 	private readonly ui: ToolUi = {
-		askMcq: (card: McqCard, signal?: AbortSignal) =>
-			new Promise<McqAnswer>((resolve, reject) => {
-				if (signal?.aborted) return reject(new Error("Stopped by the user before the card was answered."));
-				if (this.ws.readyState !== this.ws.OPEN) return reject(new Error("The chat is closed."));
-				const onAbort = () => {
-					this.pending.delete(card.id);
-					reject(new Error("Stopped by the user before the card was answered."));
-				};
-				signal?.addEventListener("abort", onAbort, { once: true });
-				this.pending.set(card.id, {
-					resolve: (a) => {
-						signal?.removeEventListener("abort", onAbort);
-						resolve(a);
-					},
-					reject: (e) => {
-						signal?.removeEventListener("abort", onAbort);
-						reject(e);
-					},
-				});
-				this.send({ type: "mcq", ...card });
-			}),
+		askMcq: (card: McqCard, signal?: AbortSignal) => this.ask<McqAnswer>("mcq", card.id, { type: "mcq", ...card }, signal),
 		showResult: (id, result) => this.send({ type: "mcq_result", id, ...result }),
+		askExercise: (card: ExerciseCard, signal?: AbortSignal) => this.ask<ExerciseAnswer>("exercise", card.id, { type: "exercise", ...card }, signal),
+		showExerciseResult: (id, result) => this.send({ type: "exercise_result", id, ...result }),
 	};
 
 	constructor(private readonly ws: WebSocket) {
@@ -149,13 +164,12 @@ class Connection {
 				case "job_retry":
 					await jobRunner.retry(msg.id);
 					break;
-				case "mcq_answer": {
-					const p = this.pending.get(msg.id);
-					if (!p) throw new Error("This card is no longer open.");
-					this.pending.delete(msg.id);
-					p.resolve({ answer_index: msg.answer_index, confidence: msg.confidence, flag: msg.flag });
+				case "mcq_answer":
+					this.answer("mcq", msg.id, { answer_index: msg.answer_index, confidence: msg.confidence, flag: msg.flag } satisfies McqAnswer);
 					break;
-				}
+				case "exercise_answer":
+					this.answer("exercise", msg.id, { answer: msg.answer, confidence: msg.confidence, hints_used: msg.hints_used } satisfies ExerciseAnswer);
+					break;
 			}
 		} catch (err) {
 			if (err instanceof AgentLoadError) {

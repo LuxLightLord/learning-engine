@@ -15,7 +15,9 @@ export type ClientMessage =
 	| { type: "jobs_pause" }
 	| { type: "job_retry"; id: string }
 	/** Answer to an open MCQ card. answer_index/confidence null = "Vet inte" (or flagged). */
-	| { type: "mcq_answer"; id: string; answer_index: number | null; confidence: number | null; flag?: { comment: string } };
+	| { type: "mcq_answer"; id: string; answer_index: number | null; confidence: number | null; flag?: { comment: string } }
+	/** Answer to an open exercise card. answer/confidence null = "Vet inte". */
+	| ({ type: "exercise_answer"; id: string } & ExerciseAnswer);
 
 /** Quizzer card shown to the user (item/level and key are not sent until answered). */
 export interface McqCard {
@@ -38,6 +40,84 @@ export interface McqResult {
 	item: string;
 	level: 1 | 2 | 3;
 	flagged: boolean;
+}
+
+/** Answer types of exercise cards (checked by the SymPy helper; text = judged by the AI). */
+export type ExerciseAnswerType = "expression" | "ode" | "tuple" | "set" | "limit" | "interval" | "text";
+
+/** Teacher exercise card (the key and solution are not sent until answered). */
+export interface ExerciseCard {
+	id: string;
+	problem: string;
+	/** Revealed one at a time with "Ledtråd". */
+	hints: string[];
+	answer_type: ExerciseAnswerType;
+}
+
+export interface ExerciseAnswer {
+	/** Calculator-style text; null = "Vet inte". */
+	answer: string | null;
+	confidence: number | null;
+	hints_used: number;
+}
+
+/** Shown on the card after answering (pending = "Rättas…" until the Teacher judges). */
+export interface ExerciseResult {
+	status: "correct" | "incorrect" | "dontknow" | "pending";
+	answer_display: string;
+	solution: string;
+	checked_by: "sympy" | "ai" | null;
+	note: string | null;
+	/** Item name. */
+	item: string;
+}
+
+// ---------- course graph (GET /api/course-graph) ----------
+
+export type NodeStatus = "not_started" | "calibrated" | "in_progress" | "done";
+export type LevelValue = "yes" | "inferred" | "no" | "untested";
+
+export interface CourseGraphNode {
+	id: string;
+	name: string;
+	/** start = the course's outside prerequisites (topics with only prerequisite-role items). */
+	layer: "course" | "start";
+	items: { id: string; name: string; kind: string; levels: LevelValue[]; difficulties: { id: string; text: string; date: string }[] }[];
+	status: NodeStatus;
+	done: boolean;
+	/** Not done, and every prerequisite node (ignoring broken edges) is done. */
+	available: boolean;
+	/** Share of items reached (tested + inferred) per level 1–3. */
+	mastery: [number, number, number];
+	weeks: number[];
+	/** Exam points / parts of distinct exam problems tagged with the node's items (all exams). */
+	points: number;
+	parts: number;
+	openDifficulties: number;
+	/** Latest finished calibration. */
+	calibration: { date: string; summary: string | null } | null;
+	calibrationActive: boolean;
+	/** Active teaching run, else the latest finished one. */
+	teaching: { status: "active" | "finished"; outcome: "done" | "stopped" | null; date: string; summary: string | null; planDone: number; planTotal: number } | null;
+	/** Vault path of the topic note. */
+	notePath: string | null;
+}
+
+export interface CourseGraphEdge {
+	/** Prerequisite topic. */
+	from: string;
+	to: string;
+	/** Number of item → prerequisite links behind the edge. */
+	weight: number;
+	/** Cycle-breaking edge: drawn dashed, ignored for availability. */
+	broken: boolean;
+	links: { item: string; prerequisite: string }[];
+}
+
+export interface CourseGraph {
+	subject: string;
+	nodes: CourseGraphNode[];
+	edges: CourseGraphEdge[];
 }
 
 export type SyncState = "synced" | "pending" | "syncing" | "warning";
@@ -68,7 +148,10 @@ export type ServerMessage =
 	| { type: "report"; subject: string; text: string }
 	/** Quizzer card: the server waits for mcq_answer. */
 	| ({ type: "mcq" } & McqCard)
-	| ({ type: "mcq_result"; id: string } & McqResult);
+	| ({ type: "mcq_result"; id: string } & McqResult)
+	/** Teacher exercise card: the server waits for exercise_answer. */
+	| ({ type: "exercise" } & ExerciseCard)
+	| ({ type: "exercise_result"; id: string } & ExerciseResult);
 
 /** GET /api/jobs: the latest import with its jobs (jobs panel). */
 export interface JobListEntry {

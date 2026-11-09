@@ -1,0 +1,231 @@
+/**
+ * Supabase access for teaching runs, notes, topic progress, exercises and exercise attempts
+ * (migration 0004). Pure data access; tools are in teaching/tools.ts.
+ */
+import { isUuid, q } from "../graph/store.ts";
+import { type CalibrationRun, getRun as getCalibrationRun } from "../mastery/store.ts";
+import { emitGraphChanged } from "../events.ts";
+import { supabase } from "../supabase.ts";
+import { ToolError } from "../tools/util.ts";
+import type { AnswerSpec } from "../sympy/checker.ts";
+
+export type PlanStatus = "pending" | "active" | "done" | "skipped";
+export interface PlanEntry {
+	item_id: string;
+	status: PlanStatus;
+}
+
+export interface TeachingRun {
+	id: string;
+	subject_id: string;
+	topic_id: string;
+	status: "active" | "finished";
+	plan: PlanEntry[];
+	outcome: "done" | "stopped" | null;
+	summary: string | null;
+	started_at: string;
+	updated_at: string;
+	finished_at: string | null;
+}
+
+export interface TeachingNote {
+	id: string;
+	run_id: string;
+	item_id: string | null;
+	kind: "note" | "item_summary";
+	text: string;
+	created_at: string;
+}
+
+export interface Exercise {
+	id: string;
+	item_id: string;
+	teaching_run_id: string | null;
+	exam_problem_id: string | null;
+	problem: string;
+	hints: string[];
+	answer_spec: AnswerSpec;
+	answer_display: string;
+	solution: string;
+	created_at: string;
+}
+
+export interface ExerciseAttempt {
+	id: string;
+	exercise_id: string;
+	teaching_run_id: string | null;
+	answer: string | null;
+	confidence: number | null;
+	hints_used: number;
+	correct: boolean | null;
+	checked_by: "sympy" | "ai" | null;
+	check_note: string | null;
+	asked_at: string;
+	answered_at: string;
+	answer_ms: number | null;
+}
+
+// ---------- teaching runs ----------
+
+export async function findTeachingRun(id: string): Promise<TeachingRun | undefined> {
+	if (!isUuid(id)) return undefined;
+	const rows = await q<TeachingRun[]>(supabase.from("teaching_runs").select("*").eq("id", id.trim()), "teaching_runs");
+	return rows[0];
+}
+
+export async function getTeachingRun(id: string): Promise<TeachingRun> {
+	if (!isUuid(id)) throw new ToolError(`Invalid run id "${id}".`);
+	const run = await findTeachingRun(id);
+	if (!run) throw new ToolError(`Unknown teaching run ${id}.`);
+	return run;
+}
+
+export async function getActiveTeachingRun(id: string): Promise<TeachingRun> {
+	const run = await getTeachingRun(id);
+	if (run.status !== "active") throw new ToolError(`Teaching run ${run.id} is already finished. Start a new one with start_teaching.`);
+	return run;
+}
+
+export async function findActiveTeachingRun(subjectId: string, topicId: string): Promise<TeachingRun | undefined> {
+	const rows = await q<TeachingRun[]>(
+		supabase.from("teaching_runs").select("*").eq("subject_id", subjectId).eq("topic_id", topicId).eq("status", "active"),
+		"teaching_runs",
+	);
+	return rows[0];
+}
+
+/** The active teaching run for (subject, topic), or a new one. */
+export async function activeOrNewTeachingRun(subjectId: string, topicId: string): Promise<{ run: TeachingRun; resumed: boolean }> {
+	const existing = await findActiveTeachingRun(subjectId, topicId);
+	if (existing) return { run: existing, resumed: true };
+	const { data, error } = await supabase.from("teaching_runs").insert({ subject_id: subjectId, topic_id: topicId }).select("*").single();
+	if (error) {
+		// Lost a race against the partial unique index: use the run that won.
+		const again = await findActiveTeachingRun(subjectId, topicId);
+		if (again) return { run: again, resumed: true };
+		throw new Error(`Supabase (teaching_runs): ${error.message}`);
+	}
+	emitGraphChanged();
+	return { run: data as TeachingRun, resumed: false };
+}
+
+export async function updateTeachingRun(id: string, patch: Partial<Omit<TeachingRun, "id">>): Promise<void> {
+	await q(supabase.from("teaching_runs").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id), "teaching_runs");
+	emitGraphChanged();
+}
+
+/** Latest finished teaching run of (subject, topic) other than `exceptId`. */
+export async function previousFinishedTeachingRun(subjectId: string, topicId: string, exceptId?: string): Promise<TeachingRun | undefined> {
+	let sel = supabase
+		.from("teaching_runs")
+		.select("*")
+		.eq("subject_id", subjectId)
+		.eq("topic_id", topicId)
+		.eq("status", "finished")
+		.order("finished_at", { ascending: false })
+		.limit(2);
+	if (exceptId) sel = sel.neq("id", exceptId);
+	const rows = await q<TeachingRun[]>(sel, "teaching_runs");
+	return rows[0];
+}
+
+/** Latest finished calibration of (subject, topic). */
+export async function latestFinishedCalibration(subjectId: string, topicId: string): Promise<CalibrationRun | undefined> {
+	const rows = await q<CalibrationRun[]>(
+		supabase
+			.from("calibration_runs")
+			.select("*")
+			.eq("subject_id", subjectId)
+			.eq("topic_id", topicId)
+			.eq("status", "finished")
+			.order("finished_at", { ascending: false })
+			.limit(1),
+		"calibration_runs",
+	);
+	return rows[0];
+}
+
+/** First plan entry that is neither done nor skipped becomes "active"; the others pending. */
+export function normalizePlan(plan: PlanEntry[]): PlanEntry[] {
+	let activeSet = false;
+	return plan.map((e) => {
+		if (e.status === "done" || e.status === "skipped") return e;
+		if (!activeSet) {
+			activeSet = true;
+			return { ...e, status: "active" as const };
+		}
+		return { ...e, status: "pending" as const };
+	});
+}
+
+// ---------- notes ----------
+
+export async function notesOfRun(runId: string): Promise<TeachingNote[]> {
+	return q<TeachingNote[]>(supabase.from("teaching_notes").select("*").eq("run_id", runId).order("created_at"), "teaching_notes");
+}
+
+export async function addTeachingNote(runId: string, kind: TeachingNote["kind"], text: string, itemId: string | null): Promise<TeachingNote> {
+	return q<TeachingNote>(
+		supabase.from("teaching_notes").insert({ run_id: runId, kind, text, item_id: itemId }).select("*").single(),
+		"teaching_notes",
+	);
+}
+
+// ---------- topic progress ----------
+
+export async function setTopicDone(subjectId: string, topicId: string, done: boolean, runId: string | null): Promise<void> {
+	await q(
+		supabase.from("topic_progress").upsert(
+			{ subject_id: subjectId, topic_id: topicId, done, done_at: done ? new Date().toISOString() : null, run_id: done ? runId : null },
+			{ onConflict: "subject_id,topic_id" },
+		),
+		"topic_progress",
+	);
+	emitGraphChanged();
+}
+
+// ---------- calibration OR teaching run (shared tools: ask_mcq, set_mastery, difficulties) ----------
+
+export type AnyRun = { kind: "calibration"; run: CalibrationRun } | { kind: "teaching"; run: TeachingRun };
+
+/** Look up a run id among calibration and teaching runs. */
+export async function getAnyRun(id: string): Promise<AnyRun> {
+	if (!isUuid(id)) throw new ToolError(`Invalid run id "${id}".`);
+	const t = await findTeachingRun(id);
+	if (t) return { kind: "teaching", run: t };
+	return { kind: "calibration", run: await getCalibrationRun(id) };
+}
+
+export async function getAnyActiveRun(id: string): Promise<AnyRun> {
+	const r = await getAnyRun(id);
+	if (r.run.status !== "active") {
+		const how = r.kind === "teaching" ? "start_teaching" : "start_calibration";
+		throw new ToolError(`${r.kind === "teaching" ? "Teaching" : "Calibration"} run ${r.run.id} is already finished. Start a new one with ${how}.`);
+	}
+	return r;
+}
+
+/** Column values linking a row (quiz attempt, mastery, difficulty) to its run. */
+export function runColumns(r: AnyRun): { run_id: string | null; teaching_run_id: string | null } {
+	return r.kind === "teaching" ? { run_id: null, teaching_run_id: r.run.id } : { run_id: r.run.id, teaching_run_id: null };
+}
+
+// ---------- exercises ----------
+
+export async function getExerciseAttempt(id: string): Promise<ExerciseAttempt & { exercises: Exercise }> {
+	if (!isUuid(id)) throw new ToolError(`Invalid attempt id "${id}".`);
+	const rows = await q<(ExerciseAttempt & { exercises: Exercise })[]>(
+		supabase.from("exercise_attempts").select("*, exercises(*)").eq("id", id.trim()) as any,
+		"exercise_attempts",
+	);
+	if (!rows[0]) throw new ToolError(`Unknown exercise attempt ${id}.`);
+	return rows[0];
+}
+
+/** Exercise attempts of a run (with their exercise). */
+export async function exerciseAttemptsOfRun(runId: string): Promise<(ExerciseAttempt & { exercises: Exercise })[]> {
+	return q(
+		supabase.from("exercise_attempts").select("*, exercises(*)").eq("teaching_run_id", runId).order("answered_at") as any,
+		"exercise_attempts",
+	);
+}

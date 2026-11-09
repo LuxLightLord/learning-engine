@@ -4,7 +4,23 @@
  */
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { allEdges, getSubject, getSubjectById, type Item, loadGraph, q, resolveItem, resolveTopic } from "../graph/store.ts";
+import {
+	allEdges,
+	type Edge,
+	getSubject,
+	getSubjectById,
+	isUuid,
+	type Item,
+	loadGraph,
+	q,
+	resolveItem,
+	resolveTopic,
+	type Subject,
+	type Topic,
+	unreservedExamParts,
+} from "../graph/store.ts";
+import { emitGraphChanged } from "../events.ts";
+import { getAnyActiveRun, getAnyRun, runColumns } from "../teaching/store.ts";
 import { supabase } from "../supabase.ts";
 import type { ToolContext } from "../tools/registry.ts";
 import { ok, ToolError } from "../tools/util.ts";
@@ -16,7 +32,6 @@ import {
 	difficultiesOf,
 	getActiveRun,
 	getDifficulty,
-	getRun,
 	type Level,
 	LEVEL_SV,
 	LEVELS,
@@ -54,83 +69,114 @@ function fmtAttempt(a: Attempt, itemName: (id: string) => string): string {
 	return `- [${a.id}] ${itemName(a.item_id)} · level ${levelLabel(a.level)} · ${answer} — Q: ${oneLine(a.question, 120)}`;
 }
 
+// ---------- topic scope (start_calibration, start_teaching) ----------
+
+export interface TopicScope {
+	subject: Subject;
+	topic: Topic;
+	/** "course": the topic has content items for the subject; "start": only prerequisite-role items (start layer). */
+	layer: "course" | "start";
+	/** The topic's own items in scope (content items, or the linked items of a start-layer topic). */
+	own: Item[];
+	/** The own items + all their transitive prerequisites, sorted top-down. */
+	scope: Item[];
+	depth: Map<string, number>;
+	top: Item[];
+	edges: Edge[];
+	items: Item[];
+	topics: Topic[];
+}
+
+/** The topic's items for the subject plus all their transitive prerequisites (any topic). */
+export async function topicScope(subjectCode: string, topicRef: string): Promise<TopicScope> {
+	const subject = await getSubject(subjectCode);
+	const topic = await resolveTopic(topicRef);
+	const { items, topics } = await loadGraph();
+	const links = await q<{ item_id: string; role: string }[]>(
+		supabase.from("subject_items").select("item_id, role").eq("subject_id", subject.id),
+		"subject_items",
+	);
+	const inTopic = items.filter((i) => i.topic_id === topic.id);
+	const content = inTopic.filter((i) => links.some((l) => l.item_id === i.id && l.role === "content"));
+	const linked = inTopic.filter((i) => links.some((l) => l.item_id === i.id));
+	const own = content.length ? content : linked;
+	if (own.length === 0) throw new ToolError(`Topic "${topic.name}" has no items linked to ${subject.code}.`);
+
+	const edges = await allEdges();
+	const prereqs = transitivePrerequisites(edges, own.map((i) => i.id));
+	const scopeIds = new Set([...own.map((i) => i.id), ...prereqs]);
+	const byId = new Map(items.map((i) => [i.id, i]));
+	const scope = [...scopeIds].map((id) => byId.get(id)).filter((i): i is Item => !!i);
+
+	// Depth from the topic's items (BFS); top items = in-scope items no other in-scope item builds on.
+	const depth = new Map<string, number>();
+	const queue = own.map((i) => i.id);
+	for (const id of queue) depth.set(id, 0);
+	while (queue.length) {
+		const cur = queue.shift()!;
+		for (const e of edges.filter((x) => x.item_id === cur)) {
+			if (!depth.has(e.prerequisite_id)) {
+				depth.set(e.prerequisite_id, depth.get(cur)! + 1);
+				queue.push(e.prerequisite_id);
+			}
+		}
+	}
+	const usedInScope = new Set(edges.filter((e) => scopeIds.has(e.item_id) && scopeIds.has(e.prerequisite_id)).map((e) => e.prerequisite_id));
+	const top = own.filter((i) => !usedInScope.has(i.id));
+	scope.sort((a, b) => (depth.get(a.id) ?? 0) - (depth.get(b.id) ?? 0) || a.name.localeCompare(b.name, "sv"));
+	return { subject, topic, layer: content.length ? "course" : "start", own, scope, depth, top, edges, items, topics };
+}
+
+/** Scope listing: per item kind, topic, role, depth, summary, prerequisites, levels, open difficulties, exam parts (reserved exams excluded). */
+export async function formatScope(sc: TopicScope): Promise<string[]> {
+	const ids = sc.scope.map((i) => i.id);
+	const [mastery, diffs, parts] = await Promise.all([masteryOf(ids), difficultiesOf(ids, true), unreservedExamParts(ids)]);
+	const ownIds = new Set(sc.own.map((i) => i.id));
+	const name = (id: string) => sc.items.find((i) => i.id === id)?.name ?? id;
+	const out = [
+		`Scope: ${sc.scope.length} items (${sc.own.length} ${sc.layer === "course" ? "content items in the topic" : "items of this start-layer topic"}, ${sc.scope.length - sc.own.length} prerequisites).`,
+		`Top items (start here): ${sc.top.map((i) => i.name).join(", ") || "–"}`,
+		"",
+		"## Items (top-down; depth 0 = the topic's own items)",
+	];
+	for (const i of sc.scope) {
+		const t = sc.topics.find((x) => x.id === i.topic_id)?.name ?? "?";
+		const req = sc.edges.filter((e) => e.item_id === i.id).map((e) => name(e.prerequisite_id));
+		const row = (l: Level) => mastery.find((m) => m.item_id === i.id && m.level === l);
+		const d = diffs.filter((x) => x.item_id === i.id);
+		const role = ownIds.has(i.id) ? (sc.layer === "course" ? "content" : "topic item (start layer)") : "prerequisite";
+		out.push(
+			`- [${i.id}] ${i.name} · ${i.kind} (${KIND_SV[i.kind]}) · topic ${t} · ${role} · depth ${sc.depth.get(i.id) ?? "?"}`,
+			`  Summary: ${oneLine(i.summary) || "–"}`,
+			`  Requires: ${req.join(", ") || "–"}`,
+			...LEVELS.map((l) => `  Level ${levelLabel(l)}: ${fmtLevel(row(l))}`),
+			`  Open difficulties: ${d.length ? d.map((x) => `[${x.id}] ${x.text} (${localDate(x.created_at)})`).join("; ") : "–"}`,
+			`  Tagged exam parts: ${parts.filter((x) => x.item_id === i.id).length}`,
+		);
+	}
+	return out;
+}
+
 // ---------- start_calibration ----------
 
 export const startCalibration = defineTool({
 	name: "start_calibration",
 	label: "Start calibration",
 	description:
-		"Start (or resume) the calibration of one topic for a subject. Returns the run id and the scope: the topic's content items for the subject plus all their transitive prerequisites (any topic), with each item's levels, open difficulties and number of tagged exam parts. A resumed run also lists its attempts so far.",
+		"Start (or resume) the calibration of one topic for a subject. Returns the run id and the scope: the topic's content items for the subject (for a start-layer topic: its items linked to the subject) plus all their transitive prerequisites (any topic), with each item's levels, open difficulties and number of tagged exam parts. A resumed run also lists its attempts so far.",
 	parameters: Type.Object({
 		subject: Type.String({ description: "Course code, e.g. TMA976" }),
 		topic: Type.String({ description: "Topic id or name" }),
 	}),
 	async execute(_id, p) {
-		const s = await getSubject(p.subject);
-		const topic = await resolveTopic(p.topic);
-		const { items, topics } = await loadGraph();
-		const links = await q<{ item_id: string }[]>(
-			supabase.from("subject_items").select("item_id").eq("subject_id", s.id).eq("role", "content"),
-			"subject_items",
-		);
-		const contentIds = new Set(links.map((l) => l.item_id));
-		const content = items.filter((i) => i.topic_id === topic.id && contentIds.has(i.id));
-		if (content.length === 0) throw new ToolError(`Topic "${topic.name}" has no items linked to ${s.code} as content.`);
-
-		const edges = await allEdges();
-		const prereqs = transitivePrerequisites(edges, content.map((i) => i.id));
-		const scopeIds = new Set([...content.map((i) => i.id), ...prereqs]);
-		const byId = new Map(items.map((i) => [i.id, i]));
-		const scope = [...scopeIds].map((id) => byId.get(id)).filter((i): i is Item => !!i);
-		const name = (id: string) => byId.get(id)?.name ?? id;
-
-		// Depth from the topic's items (BFS); top items = in-scope items no other in-scope item builds on.
-		const depth = new Map<string, number>();
-		const queue = content.map((i) => i.id);
-		for (const id of queue) depth.set(id, 0);
-		while (queue.length) {
-			const cur = queue.shift()!;
-			for (const e of edges.filter((x) => x.item_id === cur)) {
-				if (!depth.has(e.prerequisite_id)) {
-					depth.set(e.prerequisite_id, depth.get(cur)! + 1);
-					queue.push(e.prerequisite_id);
-				}
-			}
-		}
-		const usedInScope = new Set(edges.filter((e) => scopeIds.has(e.item_id) && scopeIds.has(e.prerequisite_id)).map((e) => e.prerequisite_id));
-		const top = content.filter((i) => !usedInScope.has(i.id));
-
-		const ids = scope.map((i) => i.id);
-		const [{ run, resumed }, mastery, diffs, tags] = await Promise.all([
-			activeOrNewRun(s.id, topic.id),
-			masteryOf(ids),
-			difficultiesOf(ids, true),
-			q<{ item_id: string }[]>(supabase.from("problem_items").select("item_id").in("item_id", ids), "problem_items"),
-		]);
-
-		scope.sort((a, b) => (depth.get(a.id) ?? 0) - (depth.get(b.id) ?? 0) || a.name.localeCompare(b.name, "sv"));
+		const sc = await topicScope(p.subject, p.topic);
+		const { run, resumed } = await activeOrNewRun(sc.subject.id, sc.topic.id);
+		if (!resumed) emitGraphChanged(sc.subject.code);
+		const name = (id: string) => sc.items.find((i) => i.id === id)?.name ?? id;
 		const out = [
-			`Run [${run.id}] · ${resumed ? `RESUMED (started ${localDate(run.started_at)})` : "new"} · ${s.code} · topic ${topic.name}`,
-			`Scope: ${scope.length} items (${content.length} content items in the topic, ${scope.length - content.length} prerequisites).`,
-			`Top items (start here): ${top.map((i) => i.name).join(", ") || "–"}`,
-			"",
-			"## Items (top-down; depth 0 = the topic's own items)",
+			`Run [${run.id}] · ${resumed ? `RESUMED (started ${localDate(run.started_at)})` : "new"} · ${sc.subject.code} · topic ${sc.topic.name}${sc.layer === "start" ? " (start layer: outside prerequisites of the course)" : ""}`,
+			...(await formatScope(sc)),
 		];
-		for (const i of scope) {
-			const own = contentIds.has(i.id) && i.topic_id === topic.id;
-			const t = topics.find((x) => x.id === i.topic_id)?.name ?? "?";
-			const req = edges.filter((e) => e.item_id === i.id).map((e) => name(e.prerequisite_id));
-			const row = (l: Level) => mastery.find((m) => m.item_id === i.id && m.level === l);
-			const d = diffs.filter((x) => x.item_id === i.id);
-			out.push(
-				`- [${i.id}] ${i.name} · ${i.kind} (${KIND_SV[i.kind]}) · topic ${t} · ${own ? "content" : "prerequisite"} · depth ${depth.get(i.id) ?? "?"}`,
-				`  Summary: ${oneLine(i.summary) || "–"}`,
-				`  Requires: ${req.join(", ") || "–"}`,
-				...LEVELS.map((l) => `  Level ${levelLabel(l)}: ${fmtLevel(row(l))}`),
-				`  Open difficulties: ${d.length ? d.map((x) => `[${x.id}] ${x.text} (${localDate(x.created_at)})`).join("; ") : "–"}`,
-				`  Tagged exam parts: ${tags.filter((x) => x.item_id === i.id).length}`,
-			);
-		}
 		if (resumed) {
 			const attempts = await attemptsOfRun(run.id);
 			out.push("", `## Attempts so far in this run (${attempts.length})`, ...(attempts.length ? attempts.map((a) => fmtAttempt(a, name)) : ["–"]));
@@ -141,40 +187,19 @@ export const startCalibration = defineTool({
 
 // ---------- get_item_exam_parts ----------
 
-interface PartRow {
-	exam_problems: {
-		number: number;
-		part: string | null;
-		points: number | null;
-		stem_sv: string | null;
-		text_sv: string;
-		answer_sv: string | null;
-		solution_sv: string | null;
-		exams: { label: string | null; date: string | null } | null;
-	} | null;
-}
-
 export const getItemExamParts = defineTool({
 	name: "get_item_exam_parts",
 	label: "Get item exam parts",
 	description:
-		"Past exam parts tagged with an item (newest exams first): exam label, number/part, points, stem, text, answer and a short solution excerpt. Use them to ground questions (level 3: small computational variants).",
+		"Past exam parts tagged with an item (newest exams first): exam part id, exam label, number/part, points, stem, text, answer and a short solution excerpt. Use them to ground questions and exercises.",
 	parameters: Type.Object({
 		item: Type.String({ description: "Item id or name" }),
 		limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: "Max parts (default 5)" })),
 	}),
 	async execute(_id, p) {
 		const item = await resolveItem(p.item);
-		const rows = await q<PartRow[]>(
-			supabase
-				.from("problem_items")
-				.select("exam_problems(number, part, points, stem_sv, text_sv, answer_sv, solution_sv, exams(label, date))")
-				.eq("item_id", item.id) as any,
-			"problem_items",
-		);
-		const parts = rows
-			.map((r) => r.exam_problems)
-			.filter((x): x is NonNullable<PartRow["exam_problems"]> => !!x)
+		const parts = (await unreservedExamParts([item.id]))
+			.map((r) => r.part)
 			.sort((a, b) => (b.exams?.date ?? "").localeCompare(a.exams?.date ?? "") || a.number - b.number || (a.part ?? "").localeCompare(b.part ?? ""));
 		if (parts.length === 0) return ok(`No exam parts are tagged with ${item.name}.`);
 		const shown = parts.slice(0, p.limit ?? 5);
@@ -182,7 +207,7 @@ export const getItemExamParts = defineTool({
 		for (const x of shown) {
 			out.push(
 				"",
-				`## ${x.exams?.label ?? "?"} · uppgift ${x.number}${x.part ?? ""}${x.points !== null ? ` · ${x.points} p` : ""}`,
+				`## [${x.id}] ${x.exams?.label ?? "?"} · uppgift ${x.number}${x.part ?? ""}${x.points !== null ? ` · ${x.points} p` : ""}`,
 				...(x.stem_sv ? [`Stem: ${x.stem_sv}`] : []),
 				`Text: ${x.text_sv}`,
 				`Answer: ${x.answer_sv ?? "–"}`,
@@ -202,7 +227,7 @@ function buildAskMcq(ctx: ToolContext) {
 		description:
 			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte", a confidence slider (0–100 %) and "Fel i frågan" (flag + comment). The item and level are hidden until answered; then the key and your explanation are shown. Returns the choice (or "vet inte"), confidence, right/wrong and the flag comment. The attempt is stored.',
 		parameters: Type.Object({
-			run_id: Type.String({ description: "The calibration run (from start_calibration)" }),
+			run_id: Type.String({ description: "The calibration or teaching run (from start_calibration / start_teaching)" }),
 			item: Type.String({ description: "Item id or name that the question tests" }),
 			level: Type.Integer({ minimum: 1, maximum: 3, description: "1 känner till, 2 förstår, 3 kan tillämpa" }),
 			question: Type.String({ description: "Swedish, Markdown + LaTeX math; no hints" }),
@@ -212,7 +237,7 @@ function buildAskMcq(ctx: ToolContext) {
 		}),
 		async execute(toolCallId, p, signal) {
 			if (!ctx.ui) throw new ToolError("ask_mcq needs the web chat (no UI in this session).");
-			const run = await getActiveRun(p.run_id);
+			const run = await getAnyActiveRun(p.run_id);
 			const item = await resolveItem(p.item);
 			const level = p.level as Level;
 			if (!LEVELS.includes(level)) throw new ToolError("level must be 1, 2 or 3.");
@@ -244,7 +269,7 @@ function buildAskMcq(ctx: ToolContext) {
 					supabase
 						.from("quiz_attempts")
 						.insert({
-							run_id: run.id,
+							...runColumns(run),
 							item_id: item.id,
 							level,
 							question: p.question,
@@ -298,10 +323,10 @@ export const setMastery = defineTool({
 			{ minItems: 1, maxItems: 3 },
 		),
 		note: Type.String({ description: "Short Swedish note: what the evidence shows" }),
-		attempt_ids: Type.Array(Type.String(), { description: "Attempts this rests on (from ask_mcq)" }),
+		attempt_ids: Type.Array(Type.String(), { description: "Attempts this rests on (from ask_mcq / ask_exercise)" }),
 	}),
 	async execute(_id, p) {
-		const run = await getActiveRun(p.run_id);
+		const run = await getAnyActiveRun(p.run_id);
 		const item = await resolveItem(p.item);
 		const seen = new Set<number>();
 		for (const l of p.levels) {
@@ -311,10 +336,13 @@ export const setMastery = defineTool({
 		}
 		const attemptIds = [...new Set(p.attempt_ids.map((a) => a.trim()))];
 		if (attemptIds.length) {
-			const found = await q<{ id: string; run_id: string; item_id: string }[]>(
-				supabase.from("quiz_attempts").select("id, run_id, item_id").in("id", attemptIds),
-				"quiz_attempts",
-			);
+			const bad = attemptIds.filter((a) => !isUuid(a));
+			if (bad.length) throw new ToolError(`Invalid attempt ids: ${bad.join(", ")}.`);
+			const [quiz, exercise] = await Promise.all([
+				q<{ id: string }[]>(supabase.from("quiz_attempts").select("id").in("id", attemptIds), "quiz_attempts"),
+				q<{ id: string }[]>(supabase.from("exercise_attempts").select("id").in("id", attemptIds), "exercise_attempts"),
+			]);
+			const found = [...quiz, ...exercise];
 			const missing = attemptIds.filter((a) => !found.some((f) => f.id === a));
 			if (missing.length) throw new ToolError(`Unknown attempt ids: ${missing.join(", ")}.`);
 		}
@@ -326,7 +354,7 @@ export const setMastery = defineTool({
 			reached: l.reached,
 			basis: "tested" as const,
 			note: p.note.trim() || null,
-			run_id: run.id,
+			...runColumns(run),
 			attempt_ids: attemptIds,
 			assessed_at: now,
 		}));
@@ -349,7 +377,7 @@ export const setMastery = defineTool({
 						reached: true,
 						basis: "inferred" as const,
 						note: `härledd från ${item.name}`,
-						run_id: run.id,
+						...runColumns(run),
 						attempt_ids: [] as string[],
 						assessed_at: now,
 					});
@@ -393,7 +421,9 @@ export const finishCalibration = defineTool({
 		const { topics } = await loadGraph();
 		const subject = await getSubjectById(run.subject_id);
 		const topic = topics.find((t) => t.id === run.topic_id)?.name ?? "?";
-		return ok(`**${topic} · ${subject.code}**\n\n${summary}`);
+		emitGraphChanged(subject.code);
+		// details: the chat's summary box uses them for "Fortsätt med Teachern".
+		return ok(`**${topic} · ${subject.code}**\n\n${summary}`, { subject: subject.code, topic });
 	},
 });
 
@@ -406,15 +436,16 @@ export const addDifficulty = defineTool({
 	parameters: Type.Object({
 		item: Type.String({ description: "Item id or name" }),
 		text: Type.String({ description: "Swedish, one sentence" }),
-		run_id: Type.Optional(Type.String({ description: "The calibration run it was found in" })),
+		run_id: Type.Optional(Type.String({ description: "The calibration or teaching run it was found in" })),
 	}),
 	async execute(_id, p) {
 		const item = await resolveItem(p.item);
 		const text = p.text.replace(/\s+/g, " ").trim();
 		if (!text) throw new ToolError("The text must not be empty.");
-		const runId = p.run_id ? (await getRun(p.run_id)).id : null;
+		const run = p.run_id ? await getAnyRun(p.run_id) : undefined;
+		const cols = run ? runColumns(run) : { run_id: null, teaching_run_id: null };
 		const row = await q<{ id: string }>(
-			supabase.from("item_difficulties").insert({ item_id: item.id, text, run_id: runId }).select("id").single(),
+			supabase.from("item_difficulties").insert({ item_id: item.id, text, ...cols }).select("id").single(),
 			"item_difficulties",
 		);
 		await renderNotes({ items: [item.id] });

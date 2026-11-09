@@ -27,6 +27,7 @@ import {
 } from "../graph/store.ts";
 import { difficultiesOf, LEVEL_KEY, LEVELS, levelValue, localDate, masteryOf } from "../mastery/store.ts";
 import { supabase } from "../supabase.ts";
+import { emitGraphChanged } from "../events.ts";
 
 export const KNOWLEDGE_DIR = "Kunskap";
 export const SUBJECTS_DIR = "Subjects";
@@ -406,6 +407,8 @@ export function renderNotes(ids: { items?: Iterable<string>; topics?: Iterable<s
 		for (const id of new Set(ids.topics ?? [])) await renderTopicNow(id);
 		for (const id of new Set(ids.items ?? [])) await renderItemNow(id);
 		for (const id of new Set(ids.subjects ?? [])) await renderSubjectNow(id);
+		// Every graph/mastery/difficulty write re-renders notes: open course graphs refetch.
+		emitGraphChanged();
 	});
 }
 

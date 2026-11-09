@@ -303,7 +303,7 @@ async function graphPrompt(subject: Subject, imp: ImportRow): Promise<string> {
 		`Graph pass for subject ${subject.code}${subject.name ? ` (${subject.name})` : ""}, import [${imp.id}].`,
 		"",
 		"## Reports of this import's document jobs",
-		reports.join("\n\n") || "(none)",
+		reports.join("\n\n") || "(none: no new documents in this run)",
 		"",
 		"## Current knowledge graph (all subjects)",
 		await graphListing(),

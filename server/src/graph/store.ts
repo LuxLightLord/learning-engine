@@ -314,6 +314,35 @@ export async function documentCoverage(docs: DocumentRow[]): Promise<Map<string,
 	return out;
 }
 
+// ---------- exam parts (reserved exams are never shown to the Quizzer/Teacher) ----------
+
+export interface ExamPart {
+	id: string;
+	number: number;
+	part: string | null;
+	points: number | null;
+	stem_sv: string | null;
+	text_sv: string;
+	answer_sv: string | null;
+	solution_sv: string | null;
+	exams: { id: string; label: string | null; date: string | null; reserved: boolean } | null;
+}
+
+/** Exam parts tagged with the items, excluding reserved exams. */
+export async function unreservedExamParts(itemIds: string[]): Promise<{ item_id: string; part: ExamPart }[]> {
+	if (itemIds.length === 0) return [];
+	const rows = await q<{ item_id: string; exam_problems: ExamPart | null }[]>(
+		supabase
+			.from("problem_items")
+			.select("item_id, exam_problems(id, number, part, points, stem_sv, text_sv, answer_sv, solution_sv, exams(id, label, date, reserved))")
+			.in("item_id", itemIds) as any,
+		"problem_items",
+	);
+	return rows
+		.filter((r) => r.exam_problems && r.exam_problems.exams && !r.exam_problems.exams.reserved)
+		.map((r) => ({ item_id: r.item_id, part: r.exam_problems! }));
+}
+
 /** "s. 1–40, 81–120" */
 export function fmtRanges(ranges: [number, number][]): string {
 	return ranges.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(", ");
