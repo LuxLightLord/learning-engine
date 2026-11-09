@@ -1,0 +1,479 @@
+/**
+ * Quizzer tools (plan C2): calibration runs, MCQ cards, mastery per item × level (with transitive
+ * inference to prerequisites) and difficulties. Each write re-renders the affected item notes.
+ */
+import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { allEdges, getSubject, getSubjectById, type Item, loadGraph, q, resolveItem, resolveTopic } from "../graph/store.ts";
+import { supabase } from "../supabase.ts";
+import type { ToolContext } from "../tools/registry.ts";
+import { ok, ToolError } from "../tools/util.ts";
+import { KIND_SV, renderNotes } from "../vault/knowledge.ts";
+import {
+	activeOrNewRun,
+	type Attempt,
+	attemptsOfRun,
+	difficultiesOf,
+	getActiveRun,
+	getDifficulty,
+	getRun,
+	type Level,
+	LEVEL_SV,
+	LEVELS,
+	levelValue,
+	localDate,
+	masteryOf,
+	type MasteryRow,
+	transitivePrerequisites,
+} from "./store.ts";
+
+const oneLine = (s: string | null | undefined, max = 160) => {
+	const t = (s ?? "").replace(/\s+/g, " ").trim();
+	const sentence = t.match(/^.+?[.!?](\s|$)/)?.[0]?.trim() ?? t;
+	return sentence.length > max ? `${sentence.slice(0, max - 1)}…` : sentence;
+};
+const clip = (s: string | null | undefined, max: number) => {
+	const t = (s ?? "").trim();
+	return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+};
+const levelLabel = (l: number) => `${l} (${LEVEL_SV[l as Level] ?? "?"})`;
+const letter = (i: number) => String.fromCharCode(65 + i);
+
+function fmtLevel(row: MasteryRow | undefined): string {
+	if (!row) return "untested";
+	const v = levelValue(row);
+	return `${v} (${row.basis} ${localDate(row.assessed_at)}${row.note ? `: ${row.note}` : ""})`;
+}
+
+function fmtAttempt(a: Attempt, itemName: (id: string) => string): string {
+	const answer = a.flagged
+		? `FLAGGED${a.flag_comment ? ` ("${a.flag_comment}")` : ""}, excluded`
+		: a.answer_index === null
+			? "vet inte"
+			: `${a.correct ? "right" : "wrong"} (chose ${letter(a.answer_index)}, key ${letter(a.correct_index)}), confidence ${a.confidence ?? "?"} %`;
+	return `- [${a.id}] ${itemName(a.item_id)} · level ${levelLabel(a.level)} · ${answer} — Q: ${oneLine(a.question, 120)}`;
+}
+
+// ---------- start_calibration ----------
+
+export const startCalibration = defineTool({
+	name: "start_calibration",
+	label: "Start calibration",
+	description:
+		"Start (or resume) the calibration of one topic for a subject. Returns the run id and the scope: the topic's content items for the subject plus all their transitive prerequisites (any topic), with each item's levels, open difficulties and number of tagged exam parts. A resumed run also lists its attempts so far.",
+	parameters: Type.Object({
+		subject: Type.String({ description: "Course code, e.g. TMA976" }),
+		topic: Type.String({ description: "Topic id or name" }),
+	}),
+	async execute(_id, p) {
+		const s = await getSubject(p.subject);
+		const topic = await resolveTopic(p.topic);
+		const { items, topics } = await loadGraph();
+		const links = await q<{ item_id: string }[]>(
+			supabase.from("subject_items").select("item_id").eq("subject_id", s.id).eq("role", "content"),
+			"subject_items",
+		);
+		const contentIds = new Set(links.map((l) => l.item_id));
+		const content = items.filter((i) => i.topic_id === topic.id && contentIds.has(i.id));
+		if (content.length === 0) throw new ToolError(`Topic "${topic.name}" has no items linked to ${s.code} as content.`);
+
+		const edges = await allEdges();
+		const prereqs = transitivePrerequisites(edges, content.map((i) => i.id));
+		const scopeIds = new Set([...content.map((i) => i.id), ...prereqs]);
+		const byId = new Map(items.map((i) => [i.id, i]));
+		const scope = [...scopeIds].map((id) => byId.get(id)).filter((i): i is Item => !!i);
+		const name = (id: string) => byId.get(id)?.name ?? id;
+
+		// Depth from the topic's items (BFS); top items = in-scope items no other in-scope item builds on.
+		const depth = new Map<string, number>();
+		const queue = content.map((i) => i.id);
+		for (const id of queue) depth.set(id, 0);
+		while (queue.length) {
+			const cur = queue.shift()!;
+			for (const e of edges.filter((x) => x.item_id === cur)) {
+				if (!depth.has(e.prerequisite_id)) {
+					depth.set(e.prerequisite_id, depth.get(cur)! + 1);
+					queue.push(e.prerequisite_id);
+				}
+			}
+		}
+		const usedInScope = new Set(edges.filter((e) => scopeIds.has(e.item_id) && scopeIds.has(e.prerequisite_id)).map((e) => e.prerequisite_id));
+		const top = content.filter((i) => !usedInScope.has(i.id));
+
+		const ids = scope.map((i) => i.id);
+		const [{ run, resumed }, mastery, diffs, tags] = await Promise.all([
+			activeOrNewRun(s.id, topic.id),
+			masteryOf(ids),
+			difficultiesOf(ids, true),
+			q<{ item_id: string }[]>(supabase.from("problem_items").select("item_id").in("item_id", ids), "problem_items"),
+		]);
+
+		scope.sort((a, b) => (depth.get(a.id) ?? 0) - (depth.get(b.id) ?? 0) || a.name.localeCompare(b.name, "sv"));
+		const out = [
+			`Run [${run.id}] · ${resumed ? `RESUMED (started ${localDate(run.started_at)})` : "new"} · ${s.code} · topic ${topic.name}`,
+			`Scope: ${scope.length} items (${content.length} content items in the topic, ${scope.length - content.length} prerequisites).`,
+			`Top items (start here): ${top.map((i) => i.name).join(", ") || "–"}`,
+			"",
+			"## Items (top-down; depth 0 = the topic's own items)",
+		];
+		for (const i of scope) {
+			const own = contentIds.has(i.id) && i.topic_id === topic.id;
+			const t = topics.find((x) => x.id === i.topic_id)?.name ?? "?";
+			const req = edges.filter((e) => e.item_id === i.id).map((e) => name(e.prerequisite_id));
+			const row = (l: Level) => mastery.find((m) => m.item_id === i.id && m.level === l);
+			const d = diffs.filter((x) => x.item_id === i.id);
+			out.push(
+				`- [${i.id}] ${i.name} · ${i.kind} (${KIND_SV[i.kind]}) · topic ${t} · ${own ? "content" : "prerequisite"} · depth ${depth.get(i.id) ?? "?"}`,
+				`  Summary: ${oneLine(i.summary) || "–"}`,
+				`  Requires: ${req.join(", ") || "–"}`,
+				...LEVELS.map((l) => `  Level ${levelLabel(l)}: ${fmtLevel(row(l))}`),
+				`  Open difficulties: ${d.length ? d.map((x) => `[${x.id}] ${x.text} (${localDate(x.created_at)})`).join("; ") : "–"}`,
+				`  Tagged exam parts: ${tags.filter((x) => x.item_id === i.id).length}`,
+			);
+		}
+		if (resumed) {
+			const attempts = await attemptsOfRun(run.id);
+			out.push("", `## Attempts so far in this run (${attempts.length})`, ...(attempts.length ? attempts.map((a) => fmtAttempt(a, name)) : ["–"]));
+		}
+		return ok(out.join("\n"));
+	},
+});
+
+// ---------- get_item_exam_parts ----------
+
+interface PartRow {
+	exam_problems: {
+		number: number;
+		part: string | null;
+		points: number | null;
+		stem_sv: string | null;
+		text_sv: string;
+		answer_sv: string | null;
+		solution_sv: string | null;
+		exams: { label: string | null; date: string | null } | null;
+	} | null;
+}
+
+export const getItemExamParts = defineTool({
+	name: "get_item_exam_parts",
+	label: "Get item exam parts",
+	description:
+		"Past exam parts tagged with an item (newest exams first): exam label, number/part, points, stem, text, answer and a short solution excerpt. Use them to ground questions (level 3: small computational variants).",
+	parameters: Type.Object({
+		item: Type.String({ description: "Item id or name" }),
+		limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: "Max parts (default 5)" })),
+	}),
+	async execute(_id, p) {
+		const item = await resolveItem(p.item);
+		const rows = await q<PartRow[]>(
+			supabase
+				.from("problem_items")
+				.select("exam_problems(number, part, points, stem_sv, text_sv, answer_sv, solution_sv, exams(label, date))")
+				.eq("item_id", item.id) as any,
+			"problem_items",
+		);
+		const parts = rows
+			.map((r) => r.exam_problems)
+			.filter((x): x is NonNullable<PartRow["exam_problems"]> => !!x)
+			.sort((a, b) => (b.exams?.date ?? "").localeCompare(a.exams?.date ?? "") || a.number - b.number || (a.part ?? "").localeCompare(b.part ?? ""));
+		if (parts.length === 0) return ok(`No exam parts are tagged with ${item.name}.`);
+		const shown = parts.slice(0, p.limit ?? 5);
+		const out = [`${parts.length} tagged exam parts for ${item.name}; showing ${shown.length}.`];
+		for (const x of shown) {
+			out.push(
+				"",
+				`## ${x.exams?.label ?? "?"} · uppgift ${x.number}${x.part ?? ""}${x.points !== null ? ` · ${x.points} p` : ""}`,
+				...(x.stem_sv ? [`Stem: ${x.stem_sv}`] : []),
+				`Text: ${x.text_sv}`,
+				`Answer: ${x.answer_sv ?? "–"}`,
+				`Solution (excerpt): ${clip(x.solution_sv, 500) || "–"}`,
+			);
+		}
+		return ok(out.join("\n"));
+	},
+});
+
+// ---------- ask_mcq ----------
+
+function buildAskMcq(ctx: ToolContext) {
+	return defineTool({
+		name: "ask_mcq",
+		label: "Ask MCQ",
+		description:
+			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte", a confidence slider (0–100 %) and "Fel i frågan" (flag + comment). The item and level are hidden until answered; then the key and your explanation are shown. Returns the choice (or "vet inte"), confidence, right/wrong and the flag comment. The attempt is stored.',
+		parameters: Type.Object({
+			run_id: Type.String({ description: "The calibration run (from start_calibration)" }),
+			item: Type.String({ description: "Item id or name that the question tests" }),
+			level: Type.Integer({ minimum: 1, maximum: 3, description: "1 känner till, 2 förstår, 3 kan tillämpa" }),
+			question: Type.String({ description: "Swedish, Markdown + LaTeX math; no hints" }),
+			options: Type.Array(Type.String(), { minItems: 3, maxItems: 5, description: "3–5 options, exactly one correct" }),
+			correct_index: Type.Integer({ minimum: 0, description: "0-based index of the correct option" }),
+			explanation: Type.String({ description: 'Short Swedish explanation shown on "Varför?" after answering' }),
+		}),
+		async execute(toolCallId, p, signal) {
+			if (!ctx.ui) throw new ToolError("ask_mcq needs the web chat (no UI in this session).");
+			const run = await getActiveRun(p.run_id);
+			const item = await resolveItem(p.item);
+			const level = p.level as Level;
+			if (!LEVELS.includes(level)) throw new ToolError("level must be 1, 2 or 3.");
+			const options = p.options.map((o) => o.trim());
+			if (options.length < 3 || options.length > 5) throw new ToolError("Give 3–5 options.");
+			if (options.some((o) => !o)) throw new ToolError("Options must not be empty.");
+			if (new Set(options.map((o) => o.toLowerCase())).size !== options.length) throw new ToolError("Options must be distinct.");
+			if (p.correct_index < 0 || p.correct_index >= options.length) throw new ToolError(`correct_index must be 0–${options.length - 1}.`);
+			if (!p.question.trim()) throw new ToolError("The question must not be empty.");
+
+			const askedAt = new Date();
+			let answer;
+			try {
+				answer = await ctx.ui.askMcq({ id: toolCallId, question: p.question, options }, signal);
+			} catch (err) {
+				throw new ToolError(`The card was not answered: ${(err as Error).message} No attempt was stored.`);
+			}
+			const answeredAt = new Date();
+			const flagged = !!answer.flag;
+			const idx = answer.answer_index;
+			if (idx !== null && (!Number.isInteger(idx) || idx < 0 || idx >= options.length)) throw new ToolError("Invalid answer from the UI.");
+			const conf = answer.confidence;
+			if (conf !== null && (!Number.isInteger(conf) || conf < 0 || conf > 100)) throw new ToolError("Invalid confidence from the UI.");
+			const correct = flagged || idx === null ? null : idx === p.correct_index;
+
+			let attemptId = "?";
+			try {
+				const row = await q<{ id: string }>(
+					supabase
+						.from("quiz_attempts")
+						.insert({
+							run_id: run.id,
+							item_id: item.id,
+							level,
+							question: p.question,
+							options,
+							correct_index: p.correct_index,
+							explanation: p.explanation,
+							answer_index: idx,
+							confidence: idx === null ? null : conf,
+							correct,
+							flagged,
+							flag_comment: answer.flag?.comment.trim() || null,
+							asked_at: askedAt.toISOString(),
+							answered_at: answeredAt.toISOString(),
+							answer_ms: answeredAt.getTime() - askedAt.getTime(),
+						})
+						.select("id")
+						.single(),
+					"quiz_attempts",
+				);
+				attemptId = row.id;
+			} finally {
+				ctx.ui.showResult(toolCallId, { correct_index: p.correct_index, explanation: p.explanation, item: item.name, level, flagged });
+			}
+
+			const head = `Attempt [${attemptId}] · ${item.name} · level ${levelLabel(level)}: `;
+			if (flagged) {
+				const c = answer.flag?.comment.trim();
+				return ok(`${head}FLAGGED by the user ("Fel i frågan")${c ? `: "${c}"` : " (no comment)"}. The attempt does not count. Respond to the flag briefly, then ask a new question.`);
+			}
+			if (idx === null) return ok(`${head}VET INTE (the user doesn't know).`);
+			return ok(`${head}chose ${letter(idx)} ("${clip(options[idx], 120)}") · confidence ${conf ?? "?"} % · ${correct ? "RIGHT" : `WRONG (key ${letter(p.correct_index)})`}.`);
+		},
+	});
+}
+
+// ---------- set_mastery ----------
+
+export const setMastery = defineTool({
+	name: "set_mastery",
+	label: "Set mastery",
+	description:
+		"Record the tested levels of an item in this run (basis: tested), with a short note and the attempts they rest on. For each level set to reached, every transitive prerequisite without a tested row for that level is marked reached (basis: inferred). Tested rows are never overwritten by inference. Re-renders the item notes.",
+	parameters: Type.Object({
+		run_id: Type.String(),
+		item: Type.String({ description: "Item id or name" }),
+		levels: Type.Array(
+			Type.Object({
+				level: Type.Integer({ minimum: 1, maximum: 3 }),
+				reached: Type.Boolean(),
+			}),
+			{ minItems: 1, maxItems: 3 },
+		),
+		note: Type.String({ description: "Short Swedish note: what the evidence shows" }),
+		attempt_ids: Type.Array(Type.String(), { description: "Attempts this rests on (from ask_mcq)" }),
+	}),
+	async execute(_id, p) {
+		const run = await getActiveRun(p.run_id);
+		const item = await resolveItem(p.item);
+		const seen = new Set<number>();
+		for (const l of p.levels) {
+			if (!LEVELS.includes(l.level as Level)) throw new ToolError("level must be 1, 2 or 3.");
+			if (seen.has(l.level)) throw new ToolError(`Level ${l.level} is listed twice.`);
+			seen.add(l.level);
+		}
+		const attemptIds = [...new Set(p.attempt_ids.map((a) => a.trim()))];
+		if (attemptIds.length) {
+			const found = await q<{ id: string; run_id: string; item_id: string }[]>(
+				supabase.from("quiz_attempts").select("id, run_id, item_id").in("id", attemptIds),
+				"quiz_attempts",
+			);
+			const missing = attemptIds.filter((a) => !found.some((f) => f.id === a));
+			if (missing.length) throw new ToolError(`Unknown attempt ids: ${missing.join(", ")}.`);
+		}
+
+		const now = new Date().toISOString();
+		const tested = p.levels.map((l) => ({
+			item_id: item.id,
+			level: l.level,
+			reached: l.reached,
+			basis: "tested" as const,
+			note: p.note.trim() || null,
+			run_id: run.id,
+			attempt_ids: attemptIds,
+			assessed_at: now,
+		}));
+		await q(supabase.from("item_mastery").upsert(tested, { onConflict: "item_id,level" }), "item_mastery");
+
+		// Transitive inference to prerequisites without a tested row for that level.
+		const reachedLevels = p.levels.filter((l) => l.reached).map((l) => l.level as Level);
+		const inferred = new Map<string, Level[]>();
+		if (reachedLevels.length) {
+			const prereqs = [...transitivePrerequisites(await allEdges(), [item.id])].filter((id) => id !== item.id);
+			const existing = await masteryOf(prereqs);
+			const rows = [];
+			for (const pid of prereqs) {
+				for (const level of reachedLevels) {
+					const cur = existing.find((m) => m.item_id === pid && m.level === level);
+					if (cur?.basis === "tested") continue;
+					rows.push({
+						item_id: pid,
+						level,
+						reached: true,
+						basis: "inferred" as const,
+						note: `härledd från ${item.name}`,
+						run_id: run.id,
+						attempt_ids: [] as string[],
+						assessed_at: now,
+					});
+					inferred.set(pid, [...(inferred.get(pid) ?? []), level]);
+				}
+			}
+			if (rows.length) await q(supabase.from("item_mastery").upsert(rows, { onConflict: "item_id,level" }), "item_mastery");
+		}
+
+		await renderNotes({ items: [item.id, ...inferred.keys()] });
+		const { items } = await loadGraph();
+		const name = (id: string) => items.find((i) => i.id === id)?.name ?? id;
+		const saved = p.levels
+			.sort((a, b) => a.level - b.level)
+			.map((l) => `${levelLabel(l.level)}: ${l.reached ? "reached" : "not reached"}`)
+			.join(", ");
+		const inf = [...inferred.entries()].map(([id, ls]) => `${name(id)} (${ls.join(", ")})`);
+		return ok(`Saved ${item.name}: ${saved}.${inf.length ? `\nInferred (reached, basis inferred): ${inf.join("; ")}` : ""}`);
+	},
+});
+
+// ---------- finish_calibration ----------
+
+export const finishCalibration = defineTool({
+	name: "finish_calibration",
+	label: "Finish calibration",
+	description:
+		"Finish the run and store its summary (Swedish Markdown: per item what the user knows, the frontier, prerequisites to refresh and a suggested start for the Teacher). The summary is shown to the user in the chat; don't repeat it.",
+	parameters: Type.Object({
+		run_id: Type.String(),
+		summary: Type.String({ description: "Swedish Markdown" }),
+	}),
+	async execute(_id, p) {
+		const run = await getActiveRun(p.run_id);
+		const summary = p.summary.trim();
+		if (!summary) throw new ToolError("The summary must not be empty.");
+		await q(
+			supabase.from("calibration_runs").update({ status: "finished", summary, finished_at: new Date().toISOString() }).eq("id", run.id),
+			"calibration_runs",
+		);
+		const { topics } = await loadGraph();
+		const subject = await getSubjectById(run.subject_id);
+		const topic = topics.find((t) => t.id === run.topic_id)?.name ?? "?";
+		return ok(`**${topic} · ${subject.code}**\n\n${summary}`);
+	},
+});
+
+// ---------- difficulties ----------
+
+export const addDifficulty = defineTool({
+	name: "add_difficulty",
+	label: "Add difficulty",
+	description: "Add a concrete misconception/difficulty to an item (shown in its note under Svårigheter). Swedish, one sentence.",
+	parameters: Type.Object({
+		item: Type.String({ description: "Item id or name" }),
+		text: Type.String({ description: "Swedish, one sentence" }),
+		run_id: Type.Optional(Type.String({ description: "The calibration run it was found in" })),
+	}),
+	async execute(_id, p) {
+		const item = await resolveItem(p.item);
+		const text = p.text.replace(/\s+/g, " ").trim();
+		if (!text) throw new ToolError("The text must not be empty.");
+		const runId = p.run_id ? (await getRun(p.run_id)).id : null;
+		const row = await q<{ id: string }>(
+			supabase.from("item_difficulties").insert({ item_id: item.id, text, run_id: runId }).select("id").single(),
+			"item_difficulties",
+		);
+		await renderNotes({ items: [item.id] });
+		return ok(`Added difficulty [${row.id}] to ${item.name}.`);
+	},
+});
+
+export const editDifficulty = defineTool({
+	name: "edit_difficulty",
+	label: "Edit difficulty",
+	description: "Change the text of a difficulty.",
+	parameters: Type.Object({ id: Type.String(), text: Type.String({ description: "Swedish, one sentence" }) }),
+	async execute(_id, p) {
+		const d = await getDifficulty(p.id);
+		const text = p.text.replace(/\s+/g, " ").trim();
+		if (!text) throw new ToolError("The text must not be empty.");
+		await q(supabase.from("item_difficulties").update({ text, updated_at: new Date().toISOString() }).eq("id", d.id), "item_difficulties");
+		await renderNotes({ items: [d.item_id] });
+		return ok(`Updated difficulty [${d.id}].`);
+	},
+});
+
+export const resolveDifficulty = defineTool({
+	name: "resolve_difficulty",
+	label: "Resolve difficulty",
+	description: "Mark a difficulty as overcome (shown struck through with the date).",
+	parameters: Type.Object({ id: Type.String() }),
+	async execute(_id, p) {
+		const d = await getDifficulty(p.id);
+		if (d.resolved_at) return ok(`Difficulty [${d.id}] was already resolved ${localDate(d.resolved_at)}.`);
+		const now = new Date().toISOString();
+		await q(supabase.from("item_difficulties").update({ resolved_at: now, updated_at: now }).eq("id", d.id), "item_difficulties");
+		await renderNotes({ items: [d.item_id] });
+		return ok(`Resolved difficulty [${d.id}].`);
+	},
+});
+
+export const deleteDifficulty = defineTool({
+	name: "delete_difficulty",
+	label: "Delete difficulty",
+	description: "Delete a difficulty completely (use resolve_difficulty when it has been overcome).",
+	parameters: Type.Object({ id: Type.String() }),
+	async execute(_id, p) {
+		const d = await getDifficulty(p.id);
+		await q(supabase.from("item_difficulties").delete().eq("id", d.id), "item_difficulties");
+		await renderNotes({ items: [d.item_id] });
+		return ok(`Deleted difficulty [${d.id}] ("${d.text}").`);
+	},
+});
+
+export const MASTERY_TOOLS = [
+	startCalibration,
+	getItemExamParts,
+	setMastery,
+	finishCalibration,
+	addDifficulty,
+	editDifficulty,
+	resolveDifficulty,
+	deleteDifficulty,
+];
+
+export const MASTERY_TOOL_FACTORIES: [string, (ctx: ToolContext) => ToolDefinition<any, any>][] = [["ask_mcq", buildAskMcq]];

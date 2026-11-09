@@ -25,6 +25,7 @@ import {
 	weekItems,
 	weeklyReference,
 } from "../graph/store.ts";
+import { difficultiesOf, LEVEL_KEY, LEVELS, levelValue, localDate, masteryOf } from "../mastery/store.ts";
 import { supabase } from "../supabase.ts";
 
 export const KNOWLEDGE_DIR = "Kunskap";
@@ -191,7 +192,7 @@ async function renderItemNow(itemId: string): Promise<void> {
 	const topic = topics.find((t) => t.id === item.topic_id)!;
 	const name = (id: string) => items.find((i) => i.id === id)?.name;
 
-	const [edges, links, sources, weights] = await Promise.all([
+	const [edges, links, sources, weights, mastery, difficulties] = await Promise.all([
 		q<{ prerequisite_id: string }[]>(supabase.from("item_prerequisites").select("prerequisite_id").eq("item_id", itemId), "prereqs"),
 		subjectLinks([itemId]),
 		q<{ location: string; documents: { title: string } | null }[]>(
@@ -202,6 +203,8 @@ async function renderItemNow(itemId: string): Promise<void> {
 			supabase.from("item_exam_weight").select("parts, points, subject_id").eq("item_id", itemId),
 			"item_exam_weight",
 		),
+		masteryOf([itemId]),
+		difficultiesOf([itemId]),
 	]);
 	const prereqNames = edges.map((e) => name(e.prerequisite_id)).filter((n): n is string => !!n).sort((a, b) => a.localeCompare(b, "sv"));
 	const codes = links.map((l) => l.subjects?.code).filter((c): c is string => !!c).sort();
@@ -223,6 +226,20 @@ async function renderItemNow(itemId: string): Promise<void> {
 		[`## Sammanfattning`, item.summary?.trim() ?? "", `## Källor`, block(""), `## Lärt mig`, ``, `## Svårigheter`, ``].join("\n");
 	body = setSectionBlock(body, "Källor", kallor.join("\n"), "Lärt mig");
 
+	// Svårigheter: open ones first (by date), then resolved ones struck through.
+	const byDate = (a: { created_at: string }, b: { created_at: string }) => a.created_at.localeCompare(b.created_at);
+	const open = difficulties.filter((d) => !d.resolved_at).sort(byDate);
+	const resolved = difficulties.filter((d) => d.resolved_at).sort(byDate);
+	const diffLines = [
+		...open.map((d) => `- ${localDate(d.created_at)}: ${d.text}`),
+		...resolved.map((d) => `- ~~${localDate(d.created_at)}: ${d.text}~~ (löst ${localDate(d.resolved_at!)})`),
+	];
+	body = setSectionBlock(body, "Svårigheter", diffLines.join("\n"));
+
+	const masteryData: Record<string, string> = {};
+	for (const l of LEVELS) masteryData[LEVEL_KEY[l]] = levelValue(mastery.find((m) => m.level === l));
+	const latest = mastery.map((m) => m.assessed_at).sort().pop();
+
 	const data: Record<string, unknown> = {
 		id: item.id,
 		kind: item.kind,
@@ -230,6 +247,8 @@ async function renderItemNow(itemId: string): Promise<void> {
 		prerequisites: prereqNames.map(link),
 		subjects: codes,
 		aliases: item.aliases ?? [],
+		mastery: masteryData,
+		...(latest ? { assessed: localDate(latest) } : {}),
 	};
 	writeNote(target, data, body);
 	index.set(item.id, target);

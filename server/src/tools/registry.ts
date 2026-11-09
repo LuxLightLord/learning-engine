@@ -6,11 +6,23 @@ import { readDocument } from "../documents/tools.ts";
 import { GRAPH_TOOL_FACTORIES, GRAPH_TOOLS } from "../graph/tools.ts";
 import { JOB_TOOL_FACTORIES, JOB_TOOLS } from "../jobs/tools.ts";
 import { registerUpload } from "../uploads.ts";
+import { MASTERY_TOOL_FACTORIES, MASTERY_TOOLS } from "../mastery/tools.ts";
+import type { McqAnswer, McqCard, McqResult } from "../protocol.ts";
+
+/** Interactive UI of a chat session (provided by the WebSocket connection). */
+export interface ToolUi {
+	/** Show a card and wait for the answer. Rejects on abort (signal), socket close or chat replaced. */
+	askMcq(card: McqCard, signal?: AbortSignal): Promise<McqAnswer>;
+	/** Show the result on an answered card. */
+	showResult(id: string, result: McqResult): void;
+}
 
 /** Per-session context for tools (e.g. which background job the session runs). */
 export interface ToolContext {
 	/** Set for headless job sessions (ExtractorDocument/ExtractorGraph). */
 	jobId?: string;
+	/** Set for chat sessions; headless sessions have no UI. */
+	ui?: ToolUi;
 }
 
 /** A tool, or a factory that builds it for a session's context. */
@@ -31,8 +43,8 @@ export function registerToolFactory(name: string, build: (ctx: ToolContext) => A
 	entries.push({ name, build });
 }
 
-registerTools([saveTestRecord, listTestRecords, fetchWebpage, ...CANVAS_TOOLS, readDocument, ...GRAPH_TOOLS, ...JOB_TOOLS, registerUpload]);
-for (const [name, build] of [...GRAPH_TOOL_FACTORIES, ...JOB_TOOL_FACTORIES]) registerToolFactory(name, build);
+registerTools([saveTestRecord, listTestRecords, fetchWebpage, ...CANVAS_TOOLS, readDocument, ...GRAPH_TOOLS, ...JOB_TOOLS, registerUpload, ...MASTERY_TOOLS]);
+for (const [name, build] of [...GRAPH_TOOL_FACTORIES, ...JOB_TOOL_FACTORIES, ...MASTERY_TOOL_FACTORIES]) registerToolFactory(name, build);
 
 /** Built-in pi tools that may be named in agent frontmatter (they run with cwd = vault). */
 export const BUILTIN_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls", "powershell"] as const;

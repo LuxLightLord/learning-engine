@@ -13,7 +13,32 @@ export type ClientMessage =
 	| { type: "abort" }
 	| { type: "jobs_start" }
 	| { type: "jobs_pause" }
-	| { type: "job_retry"; id: string };
+	| { type: "job_retry"; id: string }
+	/** Answer to an open MCQ card. answer_index/confidence null = "Vet inte" (or flagged). */
+	| { type: "mcq_answer"; id: string; answer_index: number | null; confidence: number | null; flag?: { comment: string } };
+
+/** Quizzer card shown to the user (item/level and key are not sent until answered). */
+export interface McqCard {
+	id: string;
+	question: string;
+	options: string[];
+}
+
+export interface McqAnswer {
+	answer_index: number | null;
+	confidence: number | null;
+	flag?: { comment: string };
+}
+
+/** Shown on the card after answering. */
+export interface McqResult {
+	correct_index: number;
+	explanation: string;
+	/** Item name. */
+	item: string;
+	level: 1 | 2 | 3;
+	flagged: boolean;
+}
 
 export type SyncState = "synced" | "pending" | "syncing" | "warning";
 
@@ -40,7 +65,10 @@ export type ServerMessage =
 	| ({ type: "jobs" } & JobsStateMessage)
 	| { type: "toast"; text: string; level: "info" | "warning" | "error" }
 	/** Final import report, posted to open Extractor chats. */
-	| { type: "report"; subject: string; text: string };
+	| { type: "report"; subject: string; text: string }
+	/** Quizzer card: the server waits for mcq_answer. */
+	| ({ type: "mcq" } & McqCard)
+	| ({ type: "mcq_result"; id: string } & McqResult);
 
 /** GET /api/jobs: the latest import with its jobs (jobs panel). */
 export interface JobListEntry {

@@ -2,7 +2,8 @@ import type { Server } from "node:http";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createSessionForAgent } from "./agentSession.ts";
-import type { ClientMessage, ServerMessage } from "./protocol.ts";
+import type { ClientMessage, McqAnswer, McqCard, ServerMessage } from "./protocol.ts";
+import type { ToolUi } from "./tools/registry.ts";
 import { AgentLoadError, loadAgent } from "./vault/agents.ts";
 import { getSyncStatus, onSyncStatus } from "./vault/sync.ts";
 import { jobRunner } from "./jobs/runner.ts";
@@ -55,6 +56,34 @@ class Connection {
 	private session: AgentSession | undefined;
 	private unsubscribe: (() => void) | undefined;
 	private agentName: string | undefined;
+	/** Open MCQ cards waiting for an answer, by card id. */
+	private readonly pending = new Map<string, { resolve: (a: McqAnswer) => void; reject: (e: Error) => void }>();
+
+	/** Interactive UI for this connection's chat sessions (ask_mcq). */
+	private readonly ui: ToolUi = {
+		askMcq: (card: McqCard, signal?: AbortSignal) =>
+			new Promise<McqAnswer>((resolve, reject) => {
+				if (signal?.aborted) return reject(new Error("Stopped by the user before the card was answered."));
+				if (this.ws.readyState !== this.ws.OPEN) return reject(new Error("The chat is closed."));
+				const onAbort = () => {
+					this.pending.delete(card.id);
+					reject(new Error("Stopped by the user before the card was answered."));
+				};
+				signal?.addEventListener("abort", onAbort, { once: true });
+				this.pending.set(card.id, {
+					resolve: (a) => {
+						signal?.removeEventListener("abort", onAbort);
+						resolve(a);
+					},
+					reject: (e) => {
+						signal?.removeEventListener("abort", onAbort);
+						reject(e);
+					},
+				});
+				this.send({ type: "mcq", ...card });
+			}),
+		showResult: (id, result) => this.send({ type: "mcq_result", id, ...result }),
+	};
 
 	constructor(private readonly ws: WebSocket) {
 		const offSync = onSyncStatus((s) => this.send({ type: "sync", ...s }));
@@ -79,7 +108,13 @@ class Connection {
 		if (this.ws.readyState === this.ws.OPEN) this.ws.send(JSON.stringify(msg));
 	}
 
+	private rejectPending(reason: string): void {
+		for (const p of this.pending.values()) p.reject(new Error(reason));
+		this.pending.clear();
+	}
+
 	private disposeSession(): void {
+		this.rejectPending("The chat was closed before the card was answered.");
 		this.unsubscribe?.();
 		this.unsubscribe = undefined;
 		this.session?.dispose();
@@ -114,6 +149,13 @@ class Connection {
 				case "job_retry":
 					await jobRunner.retry(msg.id);
 					break;
+				case "mcq_answer": {
+					const p = this.pending.get(msg.id);
+					if (!p) throw new Error("This card is no longer open.");
+					this.pending.delete(msg.id);
+					p.resolve({ answer_index: msg.answer_index, confidence: msg.confidence, flag: msg.flag });
+					break;
+				}
 			}
 		} catch (err) {
 			if (err instanceof AgentLoadError) {
@@ -131,7 +173,7 @@ class Connection {
 		this.disposeSession();
 		const def = loadAgent(agentName);
 		if (!def.chat) throw new AgentLoadError([`Agent/${agentName}.md has chat: false (job role, not a chat role)`]);
-		const session = await createSessionForAgent(def);
+		const session = await createSessionForAgent(def, { toolContext: { ui: this.ui } });
 		this.session = session;
 		this.agentName = def.name;
 		this.unsubscribe = session.subscribe((event) => {

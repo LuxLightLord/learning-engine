@@ -12,6 +12,7 @@ import { fmtDate } from "../canvas/format.ts";
 import { safeFileName, subjectMaterialDir, uniqueName, vaultAbs } from "../documents/material.ts";
 import { pdfPageCount } from "../documents/pdf.ts";
 import { jobContext } from "../jobs/store.ts";
+import { difficultiesOf, localDate, masteryOf } from "../mastery/store.ts";
 import { supabase } from "../supabase.ts";
 import type { ToolContext } from "../tools/registry.ts";
 import { ok, stringEnum, ToolError } from "../tools/util.ts";
@@ -537,7 +538,7 @@ export const mergeItems = defineTool({
 	name: "merge_items",
 	label: "Merge items",
 	description:
-		"Merge duplicate items: everything of `remove` (sources, prerequisites both ways, exam problem tags, subject links, week links; its name becomes an alias) moves to `keep`, then `remove` and its note are deleted. Rejected if it would create a cycle.",
+		"Merge duplicate items: everything of `remove` (sources, prerequisites both ways, exam problem tags, subject links, week links, mastery levels, difficulties, quiz attempts; its name becomes an alias) moves to `keep`, then `remove` and its note are deleted. Rejected if it would create a cycle.",
 	parameters: Type.Object({
 		keep: Type.String({ description: "Item id or name to keep" }),
 		remove: Type.String({ description: "Item id or name to merge into keep and delete" }),
@@ -610,6 +611,20 @@ export const mergeItems = defineTool({
 			const role: SubjectRole = cur[0]?.role === "content" || l.role === "content" ? "content" : "prerequisite";
 			await linkSubjectItem(l.subject_id, keep.id, role, (cur[0]?.proof_required ?? false) || l.proof_required);
 		}
+		// mastery (per level: tested beats inferred, then the newer row), difficulties, quiz attempts
+		const mastery = await masteryOf([keep.id, remove.id]);
+		const masteryMoved: typeof mastery = [];
+		for (const r of mastery.filter((m) => m.item_id === remove.id)) {
+			const k = mastery.find((m) => m.item_id === keep.id && m.level === r.level);
+			const better =
+				!k ||
+				(r.basis === "tested" && k.basis === "inferred") ||
+				(r.basis === k.basis && new Date(r.assessed_at).getTime() > new Date(k.assessed_at).getTime());
+			if (better) masteryMoved.push({ ...r, item_id: keep.id });
+		}
+		if (masteryMoved.length) await q(supabase.from("item_mastery").upsert(masteryMoved, { onConflict: "item_id,level" }), "item_mastery");
+		await q(supabase.from("item_difficulties").update({ item_id: keep.id }).eq("item_id", remove.id), "item_difficulties");
+		await q(supabase.from("quiz_attempts").update({ item_id: keep.id }).eq("item_id", remove.id), "quiz_attempts");
 		// aliases + summary
 		const aliases = [...new Set([...keep.aliases, remove.name, ...remove.aliases])].filter((a) => a.toLowerCase() !== keep.name.toLowerCase());
 		await updateItem(keep.id, { aliases, ...(keep.summary?.trim() ? {} : { summary: remove.summary }) });
@@ -740,7 +755,7 @@ export const getItem = defineTool({
 		const { topics, items } = await loadGraph();
 		const name = (id: string) => items.find((i) => i.id === id)?.name ?? id;
 		const edges = await allEdges();
-		const [links, sources, weights] = await Promise.all([
+		const [links, sources, weights, difficulties] = await Promise.all([
 			q<{ role: string; proof_required: boolean; subjects: { code: string } | null }[]>(
 				supabase.from("subject_items").select("role, proof_required, subjects(code)").eq("item_id", item.id) as any,
 				"subject_items",
@@ -750,6 +765,7 @@ export const getItem = defineTool({
 				"item_sources",
 			),
 			q<{ subject_id: string; parts: number; points: number }[]>(supabase.from("item_exam_weight").select("*").eq("item_id", item.id), "item_exam_weight"),
+			difficultiesOf([item.id]),
 		]);
 		const out = [
 			`# ${item.name} [${item.id}]`,
@@ -764,6 +780,13 @@ export const getItem = defineTool({
 			"",
 			"Summary (as first written; the user may have edited the note since):",
 			item.summary ?? "–",
+			"",
+			"Difficulties (Svårigheter):",
+			...(difficulties.length
+				? difficulties.map(
+						(d) => `- [${d.id}] ${localDate(d.created_at)}: ${d.text}${d.resolved_at ? ` (resolved ${localDate(d.resolved_at)})` : " (open)"}`,
+					)
+				: ["–"]),
 		];
 		return ok(out.join("\n"));
 	},
