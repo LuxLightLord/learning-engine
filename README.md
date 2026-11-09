@@ -40,6 +40,8 @@ public policies.
 - `0001_test_records.sql`: Foundation test table.
 - `0002_extractor.sql`: subjects, knowledge graph (topics, items, prerequisites), documents,
   sources, past exams, imports and jobs (Step 1, Extractor).
+- `0003_quizzer.sql`: calibration runs, quiz attempts, mastery per item × level and difficulties
+  (Step 2, Quizzer).
 
 ## What happens on start
 
@@ -71,6 +73,22 @@ document (or page range) plus a final graph pass.
 - In an Extractor chat, 📎 also accepts PDFs. Attachments are stored in `Material/_inbox/` (photos
   downscaled) and filed under a subject by the Extractor.
 
+## Quizzer
+
+Pick **Quizzer** and write e.g. "Kalibrera Taylorutveckling". It calibrates one topic of a subject
+top-down (the topic's content items, then prerequisites as deep as needed) with multiple-choice cards:
+3–5 options, **Vet inte**, a confidence slider (0–100 %, no default) and **Fel i frågan** (flag +
+comment). Keys: `1`–`5` pick, `←`/`→` slider ±10, `Enter` = Svara. Item and level are shown after
+answering, with **Varför?** for the explanation.
+
+- Every answered/flagged card is stored in `quiz_attempts`. The Quizzer sets levels per item
+  (`item_mastery`: känner till / förstår / kan tillämpa, basis tested or inferred; knowing an item
+  marks its untested prerequisites as inferred).
+- Item notes get `mastery` + `assessed` frontmatter and a generated block under `## Svårigheter`
+  (from `item_difficulties`; change it by asking an agent). Text outside the block is kept.
+- A run left unfinished (chat closed, Stop) is resumed by the next calibration of the same topic.
+  "Nu räcker det" finishes it with a summary (shown in the chat, stored in `calibration_runs`).
+
 ## Layout
 
 ```
@@ -88,10 +106,12 @@ server/   Node + TypeScript (Express + ws, pi SDK)
   src/documents/         PDFs (mupdf text + page images), photos (sharp), read_document
   src/graph/             subjects, knowledge graph, documents, exams (store + tools)
   src/jobs/              job runner, queue_import / job_status / finish_job
+  src/mastery/           calibration runs, ask_mcq, set_mastery (+ inference), difficulties
   src/uploads.ts         register_upload;  src/uploadRoute.ts  POST /api/upload
   src/agentSession.ts    pi session from an agent definition
   src/ws.ts              WebSocket protocol (types in src/protocol.ts)
-web/      React + Vite chat UI (Markdown + KaTeX, images/PDFs, tool activity, agent picker, jobs panel)
+web/      React + Vite chat UI (Markdown + KaTeX, images/PDFs, tool activity, agent picker, jobs panel,
+          Quizzer cards)
 sympy/    Python/SymPy helper (placeholder)
 supabase/migrations/     SQL
 .sessions/               local pi chat + job sessions (gitignored, not synced)
