@@ -225,7 +225,7 @@ function buildAskMcq(ctx: ToolContext) {
 		name: "ask_mcq",
 		label: "Ask MCQ",
 		description:
-			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte", a confidence slider (0–100 %) and "Fel i frågan" (flag + comment). The item and level are hidden until answered; then the key and your explanation are shown. Returns the choice (or "vet inte"), confidence, right/wrong and the flag comment. The attempt is stored.',
+			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. Returns the choice (or "vet inte"), confidence and right/wrong. The attempt is stored.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The calibration or teaching run (from start_calibration / start_teaching)" }),
 			item: Type.String({ description: "Item id or name that the question tests" }),
@@ -256,12 +256,11 @@ function buildAskMcq(ctx: ToolContext) {
 				throw new ToolError(`The card was not answered: ${(err as Error).message} No attempt was stored.`);
 			}
 			const answeredAt = new Date();
-			const flagged = !!answer.flag;
 			const idx = answer.answer_index;
 			if (idx !== null && (!Number.isInteger(idx) || idx < 0 || idx >= options.length)) throw new ToolError("Invalid answer from the UI.");
 			const conf = answer.confidence;
 			if (conf !== null && (!Number.isInteger(conf) || conf < 0 || conf > 100)) throw new ToolError("Invalid confidence from the UI.");
-			const correct = flagged || idx === null ? null : idx === p.correct_index;
+			const correct = idx === null ? null : idx === p.correct_index;
 
 			let attemptId = "?";
 			try {
@@ -279,8 +278,6 @@ function buildAskMcq(ctx: ToolContext) {
 							answer_index: idx,
 							confidence: idx === null ? null : conf,
 							correct,
-							flagged,
-							flag_comment: answer.flag?.comment.trim() || null,
 							asked_at: askedAt.toISOString(),
 							answered_at: answeredAt.toISOString(),
 							answer_ms: answeredAt.getTime() - askedAt.getTime(),
@@ -291,14 +288,10 @@ function buildAskMcq(ctx: ToolContext) {
 				);
 				attemptId = row.id;
 			} finally {
-				ctx.ui.showResult(toolCallId, { correct_index: p.correct_index, explanation: p.explanation, item: item.name, level, flagged });
+				ctx.ui.showResult(toolCallId, { correct_index: p.correct_index, explanation: p.explanation, item: item.name, level });
 			}
 
 			const head = `Attempt [${attemptId}] · ${item.name} · level ${levelLabel(level)}: `;
-			if (flagged) {
-				const c = answer.flag?.comment.trim();
-				return ok(`${head}FLAGGED by the user ("Fel i frågan")${c ? `: "${c}"` : " (no comment)"}. The attempt does not count. Respond to the flag briefly, then ask a new question.`);
-			}
 			if (idx === null) return ok(`${head}VET INTE (the user doesn't know).`);
 			return ok(`${head}chose ${letter(idx)} ("${clip(options[idx], 120)}") · confidence ${conf ?? "?"} % · ${correct ? "RIGHT" : `WRONG (key ${letter(p.correct_index)})`}.`);
 		},

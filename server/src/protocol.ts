@@ -22,8 +22,8 @@ export type ClientMessage =
 	| { type: "jobs_start" }
 	| { type: "jobs_pause" }
 	| { type: "job_retry"; id: string }
-	/** Answer to an open MCQ card. answer_index/confidence null = "Vet inte" (or flagged). */
-	| { type: "mcq_answer"; id: string; answer_index: number | null; confidence: number | null; flag?: { comment: string } }
+	/** Answer to an open MCQ card. answer_index/confidence null = "Vet inte". */
+	| { type: "mcq_answer"; id: string; answer_index: number | null; confidence: number | null }
 	/** Answer to an open exercise card. answer/confidence null = "Vet inte". */
 	| ({ type: "exercise_answer"; id: string } & ExerciseAnswer)
 	/** Live preview of an exercise answer (rendered by SymPy). */
@@ -39,7 +39,6 @@ export interface McqCard {
 export interface McqAnswer {
 	answer_index: number | null;
 	confidence: number | null;
-	flag?: { comment: string };
 }
 
 /** Shown on the card after answering. */
@@ -49,7 +48,6 @@ export interface McqResult {
 	/** Item name. */
 	item: string;
 	level: 1 | 2 | 3;
-	flagged: boolean;
 }
 
 /** Answer types of exercise cards (checked by the SymPy helper; text = judged by the AI). */

@@ -8,7 +8,7 @@ const letter = (i: number) => String.fromCharCode(65 + i);
 const SLIDER_STEP = 10;
 
 /** Is the keyboard focus in a text field (keys then belong to it, not the card)? */
-function typingInField(): boolean {
+export function typingInField(): boolean {
 	const el = document.activeElement as HTMLElement | null;
 	if (!el) return false;
 	if (el.tagName === "TEXTAREA" || el.isContentEditable) return true;
@@ -16,15 +16,13 @@ function typingInField(): boolean {
 }
 
 /**
- * Quizzer multiple-choice card. Open: options, confidence slider (no default), Svara, Vet inte, Fel i frågan.
+ * Quizzer/Teacher multiple-choice card. Open: options, confidence slider (no default), Svara, Vet inte.
  * Keys while open: 1–5 pick, ←/→ slider ±10, Enter = Svara. After answering: right/wrong, key,
  * item · level, and "Varför?" for the explanation.
  */
 export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: string, answer: McqAnswer) => void }) {
 	const [selected, setSelected] = useState<number | null>(null);
 	const [confidence, setConfidence] = useState<number | null>(null);
-	const [flagOpen, setFlagOpen] = useState(false);
-	const [flagComment, setFlagComment] = useState("");
 	const [showWhy, setShowWhy] = useState(false);
 	const open = part.status === "open";
 	const canSubmit = open && selected !== null && confidence !== null;
@@ -34,7 +32,6 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 		onAnswer(part.id, { answer_index: selected, confidence });
 	};
 	const dontKnow = () => open && onAnswer(part.id, { answer_index: null, confidence: null });
-	const sendFlag = () => open && onAnswer(part.id, { answer_index: null, confidence: null, flag: { comment: flagComment.trim() } });
 
 	useEffect(() => {
 		if (!open) return;
@@ -64,16 +61,15 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 		if (open && selected === i) cls.push("selected");
 		if (r) {
 			if (i === r.correct_index) cls.push("key");
-			if (!r.flagged && a?.answer_index === i && i !== r.correct_index) cls.push("wrong");
-			if (!r.flagged && a?.answer_index === i) cls.push("chosen");
+			if (a?.answer_index === i && i !== r.correct_index) cls.push("wrong");
+			if (a?.answer_index === i) cls.push("chosen");
 		} else if (!open && a?.answer_index === i) cls.push("chosen");
 		return cls.join(" ");
 	};
 
 	let verdict: { text: string; cls: string } | undefined;
 	if (r) {
-		if (r.flagged) verdict = { text: "Flaggad", cls: "flagged" };
-		else if (a?.answer_index === null || a?.answer_index === undefined) verdict = { text: "Vet inte", cls: "dontknow" };
+		if (a?.answer_index === null || a?.answer_index === undefined) verdict = { text: "Vet inte", cls: "dontknow" };
 		else if (a.answer_index === r.correct_index) verdict = { text: "Rätt", cls: "right" };
 		else verdict = { text: "Fel", cls: "wrong" };
 	}
@@ -113,22 +109,7 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 							Svara
 						</button>
 						<button onClick={dontKnow}>Vet inte</button>
-						<button className="mcq-flag" onClick={() => setFlagOpen((f) => !f)}>
-							Fel i frågan
-						</button>
 					</div>
-					{flagOpen && (
-						<div className="mcq-flagbox">
-							<textarea
-								value={flagComment}
-								onChange={(ev) => setFlagComment(ev.target.value)}
-								placeholder="Vad är fel? (valfritt)"
-								rows={2}
-								autoFocus
-							/>
-							<button onClick={sendFlag}>Skicka</button>
-						</div>
-					)}
 				</>
 			)}
 
@@ -139,29 +120,19 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 				<div className="mcq-result">
 					<div className="mcq-meta">
 						<span className={`mcq-verdict ${verdict.cls}`}>{verdict.text}</span>
-						{!r.flagged && a?.confidence !== null && a?.confidence !== undefined && <span className="muted"> · säkerhet {a.confidence} %</span>}
+						{a?.confidence !== null && a?.confidence !== undefined && <span className="muted"> · säkerhet {a.confidence} %</span>}
 						<span className="muted">
 							{" "}
 							· {r.item} · {LEVEL_SV[r.level] ?? r.level}
 						</span>
 					</div>
-					{r.flagged && a?.flag?.comment && <div className="muted">Din kommentar: {a.flag.comment}</div>}
-					{r.flagged ? (
+					<button className="mcq-why-toggle" onClick={() => setShowWhy((s) => !s)}>
+						{showWhy ? "Dölj" : "Varför?"}
+					</button>
+					{showWhy && (
 						<div className="mcq-why">
-							<div className="muted">Facit: {letter(r.correct_index)}</div>
 							<Markdown text={r.explanation} />
 						</div>
-					) : (
-						<>
-							<button className="mcq-why-toggle" onClick={() => setShowWhy((s) => !s)}>
-								{showWhy ? "Dölj" : "Varför?"}
-							</button>
-							{showWhy && (
-								<div className="mcq-why">
-									<Markdown text={r.explanation} />
-								</div>
-							)}
-						</>
 					)}
 				</div>
 			)}

@@ -1,14 +1,23 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
-import type { ImageAttachment } from "../../server/src/protocol.ts";
+import type { ExerciseAnswer, ExerciseAnswerType, ImageAttachment, McqAnswer, SessionSeed } from "../../server/src/protocol.ts";
+import { ExerciseCard } from "./ExerciseCard.tsx";
 import { GraphPane } from "./GraphPane.tsx";
 import { JobsPanel, jobsBadge } from "./JobsPanel.tsx";
-import type { McqAnswer } from "../../server/src/protocol.ts";
 import { Markdown } from "./Markdown.tsx";
 import { McqCard } from "./McqCard.tsx";
 import { useEngine, type Attachment, type ChatItem, type Part } from "./useEngine.ts";
 
-/** Tool whose successful result is shown as a visible summary box (end of a calibration). */
-const SUMMARY_TOOL = "finish_calibration";
+/** Tools whose successful result is shown as a visible summary box (end of a calibration / lesson). */
+const CALIBRATION_SUMMARY_TOOL = "finish_calibration";
+const TEACHING_SUMMARY_TOOL = "finish_teaching";
+
+interface ItemHandlers {
+	onMcqAnswer: (id: string, answer: McqAnswer) => void;
+	onExerciseAnswer: (id: string, answer: ExerciseAnswer) => void;
+	requestPreview: (type: ExerciseAnswerType, text: string) => Promise<{ latex: string | null; error?: string }>;
+	/** Seeded start from a summary box ("Fortsätt med Teachern"). */
+	onSeed: (seed: SessionSeed) => void;
+}
 
 function readImage(file: File): Promise<ImageAttachment> {
 	return new Promise((resolve, reject) => {
@@ -39,7 +48,25 @@ function ToolLine({ part }: { part: Extract<Part, { kind: "tool" }> }) {
 	);
 }
 
-function Item({ item, onMcqAnswer }: { item: ChatItem; onMcqAnswer: (id: string, answer: McqAnswer) => void }) {
+/** Summary box of finish_calibration ("Kalibrering klar" + Fortsätt med Teachern) / finish_teaching ("Lektion klar" / "Lektion pausad"). */
+function SummaryBox({ part, onSeed }: { part: Extract<Part, { kind: "tool" }>; onSeed: ItemHandlers["onSeed"] }) {
+	const d = (part.details ?? {}) as { subject?: string; topic?: string; outcome?: "done" | "stopped" };
+	const calibration = part.name === CALIBRATION_SUMMARY_TOOL;
+	const title = calibration ? "Kalibrering klar" : d.outcome === "done" ? "Lektion klar" : "Lektion pausad";
+	return (
+		<div className={`msg report summary ${!calibration && d.outcome !== "done" ? "paused" : ""}`}>
+			<div className="report-title">{title}</div>
+			<Markdown text={part.result ?? ""} />
+			{calibration && d.subject && d.topic && (
+				<button className="send summary-action" onClick={() => onSeed({ kind: "teach", subject: d.subject!, topic: d.topic! })}>
+					Fortsätt med Teachern
+				</button>
+			)}
+		</div>
+	);
+}
+
+function Item({ item, h }: { item: ChatItem; h: ItemHandlers }) {
 	switch (item.role) {
 		case "user":
 			return (
@@ -75,12 +102,11 @@ function Item({ item, onMcqAnswer }: { item: ChatItem; onMcqAnswer: (id: string,
 								<div className="thinking-text">{p.text}</div>
 							</details>
 						) : p.kind === "mcq" ? (
-							<McqCard key={i} part={p} onAnswer={onMcqAnswer} />
-						) : p.name === SUMMARY_TOOL && p.status === "ok" && p.result ? (
-							<div key={i} className="msg report summary">
-								<div className="report-title">Kalibrering klar</div>
-								<Markdown text={p.result} />
-							</div>
+							<McqCard key={i} part={p} onAnswer={h.onMcqAnswer} />
+						) : p.kind === "exercise" ? (
+							<ExerciseCard key={i} part={p} onAnswer={h.onExerciseAnswer} requestPreview={h.requestPreview} />
+						) : (p.name === CALIBRATION_SUMMARY_TOOL || p.name === TEACHING_SUMMARY_TOOL) && p.status === "ok" && p.result ? (
+							<SummaryBox key={i} part={p} onSeed={h.onSeed} />
 						) : (
 							<ToolLine key={i} part={p} />
 						),
@@ -104,6 +130,12 @@ function Item({ item, onMcqAnswer }: { item: ChatItem; onMcqAnswer: (id: string,
 			return <div className="msg notice">{item.text}</div>;
 		case "system":
 			return <div className="msg system">▸ {item.text}</div>;
+		case "divider":
+			return (
+				<div className="context-divider">
+					<span>Nytt sammanhang: {item.label}</span>
+				</div>
+			);
 		case "report":
 			return (
 				<div className="msg report">
@@ -170,6 +202,13 @@ export function App() {
 		void addFiles(ev.dataTransfer.files);
 	};
 
+	/** Seeded start (graph panel / summary box); confirm when a turn is running. */
+	const startSeeded = (seed: SessionSeed) => {
+		if (running && !window.confirm("En tur pågår i chatten. Avbryta den och starta en ny chatt?")) return;
+		e.startSeeded(seed);
+	};
+	const handlers: ItemHandlers = { onMcqAnswer: e.answerMcq, onExerciseAnswer: e.answerExercise, requestPreview: e.requestPreview, onSeed: startSeeded };
+
 	const pickerOptions = agent && !agents.includes(agent.agent) ? [agent.agent, ...agents] : agents;
 
 	return (
@@ -224,7 +263,7 @@ export function App() {
 				<div className="chat">
 					<main>
 						{items.map((item, i) => (
-							<Item key={i} item={item} onMcqAnswer={e.answerMcq} />
+							<Item key={i} item={item} h={handlers} />
 						))}
 						{running && <div className="working">…</div>}
 						<div ref={bottom} />

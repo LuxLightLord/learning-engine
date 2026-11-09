@@ -180,7 +180,7 @@ class Connection {
 					await jobRunner.retry(msg.id);
 					break;
 				case "mcq_answer":
-					this.answer("mcq", msg.id, { answer_index: msg.answer_index, confidence: msg.confidence, flag: msg.flag } satisfies McqAnswer);
+					this.answer("mcq", msg.id, { answer_index: msg.answer_index, confidence: msg.confidence } satisfies McqAnswer);
 					break;
 				case "preview_request": {
 					const r = await previewAnswer(msg.answer_type, msg.text);

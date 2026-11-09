@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
 	ClientMessage,
+	ExerciseAnswer,
+	ExerciseAnswerType,
+	ExerciseResult,
 	ImageAttachment,
 	JobsStateMessage,
 	McqAnswer,
@@ -10,8 +13,9 @@ import type {
 	SyncState,
 } from "../../server/src/protocol.ts";
 
-/** Tool whose call is shown as an McqCard instead of a tool line (its args contain the key). */
+/** Tools whose calls are shown as cards instead of tool lines (their args contain the key). */
 const MCQ_TOOL = "ask_mcq";
+const EXERCISE_TOOL = "ask_exercise";
 
 export type McqPart = {
 	kind: "mcq";
@@ -24,11 +28,33 @@ export type McqPart = {
 	result?: McqResult;
 };
 
+export type ExercisePart = {
+	kind: "exercise";
+	id: string;
+	problem: string;
+	hints: string[];
+	answer_type: ExerciseAnswerType;
+	/** open: waiting for the user; sent: answered, waiting for the result; done: result shown (may still be "pending" until judged); aborted: never answered. */
+	status: "open" | "sent" | "done" | "aborted";
+	answer?: ExerciseAnswer;
+	result?: ExerciseResult;
+};
+
 export type Part =
 	| { kind: "text"; text: string }
 	| { kind: "thinking"; text: string }
-	| { kind: "tool"; id: string; name: string; args: unknown; status: "running" | "ok" | "error"; result?: string }
-	| McqPart;
+	| { kind: "tool"; id: string; name: string; args: unknown; status: "running" | "ok" | "error"; result?: string; details?: unknown }
+	| McqPart
+	| ExercisePart;
+
+/** Update the exercise part with this id anywhere in the chat. */
+function updateExercise(items: ChatItem[], id: string, fn: (p: ExercisePart) => ExercisePart): ChatItem[] {
+	return items.map((it) =>
+		it.role === "assistant" && it.parts.some((p) => p.kind === "exercise" && p.id === id)
+			? { ...it, parts: it.parts.map((p) => (p.kind === "exercise" && p.id === id ? fn(p) : p)) }
+			: it,
+	);
+}
 
 /** Update the mcq part with this id anywhere in the chat. */
 function updateMcq(items: ChatItem[], id: string, fn: (p: McqPart) => McqPart): ChatItem[] {
@@ -46,6 +72,8 @@ export type ChatItem =
 	| { role: "notice"; text: string }
 	/** A prompt the server sent by itself (seeded start / fresh session). */
 	| { role: "system"; text: string }
+	/** The chat continued in a fresh session (earlier messages are no longer in context). */
+	| { role: "divider"; label: string }
 	| { role: "report"; subject: string; text: string };
 
 export interface AgentInfo {
@@ -126,6 +154,8 @@ export function useEngine() {
 	const everConnected = useRef(false);
 	const wantedAgent = useRef(initialAgent());
 	const toastId = useRef(0);
+	const previewId = useRef(0);
+	const previewWaiters = useRef(new Map<string, (r: { latex: string | null; error?: string }) => void>());
 
 	const sendRaw = useCallback((msg: ClientMessage) => {
 		const ws = wsRef.current;
@@ -161,7 +191,7 @@ export function useEngine() {
 					setItems((it) => appendDelta(it, "thinking", msg.delta));
 					break;
 				case "tool_start":
-					if (msg.name === MCQ_TOOL) break; // shown as a card when the mcq message arrives
+					if (msg.name === MCQ_TOOL || msg.name === EXERCISE_TOOL) break; // shown as a card when the card message arrives
 					setItems((it) =>
 						updateTurn(it, (parts) => [...parts, { kind: "tool", id: msg.id, name: msg.name, args: msg.args, status: "running" }]),
 					);
@@ -172,9 +202,15 @@ export function useEngine() {
 						setItems((it) => updateMcq(it, msg.id, (p) => (p.status === "done" ? p : { ...p, status: "aborted" })));
 						break;
 					}
+					if (msg.name === EXERCISE_TOOL) {
+						setItems((it) => updateExercise(it, msg.id, (p) => (p.status === "done" ? p : { ...p, status: "aborted" })));
+						break;
+					}
 					setItems((it) =>
 						updateTurn(it, (parts) =>
-							parts.map((p) => (p.kind === "tool" && p.id === msg.id ? { ...p, status: msg.isError ? "error" : "ok", result: msg.result } : p)),
+							parts.map((p) =>
+								p.kind === "tool" && p.id === msg.id ? { ...p, status: msg.isError ? "error" : "ok", result: msg.result, details: msg.details } : p,
+							),
 						),
 					);
 					break;
@@ -204,6 +240,28 @@ export function useEngine() {
 					setItems((it) =>
 						updateTurn(it, (parts) => [...parts, { kind: "mcq", id: msg.id, question: msg.question, options: msg.options, status: "open" }]),
 					);
+					break;
+				case "exercise":
+					setItems((it) =>
+						updateTurn(it, (parts) => [
+							...parts,
+							{ kind: "exercise", id: msg.id, problem: msg.problem, hints: msg.hints, answer_type: msg.answer_type, status: "open" },
+						]),
+					);
+					break;
+				case "exercise_result": {
+					const { type: _t, id, ...result } = msg;
+					setItems((it) => updateExercise(it, id, (p) => ({ ...p, status: "done", result })));
+					break;
+				}
+				case "preview": {
+					const w = previewWaiters.current.get(msg.id);
+					previewWaiters.current.delete(msg.id);
+					w?.({ latex: msg.latex, error: msg.error });
+					break;
+				}
+				case "context_reset":
+					setItems((it) => [...it, { role: "divider", label: msg.label }]);
 					break;
 				case "mcq_result": {
 					const { type: _t, id, ...result } = msg;
@@ -239,7 +297,12 @@ export function useEngine() {
 						// Cards of the old chat can no longer be answered.
 						const closed = it.map((x) =>
 							x.role === "assistant"
-								? { ...x, parts: x.parts.map((p) => (p.kind === "mcq" && p.status !== "done" ? { ...p, status: "aborted" as const } : p)) }
+								? {
+										...x,
+										parts: x.parts.map((p) =>
+											(p.kind === "mcq" || p.kind === "exercise") && p.status !== "done" ? { ...p, status: "aborted" as const } : p,
+										),
+									}
 								: x,
 						);
 						return [...closed, { role: "notice", text: "Reconnected to the Engine. A new chat was started." }];
@@ -291,6 +354,28 @@ export function useEngine() {
 			setItems((it) => updateMcq(it, id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p)));
 			sendRaw({ type: "mcq_answer", id, ...answer });
 		},
+		[sendRaw],
+	);
+
+	const answerExercise = useCallback(
+		(id: string, answer: ExerciseAnswer) => {
+			setItems((it) => updateExercise(it, id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p)));
+			sendRaw({ type: "exercise_answer", id, ...answer });
+		},
+		[sendRaw],
+	);
+
+	/** Live preview of an exercise answer (SymPy on the server). */
+	const requestPreview = useCallback(
+		(answerType: ExerciseAnswerType, text: string) =>
+			new Promise<{ latex: string | null; error?: string }>((resolve) => {
+				const id = String(++previewId.current);
+				previewWaiters.current.set(id, resolve);
+				sendRaw({ type: "preview_request", id, answer_type: answerType, text });
+				window.setTimeout(() => {
+					if (previewWaiters.current.delete(id)) resolve({ latex: null, error: "Ingen förhandsvisning (timeout)." });
+				}, 8000);
+			}),
 		[sendRaw],
 	);
 
@@ -351,6 +436,8 @@ export function useEngine() {
 		send,
 		abort,
 		answerMcq,
+		answerExercise,
+		requestPreview,
 		newChat,
 		switchAgent,
 		startSeeded,

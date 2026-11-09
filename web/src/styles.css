@@ -101,7 +101,7 @@ header select { background: var(--bg); color: var(--text); border: 1px solid #55
 .msg.report { border-left: 3px solid var(--ok); padding: 6px 12px; background: #24262b; border-radius: 6px; }
 .report-title { color: var(--ok); font-weight: 600; margin-bottom: 4px; }
 
-/* Quizzer MCQ card + calibration summary */
+/* MCQ card (Quizzer/Teacher) + summary boxes */
 .mcq { background: #24262b; border: 1px solid #3a3d44; border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
 .mcq-question { margin-bottom: 8px; }
 .mcq-options { display: flex; flex-direction: column; gap: 6px; }
@@ -118,15 +118,11 @@ header select { background: var(--bg); color: var(--text); border: 1px solid #55
 .mcq-confidence input.unset { opacity: 0.35; }
 .mcq-conf-value { min-width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }
 .mcq-actions { display: flex; gap: 8px; margin-top: 10px; }
-.mcq-flag { margin-left: auto; font-size: 0.85em; }
-.mcq-flagbox { display: flex; gap: 8px; align-items: flex-end; margin-top: 8px; }
-.mcq-flagbox textarea { flex: 1; background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 6px; font: inherit; }
 .mcq-meta { margin-top: 10px; }
 .mcq-verdict { font-weight: 700; }
 .mcq-verdict.right { color: var(--ok); }
 .mcq-verdict.wrong { color: var(--err); }
 .mcq-verdict.dontknow { color: var(--warn); }
-.mcq-verdict.flagged { color: var(--warn); }
 .mcq-result { margin-top: 4px; }
 .mcq-why-toggle { margin-top: 8px; font-size: 0.85em; padding: 3px 10px; }
 .mcq-why { margin-top: 6px; padding: 6px 10px; border-left: 2px solid #444; }
@@ -187,3 +183,25 @@ button.icon { padding: 2px 8px; }
 .node-summary summary { cursor: pointer; font-weight: 600; }
 .msg.system { color: var(--muted); font-size: 0.85em; font-family: ui-monospace, monospace; }
 .chat main { min-height: 0; }
+
+/* Teacher exercise card, lesson summary, context divider */
+.exercise { border-color: #4a5a7a; }
+.exercise-label { text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 2px; }
+.exercise-hints { margin: 6px 0; padding-left: 22px; color: var(--warn); }
+.exercise-hints .md p { margin: 2px 0; }
+.exercise-input { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.exercise-input input, .exercise-input textarea { flex: 1; background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 8px; font: 1em ui-monospace, monospace; }
+.exercise-input .chip { cursor: pointer; color: var(--text); }
+.exercise-input .chip.active { border-color: var(--accent); color: var(--accent); }
+.exercise-preview { min-height: 1.8em; margin-top: 6px; padding: 4px 10px; background: #1b1c20; border-radius: 6px; }
+.preview-error { color: var(--err); }
+.exercise-hint { margin-left: auto; }
+.exercise-given code { background: #15161a; padding: 1px 6px; border-radius: 4px; }
+.exercise-key { display: flex; gap: 6px; align-items: baseline; }
+.exercise-key .md p { margin: 2px 0; }
+.mcq-verdict.pending { color: var(--accent); }
+.msg.report.summary.paused { border-left-color: var(--warn); }
+.msg.report.summary.paused .report-title { color: var(--warn); }
+.summary-action { margin-top: 8px; }
+.context-divider { display: flex; align-items: center; gap: 10px; margin: 18px 0; color: var(--muted); font-size: 0.85em; }
+.context-divider::before, .context-divider::after { content: ""; flex: 1; border-top: 1px dashed #555; }
