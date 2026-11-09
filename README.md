@@ -10,6 +10,8 @@ Requirements: **Node 24**, **git**, **GitHub CLI** (`gh`), and **pi** installed 
 (`~/.pi/agent/auth.json` exists; run `pi` once and log in to Anthropic).
 For the Extractor's Canvas tools: a Canvas token in `~/.pi/agent/canvas.json` (run `/canvas-login`
 in pi once; the Engine reads the same file).
+For the Teacher's exercise checking: **Python ≥ 3.10** on PATH and `pip install sympy` (set `PYTHON`
+in `.env` if the interpreter isn't called `python`).
 
 1. Log in to GitHub: `gh auth login` (HTTPS, authenticate git with your credentials).
 2. Clone both repos next to each other, using the same paths as on the other machine:
@@ -42,6 +44,8 @@ public policies.
   sources, past exams, imports and jobs (Step 1, Extractor).
 - `0003_quizzer.sql`: calibration runs, quiz attempts, mastery per item × level and difficulties
   (Step 2, Quizzer).
+- `0004_teacher.sql`: reserved exams, teaching runs + notes, topic progress, exercises + attempts,
+  teaching-run links on quiz attempts / mastery / difficulties (Step 4, course graph + Teacher).
 
 ## What happens on start
 
@@ -77,17 +81,74 @@ document (or page range) plus a final graph pass.
 
 Pick **Quizzer** and write e.g. "Kalibrera Taylorutveckling". It calibrates one topic of a subject
 top-down (the topic's content items, then prerequisites as deep as needed) with multiple-choice cards:
-3–5 options, **Vet inte**, a confidence slider (0–100 %, no default) and **Fel i frågan** (flag +
-comment). Keys: `1`–`5` pick, `←`/`→` slider ±10, `Enter` = Svara. Item and level are shown after
-answering, with **Varför?** for the explanation.
+3–5 options, **Vet inte** and a confidence slider (0–100 %, no default). Keys: `1`–`5` pick, `←`/`→`
+slider ±10, `Enter` = Svara. Item and level are shown after answering, with **Varför?** for the
+explanation. There is no "Fel i frågan" button (removed in step 4): object in the chat after answering.
 
-- Every answered/flagged card is stored in `quiz_attempts`. The Quizzer sets levels per item
+- Every answered card is stored in `quiz_attempts`. The Quizzer sets levels per item
   (`item_mastery`: känner till / förstår / kan tillämpa, basis tested or inferred; knowing an item
   marks its untested prerequisites as inferred).
 - Item notes get `mastery` + `assessed` frontmatter and a generated block under `## Svårigheter`
   (from `item_difficulties`; change it by asking an agent). Text outside the block is kept.
 - A run left unfinished (chat closed, Stop) is resumed by the next calibration of the same topic.
   "Nu räcker det" finishes it with a summary (shown in the chat, stored in `calibration_runs`).
+
+## Course graph
+
+The left half of the app shows the **course graph** of the selected subject (the chat is on the right;
+drag the divider to resize, « to collapse). Nodes are the subject's topics, laid out left → right by
+dependencies; the **start layer** (topics with only prerequisite-role items: the course's outside
+prerequisites) is the first, greyed column. Topic edges are derived from item prerequisites.
+
+- A node shows its status colour (grey not started, blue calibrated, amber teaching in progress, green
+  done), a three-segment mastery bar (känner till / förstår / kan tillämpa: share of items reached,
+  tested + inferred), week(s), exam points (distinct tagged exam parts, all exams) and ⚠ open
+  difficulties. **Available** nodes (all prerequisite nodes done) have a blue glow. Nothing is locked.
+- A cycle between topics is drawn with its weakest edge **dashed** ("cykel"); that edge is ignored for
+  availability. Fix the cause with "Granska grafen".
+- The graph refreshes live (`graph_changed` after mastery, difficulty, progress or graph writes).
+- Click a node → side panel: items with three level dots (filled = tested, ring = inferred, red = not
+  reached), open difficulties, the latest calibration and teaching summaries, and
+  **Starta** (resumes an active teaching run; otherwise calibrates if there is no finished
+  calibration, else teaches), **Kalibrera om** (Quizzer), **Undervisa** (Teacher, even without a
+  calibration), **Markera ej klar** (done nodes) and **Öppna i Obsidian**. Starting replaces the chat
+  (with a confirmation if a turn is running); the server sends the first prompt itself
+  ("Kalibrera/Undervisa <topic> (<subject>)", shown as a small system line).
+- The calibration summary box has **Fortsätt med Teachern**.
+
+## Teacher
+
+Started from the graph (or pick **Teacher** and write "Undervisa Taylorutveckling (TMA976)"). One topic
+per teaching run: it proposes a lesson plan for you to approve, then teaches item by item from the
+items' sources and checks with MCQ cards and **exercise cards**, and ends with a final mixed check
+that marks the node done.
+
+- **Exercise card**: the problem, a calculator-style answer field (`x^2/2 + sqrt(x)`, `e^(2x)`,
+  `ln x`, `pi`, `oo`, `C1`, …; write `sin(x)cos(x)` with parentheses) with a live rendered
+  preview from SymPy, **Existerar ej** for limits, **Ledtråd** (hints one at a time, counted),
+  **Vet inte**, the confidence slider and **Svara** (needs an answer that parses and a moved slider).
+  Keys: `Enter` = Svara, `←`/`→` = slider outside the answer field. Afterwards: right/wrong, the
+  answer, how it was checked (SymPy/AI) and **Visa lösning**.
+- Answers are checked by the SymPy helper (`sympy/`): expressions, ODE solutions (substitution +
+  number of independent constants), tuples/sets, limits (incl. ±∞, existerar ej) and intervals.
+  Undecidable answers (and `text` answers) show "Rättas…" until the Teacher judges them.
+- After each item the chat continues in a **fresh Teacher session** seeded from the run (divider
+  "Nytt sammanhang: …"); earlier messages stay visible but are no longer in its context.
+- Runs (`teaching_runs`) store the plan, per-item progress, running notes and summaries
+  (`teaching_notes`): close the tab any time and press Starta to resume, on either machine. Exercises
+  and attempts are stored in `exercises` / `exercise_attempts`; done topics in `topic_progress`.
+
+## Graph review and reserved exams
+
+Write "Granska grafen" in an Extractor chat: it queues a standalone graph pass (an import with only a
+graph job; press Start in the jobs panel). The graph pass (also at the end of every import) merges
+duplicates, fills prerequisites, reviews the structure with `analyze_graph` (topic cycles, misplaced
+items, too wide topics, unlinked items; fixed by moving/splitting, never by dropping true
+prerequisites) and **reserves exams** for final validation: about a third of the subject's exams, at
+most 3 (2 exams → none, 3–5 → 1, 6–8 → 2, 9+ → 3). Reserved exams are hidden from the Quizzer and the
+Teacher (they still count in "Mest examinerat" and the node points). Change the choice in the
+Extractor chat ("reservera/släpp tentan …"); your choice is never overridden by the graph pass, and an
+exam whose parts were used as exercises can't be reserved.
 
 ## Layout
 
@@ -106,13 +167,18 @@ server/   Node + TypeScript (Express + ws, pi SDK)
   src/documents/         PDFs (mupdf text + page images), photos (sharp), read_document
   src/graph/             subjects, knowledge graph, documents, exams (store + tools)
   src/jobs/              job runner, queue_import / job_status / finish_job
-  src/mastery/           calibration runs, ask_mcq, set_mastery (+ inference), difficulties
+  src/mastery/           calibration runs, ask_mcq, set_mastery (+ inference), difficulties, topic scope
+  src/teaching/          teaching runs/notes/progress, exercise cards (ask_exercise, judge_exercise)
+  src/graph/course.ts    course graph (nodes, derived edges, cycle-breaking, status) for /api/course-graph
+  src/graph/review.ts    analyze_graph, queue_graph_review, list_exams, set_exam_reserved
+  src/sympy/checker.ts   client for the SymPy helper (lazy long-lived Python process)
+  src/events.ts          graph_changed notifications
   src/uploads.ts         register_upload;  src/uploadRoute.ts  POST /api/upload
   src/agentSession.ts    pi session from an agent definition
   src/ws.ts              WebSocket protocol (types in src/protocol.ts)
-web/      React + Vite chat UI (Markdown + KaTeX, images/PDFs, tool activity, agent picker, jobs panel,
-          Quizzer cards)
-sympy/    Python/SymPy helper (placeholder)
+web/      React + Vite UI: course graph (@xyflow/react + dagre) + node panel, chat (Markdown + KaTeX,
+          images/PDFs, tool activity, agent picker, jobs panel, MCQ and exercise cards, summary boxes)
+sympy/    Python/SymPy answer checker (checker.py, JSON lines over stdin/stdout)
 supabase/migrations/     SQL
 .sessions/               local pi chat + job sessions (gitignored, not synced)
 .cache/pages/            rendered PDF pages (gitignored, not synced)
