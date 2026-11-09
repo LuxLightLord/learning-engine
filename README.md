@@ -106,7 +106,10 @@ read, bash, edit, write, grep, find, ls, powershell; built-ins run in the vault 
 `skills` (names of `Skills/<name>/`; they need the `read` or `bash` tool), `include` (names of
 shared rule notes `Agent/<name>.md`, inserted after the role body), `chat` (default true; `false` =
 job-only role, hidden from the picker) and `uploads` (`material` = chat attachments are stored in
-the vault). The body holds the role instructions. The system prompt is `Agent/_System.md` + role
-body + included notes + `USER.md` (in XML tags), and it replaces pi's default prompt. A new chat
+the vault). The body has two H1 parts: `# Notes` (purpose/rationale for humans and other agents,
+never sent) and `# Prompt` (the instructions). Only the text after the first line that is exactly
+`# Prompt` is used; a note without it fails to load (shown in the UI). The system prompt is the
+`# Prompt` parts of `Agent/_System.md` + role note + included notes, plus `USER.md` (whole), in XML
+tags, and it replaces pi's default prompt. A new chat
 re-reads the notes. The picker lists `Agent/*.md` not starting with `_` that have a `model` and
 no `chat: false`.

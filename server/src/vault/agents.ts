@@ -21,7 +21,10 @@ export interface AgentDefinition {
 	chat: boolean;
 	/** "material": chat attachments are saved to Material/_inbox/. */
 	uploads: "material" | undefined;
-	/** Full system prompt: _System + role body + included notes + USER.md. Replaces pi's default prompt. */
+	/**
+	 * Full system prompt: the `# Prompt` parts of _System, the role note and the included notes, plus
+	 * USER.md (whole). Replaces pi's default prompt.
+	 */
 	systemPrompt: string;
 }
 
@@ -40,6 +43,19 @@ function readVaultNote(relPath: string, problems: string[]): string | undefined 
 		return undefined;
 	}
 	return readFileSync(file, "utf8");
+}
+
+/**
+ * Agent notes have a `# Notes` part (for humans/other agents) and a `# Prompt` part. Only the text
+ * after the first line that is exactly `# Prompt` is sent to the model; the heading itself is not.
+ */
+function promptPart(relPath: string, body: string, problems: string[]): string {
+	const match = /^# Prompt[ \t]*\r?$/m.exec(body);
+	if (!match) {
+		problems.push(`${relPath}: missing "# Prompt" heading`);
+		return "";
+	}
+	return body.slice(match.index + match[0].length).trim();
 }
 
 function asStringList(value: unknown, field: string, problems: string[]): string[] {
@@ -101,15 +117,21 @@ export function loadAgent(name: string): AgentDefinition {
 			continue;
 		}
 		const raw = readVaultNote(`Agent/${inc}.md`, problems);
-		if (raw !== undefined) includes.push(`<shared_rules name="${inc}">\n${matter(raw).content.trim()}\n</shared_rules>`);
+		if (raw !== undefined) {
+			const text = promptPart(`Agent/${inc}.md`, matter(raw).content, problems);
+			includes.push(`<shared_rules name="${inc}">\n${text}\n</shared_rules>`);
+		}
 	}
+
+	// Strip frontmatter from _System.md / USER.md too, in case they get some later.
+	const systemText = promptPart("Agent/_System.md", matter(systemRaw).content, problems);
+	const roleText = promptPart(`Agent/${name}.md`, role.content, problems);
 
 	if (problems.length > 0) throw new AgentLoadError(problems);
 
-	// Strip frontmatter from _System.md / USER.md too, in case they get some later.
 	const systemPrompt = [
-		`<system_overview>\n${matter(systemRaw).content.trim()}\n</system_overview>`,
-		`<role name="${name}">\n${role.content.trim()}\n</role>`,
+		`<system_overview>\n${systemText}\n</system_overview>`,
+		`<role name="${name}">\n${roleText}\n</role>`,
 		...includes,
 		`<user_profile>\n${matter(userRaw).content.trim()}\n</user_profile>`,
 	].join("\n\n");
