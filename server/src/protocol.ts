@@ -6,8 +6,16 @@ export interface ImageAttachment {
 	mimeType: string;
 }
 
+/** Seeded start from the course graph: the server picks the role and sends the first prompt itself. */
+export interface SessionSeed {
+	/** calibrate → Quizzer ("Kalibrera …"), teach → Teacher ("Undervisa …"). */
+	kind: "calibrate" | "teach";
+	subject: string;
+	topic: string;
+}
+
 export type ClientMessage =
-	| { type: "start"; agent: string }
+	| { type: "start"; agent: string; seed?: SessionSeed }
 	/** files: vault paths of attachments stored via POST /api/upload (roles with uploads: material) */
 	| { type: "prompt"; text: string; images: ImageAttachment[]; files?: string[] }
 	| { type: "abort" }
@@ -17,7 +25,9 @@ export type ClientMessage =
 	/** Answer to an open MCQ card. answer_index/confidence null = "Vet inte" (or flagged). */
 	| { type: "mcq_answer"; id: string; answer_index: number | null; confidence: number | null; flag?: { comment: string } }
 	/** Answer to an open exercise card. answer/confidence null = "Vet inte". */
-	| ({ type: "exercise_answer"; id: string } & ExerciseAnswer);
+	| ({ type: "exercise_answer"; id: string } & ExerciseAnswer)
+	/** Live preview of an exercise answer (rendered by SymPy). */
+	| { type: "preview_request"; id: string; answer_type: ExerciseAnswerType; text: string };
 
 /** Quizzer card shown to the user (item/level and key are not sent until answered). */
 export interface McqCard {
@@ -131,11 +141,13 @@ export interface JobsStateMessage {
 }
 
 export type ServerMessage =
-	| { type: "started"; agent: string; model: string; thinking: string; tools: string[]; uploads?: "material" }
+	/** auto_prompt: the server sends this first prompt itself (seeded start or fresh session); shown as a small system line. */
+	| { type: "started"; agent: string; model: string; thinking: string; tools: string[]; uploads?: "material"; auto_prompt?: string }
 	| { type: "text_delta"; delta: string }
 	| { type: "thinking_delta"; delta: string }
 	| { type: "tool_start"; id: string; name: string; args: unknown }
-	| { type: "tool_end"; id: string; name: string; isError: boolean; result: string }
+	/** details: the tool's structured details (e.g. subject/topic for the summary boxes). */
+	| { type: "tool_end"; id: string; name: string; isError: boolean; result: string; details?: unknown }
 	/** problems: list of agent definition problems (missing note, unknown tool/skill, …) */
 	| { type: "error"; message: string; problems?: string[] }
 	/** The run is finished and pi will not continue automatically. */
@@ -151,7 +163,13 @@ export type ServerMessage =
 	| ({ type: "mcq_result"; id: string } & McqResult)
 	/** Teacher exercise card: the server waits for exercise_answer. */
 	| ({ type: "exercise" } & ExerciseCard)
-	| ({ type: "exercise_result"; id: string } & ExerciseResult);
+	| ({ type: "exercise_result"; id: string } & ExerciseResult)
+	/** Answer preview: LaTeX (null for type text) or a parse error. */
+	| { type: "preview"; id: string; latex: string | null; error?: string }
+	/** The chat continues in a fresh session (after complete_item); earlier messages are no longer in context. */
+	| { type: "context_reset"; label: string }
+	/** Mastery/progress/difficulties/graph changed: refetch the course graph (subject omitted = any). */
+	| { type: "graph_changed"; subject?: string };
 
 /** GET /api/jobs: the latest import with its jobs (jobs panel). */
 export interface JobListEntry {

@@ -2,7 +2,9 @@ import type { Server } from "node:http";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createSessionForAgent } from "./agentSession.ts";
-import type { ClientMessage, ExerciseAnswer, ExerciseCard, McqAnswer, McqCard, ServerMessage } from "./protocol.ts";
+import type { ClientMessage, ExerciseAnswer, ExerciseCard, McqAnswer, McqCard, ServerMessage, SessionSeed } from "./protocol.ts";
+import { onGraphChanged } from "./events.ts";
+import { previewAnswer } from "./sympy/checker.ts";
 import type { ToolUi } from "./tools/registry.ts";
 import { AgentLoadError, loadAgent } from "./vault/agents.ts";
 import { getSyncStatus, onSyncStatus } from "./vault/sync.ts";
@@ -10,6 +12,9 @@ import { jobRunner } from "./jobs/runner.ts";
 
 /** Role that receives final import reports in its open chats. */
 const REPORT_AGENT = "Extractor";
+/** Roles of a seeded start (course graph: Starta / Kalibrera om / Undervisa / Fortsätt med Teachern). */
+const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher" };
+const seedPrompt = (s: SessionSeed) => `${s.kind === "calibrate" ? "Kalibrera" : "Undervisa"} ${s.topic} (${s.subject})`;
 
 function toolResultText(result: unknown): string {
 	const content = (result as { content?: Array<{ type: string; text?: string }> } | undefined)?.content;
@@ -37,14 +42,17 @@ function translate(event: AgentSessionEvent): ServerMessage | undefined {
 		}
 		case "tool_execution_start":
 			return { type: "tool_start", id: event.toolCallId, name: event.toolName, args: event.args };
-		case "tool_execution_end":
+		case "tool_execution_end": {
+			const details = (event.result as { details?: unknown } | undefined)?.details;
 			return {
 				type: "tool_end",
 				id: event.toolCallId,
 				name: event.toolName,
 				isError: event.isError,
 				result: toolResultText(event.result),
+				...(details && typeof details === "object" ? { details } : {}),
 			};
+		}
 		case "agent_settled":
 			return { type: "done", aborted: event.aborted };
 		default:
@@ -56,6 +64,10 @@ class Connection {
 	private session: AgentSession | undefined;
 	private unsubscribe: (() => void) | undefined;
 	private agentName: string | undefined;
+	/** Set by complete_item: when the current turn ends, continue in a fresh Teacher session. */
+	private freshSession: { subject: string; topic: string; label: string } | undefined;
+	/** Whether the last turn was aborted (Stop). */
+	private lastAborted = false;
 	/** Open cards (MCQ / exercise) waiting for an answer, by card id. */
 	private readonly pending = new Map<string, { kind: "mcq" | "exercise"; resolve: (a: unknown) => void; reject: (e: Error) => void }>();
 
@@ -102,6 +114,7 @@ class Connection {
 
 	constructor(private readonly ws: WebSocket) {
 		const offSync = onSyncStatus((s) => this.send({ type: "sync", ...s }));
+		const offGraph = onGraphChanged((subject) => this.send({ type: "graph_changed", ...(subject ? { subject } : {}) }));
 		this.send({ type: "sync", ...getSyncStatus() });
 		const offJobs = jobRunner.subscribe({
 			state: (s) => this.send({ type: "jobs", ...s }),
@@ -115,6 +128,7 @@ class Connection {
 		ws.on("close", () => {
 			offSync();
 			offJobs();
+			offGraph();
 			this.disposeSession();
 		});
 	}
@@ -130,6 +144,7 @@ class Connection {
 
 	private disposeSession(): void {
 		this.rejectPending("The chat was closed before the card was answered.");
+		this.freshSession = undefined;
 		this.unsubscribe?.();
 		this.unsubscribe = undefined;
 		this.session?.dispose();
@@ -147,7 +162,7 @@ class Connection {
 		try {
 			switch (msg.type) {
 				case "start":
-					await this.start(msg.agent);
+					await this.start(msg.seed ? SEED_AGENT[msg.seed.kind] : msg.agent, msg.seed ? seedPrompt(msg.seed) : undefined);
 					break;
 				case "prompt":
 					await this.prompt(msg.text, msg.images ?? [], msg.files ?? []);
@@ -167,6 +182,11 @@ class Connection {
 				case "mcq_answer":
 					this.answer("mcq", msg.id, { answer_index: msg.answer_index, confidence: msg.confidence, flag: msg.flag } satisfies McqAnswer);
 					break;
+				case "preview_request": {
+					const r = await previewAnswer(msg.answer_type, msg.text);
+					this.send("error" in r ? { type: "preview", id: msg.id, latex: null, error: r.error } : { type: "preview", id: msg.id, latex: r.latex });
+					break;
+				}
 				case "exercise_answer":
 					this.answer("exercise", msg.id, { answer: msg.answer, confidence: msg.confidence, hints_used: msg.hints_used } satisfies ExerciseAnswer);
 					break;
@@ -182,15 +202,21 @@ class Connection {
 		}
 	}
 
-	/** Start a new chat: re-reads the agent note from the vault each time. */
-	private async start(agentName: string): Promise<void> {
+	/**
+	 * Start a new chat: re-reads the agent note from the vault each time. With autoPrompt (seeded start,
+	 * fresh session) the server sends that first prompt itself.
+	 */
+	private async start(agentName: string, autoPrompt?: string): Promise<void> {
 		this.disposeSession();
 		const def = loadAgent(agentName);
 		if (!def.chat) throw new AgentLoadError([`Agent/${agentName}.md has chat: false (job role, not a chat role)`]);
-		const session = await createSessionForAgent(def, { toolContext: { ui: this.ui } });
+		const session = await createSessionForAgent(def, {
+			toolContext: { ui: this.ui, requestFreshSession: (req) => (this.freshSession = req) },
+		});
 		this.session = session;
 		this.agentName = def.name;
 		this.unsubscribe = session.subscribe((event) => {
+			if (event.type === "agent_settled") this.lastAborted = event.aborted;
 			const out = translate(event);
 			if (out) this.send(out);
 		});
@@ -201,17 +227,42 @@ class Connection {
 			thinking: session.thinkingLevel,
 			tools: session.getActiveToolNames(),
 			uploads: def.uploads,
+			...(autoPrompt ? { auto_prompt: autoPrompt } : {}),
 		});
+		if (autoPrompt) {
+			// Not awaited: card answers must keep flowing while the turn runs.
+			void this.run(autoPrompt, []).catch((err) => {
+				this.send({ type: "error", message: (err as Error).message ?? String(err) });
+				this.send({ type: "done", aborted: false });
+			});
+		}
 	}
 
 	private async prompt(text: string, images: { data: string; mimeType: string }[], files: string[]): Promise<void> {
 		if (!this.session) throw new Error("No active chat. Start one first.");
 		if (this.session.isStreaming) throw new Error("The agent is still answering. Stop it or wait.");
 		if (files.length) text = `${text}\n\nBifogade filer: ${files.join(", ")}`.trim();
-		await this.session.prompt(text, {
+		await this.run(text, images);
+	}
+
+	/**
+	 * One turn. If complete_item asked for a fresh session during it (and the user didn't press Stop),
+	 * the chat continues in a new Teacher session seeded with the run (plan D3).
+	 */
+	private async run(text: string, images: { data: string; mimeType: string }[]): Promise<void> {
+		const session = this.session;
+		if (!session) throw new Error("No active chat. Start one first.");
+		this.freshSession = undefined;
+		await session.prompt(text, {
 			images: images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType })),
 			expandPromptTemplates: false,
 		});
+		// Set by complete_item during the turn (TS can't see that through the callback).
+		const fresh = this.freshSession as Connection["freshSession"];
+		this.freshSession = undefined;
+		if (!fresh || this.session !== session || this.lastAborted) return;
+		this.send({ type: "context_reset", label: fresh.label });
+		await this.start(SEED_AGENT.teach, seedPrompt({ kind: "teach", subject: fresh.subject, topic: fresh.topic }));
 	}
 }
 
