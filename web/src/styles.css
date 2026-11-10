@@ -208,3 +208,20 @@ button.icon { padding: 2px 8px; }
 .summary-action { margin-top: 8px; }
 .context-divider { display: flex; align-items: center; gap: 10px; margin: 18px 0; color: var(--muted); font-size: 0.85em; }
 .context-divider::before, .context-divider::after { content: ""; flex: 1; border-top: 1px dashed #555; }
+
+/* Voice mode: mic button + level bar, interim line, Thoughtbox */
+.mic-wrap { display: inline-flex; align-items: center; gap: 6px; }
+button.mic { position: relative; }
+button.mic.mic-recording, button.mic.mic-starting { background: #4a2328; border-color: var(--err); }
+button.mic.mic-recording::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--err); animation: mic-pulse 1s ease-in-out infinite; }
+button.mic.mic-stopping { color: var(--muted); }
+@keyframes mic-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.3; transform: scale(0.7); } }
+.mic-level { display: inline-block; width: 36px; height: 6px; background: #3a3d44; border-radius: 3px; overflow: hidden; }
+.mic-level > span { display: block; height: 100%; background: var(--ok); transition: width 50ms linear; }
+.interim { color: var(--muted); font-style: italic; font-size: 0.9em; padding: 2px 4px 6px; }
+.composer > .mic-wrap { align-self: flex-end; }
+.thoughtbox { margin-top: 10px; }
+.thoughtbox-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.thoughtbox-head button.mic { padding: 2px 8px; }
+.thoughtbox textarea { width: 100%; resize: vertical; background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 8px; font: inherit; line-height: 1.4; }
+.thoughts-text { white-space: pre-wrap; }

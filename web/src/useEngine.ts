@@ -437,6 +437,7 @@ export function useEngine() {
 		jobs,
 		jobsVersion,
 		toasts,
+		addToast,
 		dismissToast,
 		send,
 		abort,

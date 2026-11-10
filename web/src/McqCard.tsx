@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { McqAnswer } from "../../server/src/protocol.ts";
+import { isRecordingInto, stop, useDictation } from "./dictation.ts";
 import { Markdown } from "./Markdown.tsx";
+import { Thoughtbox, thoughtsOf, useThoughtbox } from "./Thoughtbox.tsx";
 import type { McqPart } from "./useEngine.ts";
 
 const LEVEL_SV: Record<number, string> = { 1: "känner till", 2: "förstår", 3: "kan tillämpa" };
@@ -16,22 +18,40 @@ export function typingInField(): boolean {
 }
 
 /**
- * Quizzer/Teacher multiple-choice card. Open: options, confidence slider (no default), Svara, Vet inte.
- * Keys while open: 1–5 pick, ←/→ slider ±10, Enter = Svara. After answering: right/wrong, key,
- * item · level, and "Varför?" for the explanation.
+ * Quizzer/Teacher multiple-choice card. Open: options, Thoughtbox, confidence slider (no default), Svara,
+ * Vet inte. Keys while open: 1–5 pick, ←/→ slider ±10, Enter = Svara. After answering: right/wrong, key,
+ * item · level, "Varför?" for the explanation and "Dina tankar".
  */
 export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: string, answer: McqAnswer) => void }) {
 	const [selected, setSelected] = useState<number | null>(null);
 	const [confidence, setConfidence] = useState<number | null>(null);
 	const [showWhy, setShowWhy] = useState(false);
+	const [showThoughts, setShowThoughts] = useState(false);
+	const [finishing, setFinishing] = useState(false);
+	const tb = useThoughtbox(part.id);
+	const d = useDictation();
+	const statusRef = useRef(part.status);
+	statusRef.current = part.status;
 	const open = part.status === "open";
-	const canSubmit = open && selected !== null && confidence !== null;
+	const busy = finishing || (d.status === "stopping" && d.targetId === tb.target.id);
+	const canSubmit = open && !busy && selected !== null && confidence !== null;
 
+	/** P1: a running Thoughtbox recording is stopped (last final text awaited) before sending. */
+	const answer = async (a: Omit<McqAnswer, "thoughts">) => {
+		if (finishing) return;
+		if (isRecordingInto(tb.target.id)) {
+			setFinishing(true);
+			await stop();
+			setFinishing(false);
+		}
+		if (statusRef.current !== "open") return;
+		onAnswer(part.id, { ...a, thoughts: thoughtsOf(tb) });
+	};
 	const submit = () => {
 		if (!canSubmit) return;
-		onAnswer(part.id, { answer_index: selected, confidence });
+		void answer({ answer_index: selected, confidence });
 	};
-	const dontKnow = () => open && onAnswer(part.id, { answer_index: null, confidence: null });
+	const dontKnow = () => open && !busy && void answer({ answer_index: null, confidence: null });
 
 	useEffect(() => {
 		if (!open) return;
@@ -47,12 +67,12 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 				setConfidence((c) => Math.min(100, Math.max(0, (c ?? 50) + d)));
 			} else if (ev.key === "Enter") {
 				ev.preventDefault();
-				if (selected !== null && confidence !== null) onAnswer(part.id, { answer_index: selected, confidence });
+				submit();
 			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [open, part.id, part.options.length, selected, confidence, onAnswer]);
+	});
 
 	const r = part.result;
 	const a = part.answer;
@@ -90,6 +110,7 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 
 			{open && (
 				<>
+					<Thoughtbox tb={tb} disabled={busy} />
 					<div className="mcq-confidence">
 						<span>Säkerhet</span>
 						<input
@@ -106,9 +127,11 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 					</div>
 					<div className="mcq-actions">
 						<button className="send" disabled={!canSubmit} onClick={submit}>
-							Svara
+							{busy ? "…" : "Svara"}
 						</button>
-						<button onClick={dontKnow}>Vet inte</button>
+						<button onClick={dontKnow} disabled={busy}>
+							{busy ? "…" : "Vet inte"}
+						</button>
 					</div>
 				</>
 			)}
@@ -133,6 +156,15 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 						<div className="mcq-why">
 							<Markdown text={r.explanation} />
 						</div>
+					)}
+					{a?.thoughts && (
+						<>
+							{" "}
+							<button className="mcq-why-toggle" onClick={() => setShowThoughts((s) => !s)}>
+								{showThoughts ? "Dölj tankar" : "Dina tankar"}
+							</button>
+							{showThoughts && <div className="mcq-why thoughts-text">{a.thoughts}</div>}
+						</>
 					)}
 				</div>
 			)}

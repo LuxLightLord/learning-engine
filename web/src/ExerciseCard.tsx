@@ -1,8 +1,10 @@
 import katex from "katex";
 import { useEffect, useRef, useState } from "react";
 import type { ExerciseAnswer, ExerciseAnswerType } from "../../server/src/protocol.ts";
+import { isRecordingInto, stop, useDictation } from "./dictation.ts";
 import { Markdown } from "./Markdown.tsx";
 import { typingInField } from "./McqCard.tsx";
+import { Thoughtbox, thoughtsOf, useThoughtbox } from "./Thoughtbox.tsx";
 import type { ExercisePart } from "./useEngine.ts";
 
 const SLIDER_STEP = 10;
@@ -27,8 +29,8 @@ const PLACEHOLDER: Record<ExerciseAnswerType, string> = {
 };
 
 /**
- * Teacher exercise card. Open: problem, calculator-style answer with a live (SymPy) preview, Ledtråd
- * (one hint at a time), Vet inte, confidence slider (no default), Svara. Keys: Enter = Svara,
+ * Teacher exercise card. Open: problem, calculator-style answer with a live (SymPy) preview, Thoughtbox,
+ * Ledtråd (one hint at a time), Vet inte, confidence slider (no default), Svara. Keys: Enter = Svara,
  * ←/→ = slider (outside the answer field). After answering: right/wrong (or "Rättas…" until the
  * Teacher judges), the answer, how it was checked, and "Visa lösning".
  */
@@ -46,6 +48,13 @@ export function ExerciseCard({
 	const [confidence, setConfidence] = useState<number | null>(null);
 	const [hintsShown, setHintsShown] = useState(0);
 	const [showSolution, setShowSolution] = useState(false);
+	const [showThoughts, setShowThoughts] = useState(false);
+	const [finishing, setFinishing] = useState(false);
+	const tb = useThoughtbox(part.id);
+	const d = useDictation();
+	const statusRef = useRef(part.status);
+	statusRef.current = part.status;
+	const busy = finishing || (d.status === "stopping" && d.targetId === tb.target.id);
 	const open = part.status === "open";
 	const isText = part.answer_type === "text";
 	const latestText = useRef(text);
@@ -69,13 +78,24 @@ export function ExerciseCard({
 
 	const trimmed = text.trim();
 	const parses = isText ? trimmed.length > 0 : !!preview && preview.text === trimmed && !preview.error;
-	const canSubmit = open && parses && confidence !== null;
+	const canSubmit = open && !busy && parses && confidence !== null;
 
+	/** P1: a running Thoughtbox recording is stopped (last final text awaited) before sending. */
+	const answer = async (a: Omit<ExerciseAnswer, "thoughts">) => {
+		if (finishing) return;
+		if (isRecordingInto(tb.target.id)) {
+			setFinishing(true);
+			await stop();
+			setFinishing(false);
+		}
+		if (statusRef.current !== "open") return;
+		onAnswer(part.id, { ...a, thoughts: thoughtsOf(tb) });
+	};
 	const submit = () => {
 		if (!canSubmit) return;
-		onAnswer(part.id, { answer: trimmed, confidence, hints_used: hintsShown });
+		void answer({ answer: trimmed, confidence, hints_used: hintsShown });
 	};
-	const dontKnow = () => open && onAnswer(part.id, { answer: null, confidence: null, hints_used: hintsShown });
+	const dontKnow = () => open && !busy && void answer({ answer: null, confidence: null, hints_used: hintsShown });
 
 	useEffect(() => {
 		if (!open) return;
@@ -164,6 +184,7 @@ export function ExerciseCard({
 							)}
 						</div>
 					)}
+					<Thoughtbox tb={tb} disabled={busy} />
 					<div className="mcq-confidence">
 						<span>Säkerhet</span>
 						<input
@@ -180,9 +201,11 @@ export function ExerciseCard({
 					</div>
 					<div className="mcq-actions">
 						<button className="send" disabled={!canSubmit} onClick={submit}>
-							Svara
+							{busy ? "…" : "Svara"}
 						</button>
-						<button onClick={dontKnow}>Vet inte</button>
+						<button onClick={dontKnow} disabled={busy}>
+							{busy ? "…" : "Vet inte"}
+						</button>
 						<button className="exercise-hint" disabled={hintsShown >= part.hints.length} onClick={() => setHintsShown((n) => Math.min(n + 1, part.hints.length))}>
 							Ledtråd{part.hints.length ? ` (${hintsShown}/${part.hints.length})` : ""}
 						</button>
@@ -220,6 +243,15 @@ export function ExerciseCard({
 						<div className="mcq-why">
 							<Markdown text={r.solution} />
 						</div>
+					)}
+					{a?.thoughts && (
+						<>
+							{" "}
+							<button className="mcq-why-toggle" onClick={() => setShowThoughts((s) => !s)}>
+								{showThoughts ? "Dölj tankar" : "Dina tankar"}
+							</button>
+							{showThoughts && <div className="mcq-why thoughts-text">{a.thoughts}</div>}
+						</>
 					)}
 				</div>
 			)}

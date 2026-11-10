@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { ExerciseAnswer, ExerciseAnswerType, ImageAttachment, McqAnswer, SessionSeed } from "../../server/src/protocol.ts";
+import { cancel, currentTarget, getDictationState, openCardTarget, setDictationNotifier, start, stop, useDictation } from "./dictation.ts";
 import { ExerciseCard } from "./ExerciseCard.tsx";
 import { GraphPane } from "./GraphPane.tsx";
 import { JobsPanel, jobsBadge } from "./JobsPanel.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { McqCard } from "./McqCard.tsx";
+import { MicButton } from "./MicButton.tsx";
+import { useTextTarget } from "./useTextTarget.ts";
 import { useEngine, type Attachment, type ChatItem, type Part } from "./useEngine.ts";
 
 /** Tools whose successful result is shown as a visible summary box (end of a calibration / lesson). */
@@ -151,8 +154,11 @@ const isPdfFile = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.
 
 export function App() {
 	const e = useEngine();
-	const { items, running, connected, agent, agents, sync, send, abort, newChat } = e;
+	const { items, running, connected, agent, agents, sync, send, abort } = e;
 	const [text, setText] = useState("");
+	const chatInput = useRef<HTMLTextAreaElement>(null);
+	const { target: chatTarget } = useTextTarget("chat", chatInput, text, setText);
+	const dictation = useDictation();
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [dragging, setDragging] = useState(false);
 	const [jobsOpen, setJobsOpen] = useState(false);
@@ -163,6 +169,44 @@ export function App() {
 	useEffect(() => {
 		bottom.current?.scrollIntoView({ block: "end" });
 	}, [items]);
+
+	const { addToast } = e;
+	useEffect(() => setDictationNotifier(addToast), [addToast]);
+
+	// Dictation hotkeys (capture phase): Alt+M = stop the running recording, else start into the open
+	// card's Thoughtbox or the chat box (W9); Alt+N = cancel and remove the recording's text.
+	useEffect(() => {
+		const onKey = (ev: globalThis.KeyboardEvent) => {
+			if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.repeat) return;
+			if (ev.code === "KeyM") {
+				ev.preventDefault();
+				if (getDictationState().status !== "idle") void stop();
+				else void start(openCardTarget() ?? chatTarget);
+			} else if (ev.code === "KeyN") {
+				ev.preventDefault();
+				const t = currentTarget();
+				if (!t) return;
+				cancel();
+				t.undo();
+			}
+		};
+		window.addEventListener("keydown", onKey, true);
+		return () => window.removeEventListener("keydown", onKey, true);
+	}, [chatTarget]);
+
+	// A new chat / agent switch / seeded start drops a running recording (P5).
+	const newChat = () => {
+		cancel();
+		e.newChat();
+	};
+	const switchAgent = (name: string) => {
+		cancel();
+		e.switchAgent(name);
+	};
+	const startSeededNow = (seed: SessionSeed) => {
+		cancel();
+		e.startSeeded(seed);
+	};
 
 	const addFiles = async (files: Iterable<File>) => {
 		const list = [...files];
@@ -205,7 +249,7 @@ export function App() {
 	/** Seeded start (graph panel / summary box); confirm when a turn is running. */
 	const startSeeded = (seed: SessionSeed) => {
 		if (running && !window.confirm("En tur pågår i chatten. Avbryta den och starta en ny chatt?")) return;
-		e.startSeeded(seed);
+		startSeededNow(seed);
 	};
 	const handlers: ItemHandlers = { onMcqAnswer: e.answerMcq, onExerciseAnswer: e.answerExercise, requestPreview: e.requestPreview, onSeed: startSeeded };
 
@@ -227,7 +271,7 @@ export function App() {
 				<div className="agent">
 					<select
 						value={agent?.agent ?? ""}
-						onChange={(ev) => e.switchAgent(ev.target.value)}
+						onChange={(ev) => switchAgent(ev.target.value)}
 						disabled={!connected || running}
 						title="Agent (byte startar en ny chatt)"
 					>
@@ -259,7 +303,7 @@ export function App() {
 			{sync.state === "warning" && sync.message && <div className="banner">⚠ {sync.message}</div>}
 
 			<div className="workspace">
-				<GraphPane version={e.graphVersion} connected={connected} running={running} onStart={e.startSeeded} />
+				<GraphPane version={e.graphVersion} connected={connected} running={running} onStart={startSeededNow} />
 				<div className="chat">
 					<main>
 						{items.map((item, i) => (
@@ -282,10 +326,14 @@ export function App() {
 								))}
 							</div>
 						)}
+						{dictation.status !== "idle" && dictation.targetId === chatTarget.id && dictation.interim && (
+							<div className="interim">{dictation.interim}</div>
+						)}
 						<div className="composer">
 							<button onClick={() => fileInput.current?.click()} title={acceptsPdf ? "Bifoga bilder eller PDF" : "Attach image"}>
 								📎
 							</button>
+							<MicButton target={chatTarget} disabled={!connected} />
 							<input
 								ref={fileInput}
 								type="file"
@@ -298,6 +346,7 @@ export function App() {
 								}}
 							/>
 							<textarea
+								ref={chatInput}
 								value={text}
 								onChange={(ev) => setText(ev.target.value)}
 								onKeyDown={onKeyDown}
