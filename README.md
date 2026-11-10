@@ -48,6 +48,7 @@ public policies.
   teaching-run links on quiz attempts / mastery / difficulties (Step 4, course graph + Teacher).
 - `0005_drop_test_records.sql`: drops the Foundation test table (Assistant role removed).
 - `0006_thoughts.sql`: thoughts (Thoughtbox) on quiz and exercise attempts.
+- `0007_drop_hints.sql`: drops the exercise hints (`exercises.hints`, `exercise_attempts.hints_used`).
 
 ## What happens on start
 
@@ -122,14 +123,13 @@ prerequisites) is the first, greyed column. Topic edges are derived from item pr
 
 Started from the graph (or pick **Teacher** and write "Undervisa Taylorutveckling (TMA976)"). One topic
 per teaching run: it proposes a lesson plan for you to approve, then teaches item by item from the
-items' sources and checks with MCQ cards and **exercise cards**, and ends with a final mixed check
+items' sources and checks with MCQ cards (no confidence slider) and **exercise cards**, and ends with a final mixed check
 that marks the node done.
 
 - **Exercise card**: the problem, a calculator-style answer field (`x^2/2 + sqrt(x)`, `e^(2x)`,
   `ln x`, `pi`, `oo`, `C1`, …; write `sin(x)cos(x)` with parentheses) with a live rendered
-  preview from SymPy, **Existerar ej** for limits, **Ledtråd** (hints one at a time, counted),
-  **Vet inte**, the confidence slider and **Svara** (needs an answer that parses and a moved slider).
-  Keys: `Enter` = Svara, `←`/`→` = slider outside the answer field. Afterwards: right/wrong, the
+  preview from SymPy, **Existerar ej** for limits, **Vet inte** and **Svara** (needs an answer that
+  parses). Keys: `Enter` = Svara. Afterwards: right/wrong, the
   answer, how it was checked (SymPy/AI) and **Visa lösning**.
 - Answers are checked by the SymPy helper (`sympy/`): expressions, ODE solutions (substitution +
   number of independent constants), tuples/sets, limits (incl. ±∞, existerar ej) and intervals.

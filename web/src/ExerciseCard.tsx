@@ -7,7 +7,6 @@ import { typingInField } from "./McqCard.tsx";
 import { Thoughtbox, thoughtsOf, useThoughtbox } from "./Thoughtbox.tsx";
 import type { ExercisePart } from "./useEngine.ts";
 
-const SLIDER_STEP = 10;
 const PREVIEW_DEBOUNCE_MS = 300;
 const DNE = "dne";
 
@@ -30,8 +29,7 @@ const PLACEHOLDER: Record<ExerciseAnswerType, string> = {
 
 /**
  * Teacher exercise card. Open: problem, calculator-style answer with a live (SymPy) preview, Thoughtbox,
- * Ledtråd (one hint at a time), Vet inte, confidence slider (no default), Svara. Keys: Enter = Svara,
- * ←/→ = slider (outside the answer field). After answering: right/wrong (or "Rättas…" until the
+ * Svara, Vet inte. Keys: Enter = Svara. After answering: right/wrong (or "Rättas…" until the
  * Teacher judges), the answer, how it was checked, and "Visa lösning".
  */
 export function ExerciseCard({
@@ -45,8 +43,6 @@ export function ExerciseCard({
 }) {
 	const [text, setText] = useState("");
 	const [preview, setPreview] = useState<Preview | undefined>();
-	const [confidence, setConfidence] = useState<number | null>(null);
-	const [hintsShown, setHintsShown] = useState(0);
 	const [showSolution, setShowSolution] = useState(false);
 	const [showThoughts, setShowThoughts] = useState(false);
 	const [finishing, setFinishing] = useState(false);
@@ -78,7 +74,7 @@ export function ExerciseCard({
 
 	const trimmed = text.trim();
 	const parses = isText ? trimmed.length > 0 : !!preview && preview.text === trimmed && !preview.error;
-	const canSubmit = open && !busy && parses && confidence !== null;
+	const canSubmit = open && !busy && parses;
 
 	/** P1: a running Thoughtbox recording is stopped (last final text awaited) before sending. */
 	const answer = async (a: Omit<ExerciseAnswer, "thoughts">) => {
@@ -93,19 +89,15 @@ export function ExerciseCard({
 	};
 	const submit = () => {
 		if (!canSubmit) return;
-		void answer({ answer: trimmed, confidence, hints_used: hintsShown });
+		void answer({ answer: trimmed });
 	};
-	const dontKnow = () => open && !busy && void answer({ answer: null, confidence: null, hints_used: hintsShown });
+	const dontKnow = () => open && !busy && void answer({ answer: null });
 
 	useEffect(() => {
 		if (!open) return;
 		const onKey = (ev: KeyboardEvent) => {
 			if (ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey || typingInField()) return;
-			if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
-				ev.preventDefault();
-				const d = ev.key === "ArrowRight" ? SLIDER_STEP : -SLIDER_STEP;
-				setConfidence((c) => Math.min(100, Math.max(0, (c ?? 50) + d)));
-			} else if (ev.key === "Enter") {
+			if (ev.key === "Enter") {
 				ev.preventDefault();
 				submit();
 			}
@@ -123,7 +115,6 @@ export function ExerciseCard({
 		else if (r.status === "dontknow") verdict = { text: "Vet inte", cls: "dontknow" };
 		else verdict = { text: "Rättas…", cls: "pending" };
 	}
-	const shownHints = open ? hintsShown : (a?.hints_used ?? hintsShown);
 
 	return (
 		<div className={`mcq exercise exercise-${part.status}`}>
@@ -131,16 +122,6 @@ export function ExerciseCard({
 			<div className="mcq-question">
 				<Markdown text={part.problem} />
 			</div>
-
-			{shownHints > 0 && (
-				<ol className="exercise-hints">
-					{part.hints.slice(0, shownHints).map((h, i) => (
-						<li key={i}>
-							<Markdown text={h} />
-						</li>
-					))}
-				</ol>
-			)}
 
 			{open && (
 				<>
@@ -185,29 +166,12 @@ export function ExerciseCard({
 						</div>
 					)}
 					<Thoughtbox tb={tb} disabled={busy} />
-					<div className="mcq-confidence">
-						<span>Säkerhet</span>
-						<input
-							type="range"
-							min={0}
-							max={100}
-							step={SLIDER_STEP}
-							value={confidence ?? 50}
-							className={confidence === null ? "unset" : ""}
-							onChange={(ev) => setConfidence(Number(ev.target.value))}
-							onClick={(ev) => setConfidence(Number((ev.target as HTMLInputElement).value))}
-						/>
-						<span className="mcq-conf-value">{confidence === null ? "—" : `${confidence} %`}</span>
-					</div>
 					<div className="mcq-actions">
 						<button className="send" disabled={!canSubmit} onClick={submit}>
 							{busy ? "…" : "Svara"}
 						</button>
 						<button onClick={dontKnow} disabled={busy}>
 							{busy ? "…" : "Vet inte"}
-						</button>
-						<button className="exercise-hint" disabled={hintsShown >= part.hints.length} onClick={() => setHintsShown((n) => Math.min(n + 1, part.hints.length))}>
-							Ledtråd{part.hints.length ? ` (${hintsShown}/${part.hints.length})` : ""}
 						</button>
 					</div>
 				</>
@@ -220,8 +184,6 @@ export function ExerciseCard({
 				<div className="mcq-result">
 					<div className="mcq-meta">
 						<span className={`mcq-verdict ${verdict.cls}`}>{verdict.text}</span>
-						{a?.confidence !== null && a?.confidence !== undefined && <span className="muted"> · säkerhet {a.confidence} %</span>}
-						{a && a.hints_used > 0 && <span className="muted"> · {a.hints_used} ledtråd{a.hints_used === 1 ? "" : "ar"}</span>}
 						<span className="muted"> · {r.item}</span>
 						{r.checked_by && <span className="muted"> · rättad av {r.checked_by === "sympy" ? "SymPy" : "AI"}</span>}
 					</div>

@@ -18,8 +18,8 @@ export function typingInField(): boolean {
 }
 
 /**
- * Quizzer/Teacher multiple-choice card. Open: options, Thoughtbox, confidence slider (no default), Svara,
- * Vet inte. Keys while open: 1–5 pick, ←/→ slider ±10, Enter = Svara. After answering: right/wrong, key,
+ * Quizzer/Teacher multiple-choice card. Open: options, Thoughtbox, confidence slider (Quizzer only; no default),
+ * Svara, Vet inte. Keys while open: 1–5 pick, ←/→ slider ±10 (only with a slider), Enter = Svara. After answering: right/wrong, key,
  * item · level, "Varför?" for the explanation and "Dina tankar".
  */
 export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: string, answer: McqAnswer) => void }) {
@@ -34,7 +34,7 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 	statusRef.current = part.status;
 	const open = part.status === "open";
 	const busy = finishing || (d.status === "stopping" && d.targetId === tb.target.id);
-	const canSubmit = open && !busy && selected !== null && confidence !== null;
+	const canSubmit = open && !busy && selected !== null && (!part.confidence || confidence !== null);
 
 	/** P1: a running Thoughtbox recording is stopped (last final text awaited) before sending. */
 	const answer = async (a: Omit<McqAnswer, "thoughts">) => {
@@ -49,7 +49,7 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 	};
 	const submit = () => {
 		if (!canSubmit) return;
-		void answer({ answer_index: selected, confidence });
+		void answer({ answer_index: selected, confidence: part.confidence ? confidence : null });
 	};
 	const dontKnow = () => open && !busy && void answer({ answer_index: null, confidence: null });
 
@@ -61,7 +61,7 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 			if (Number.isInteger(n) && n >= 1 && n <= part.options.length) {
 				ev.preventDefault();
 				setSelected(n - 1);
-			} else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+			} else if (part.confidence && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
 				ev.preventDefault();
 				const d = ev.key === "ArrowRight" ? SLIDER_STEP : -SLIDER_STEP;
 				setConfidence((c) => Math.min(100, Math.max(0, (c ?? 50) + d)));
@@ -111,20 +111,22 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 			{open && (
 				<>
 					<Thoughtbox tb={tb} disabled={busy} />
-					<div className="mcq-confidence">
-						<span>Säkerhet</span>
-						<input
-							type="range"
-							min={0}
-							max={100}
-							step={SLIDER_STEP}
-							value={confidence ?? 50}
-							className={confidence === null ? "unset" : ""}
-							onChange={(ev) => setConfidence(Number(ev.target.value))}
-							onClick={(ev) => setConfidence(Number((ev.target as HTMLInputElement).value))}
-						/>
-						<span className="mcq-conf-value">{confidence === null ? "—" : `${confidence} %`}</span>
-					</div>
+					{part.confidence && (
+						<div className="mcq-confidence">
+							<span>Säkerhet</span>
+							<input
+								type="range"
+								min={0}
+								max={100}
+								step={SLIDER_STEP}
+								value={confidence ?? 50}
+								className={confidence === null ? "unset" : ""}
+								onChange={(ev) => setConfidence(Number(ev.target.value))}
+								onClick={(ev) => setConfidence(Number((ev.target as HTMLInputElement).value))}
+							/>
+							<span className="mcq-conf-value">{confidence === null ? "—" : `${confidence} %`}</span>
+						</div>
+					)}
 					<div className="mcq-actions">
 						<button className="send" disabled={!canSubmit} onClick={submit}>
 							{busy ? "…" : "Svara"}

@@ -22,9 +22,9 @@ export type ClientMessage =
 	| { type: "jobs_start" }
 	| { type: "jobs_pause" }
 	| { type: "job_retry"; id: string }
-	/** Answer to an open MCQ card. answer_index/confidence null = "Vet inte". */
+	/** Answer to an open MCQ card. answer_index null = "Vet inte"; confidence null = "Vet inte" or no slider. */
 	| ({ type: "mcq_answer"; id: string } & McqAnswer)
-	/** Answer to an open exercise card. answer/confidence null = "Vet inte". */
+	/** Answer to an open exercise card. answer null = "Vet inte". */
 	| ({ type: "exercise_answer"; id: string } & ExerciseAnswer)
 	/** Live preview of an exercise answer (rendered by SymPy). */
 	| { type: "preview_request"; id: string; answer_type: ExerciseAnswerType; text: string };
@@ -34,6 +34,8 @@ export interface McqCard {
 	id: string;
 	question: string;
 	options: string[];
+	/** Show the confidence slider (Quizzer only). */
+	confidence: boolean;
 }
 
 export interface McqAnswer {
@@ -59,16 +61,12 @@ export type ExerciseAnswerType = "expression" | "ode" | "tuple" | "set" | "limit
 export interface ExerciseCard {
 	id: string;
 	problem: string;
-	/** Revealed one at a time with "Ledtråd". */
-	hints: string[];
 	answer_type: ExerciseAnswerType;
 }
 
 export interface ExerciseAnswer {
 	/** Calculator-style text; null = "Vet inte". */
 	answer: string | null;
-	confidence: number | null;
-	hints_used: number;
 	/** Thoughtbox text (spoken or typed reasoning); null = none. */
 	thoughts: string | null;
 }

@@ -314,12 +314,11 @@ function buildAskExercise(ctx: ToolContext) {
 		name: "ask_exercise",
 		label: "Ask exercise",
 		description:
-			'Show an exercise card and wait for the answer. The card has the problem, a calculator-style answer field with a live preview, "Ledtråd" (your hints, one at a time), "Vet inte" and a confidence slider. The answer is checked by SymPy against answer_spec; the result, the answer and (on "Visa lösning") your solution are shown on the card. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns right/wrong, or needs_judgement with an attempt id when SymPy can\'t decide (always for type text): then judge it with judge_exercise. The exercise and attempt are stored.',
+			'Show an exercise card and wait for the answer. The card has the problem, a calculator-style answer field with a live preview and "Vet inte". The answer is checked by SymPy against answer_spec; the result, the answer and (on "Visa lösning") your solution are shown on the card. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns right/wrong, or needs_judgement with an attempt id when SymPy can\'t decide (always for type text): then judge it with judge_exercise. The exercise and attempt are stored.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The teaching run" }),
 			item: Type.String({ description: "Item id or name the exercise practises" }),
 			problem: Type.String({ description: "Swedish, Markdown + LaTeX; say what form the answer should have" }),
-			hints: Type.Array(Type.String(), { maxItems: 5, description: "1–3 hints in increasing strength (Swedish)" }),
 			answer_spec: specSchema,
 			answer_display: Type.String({ description: "The answer as shown to the user after answering (Swedish, LaTeX)" }),
 			solution: Type.String({ description: "Full solution (Swedish, Markdown + LaTeX), shown on \"Visa lösning\"" }),
@@ -331,7 +330,6 @@ function buildAskExercise(ctx: ToolContext) {
 			const item = await resolveItem(p.item);
 			if (!p.problem.trim()) throw new ToolError("The problem must not be empty.");
 			if (!p.answer_display.trim() || !p.solution.trim()) throw new ToolError("answer_display and solution must not be empty.");
-			const hints = p.hints.map((h) => h.trim()).filter(Boolean);
 			const spec = buildSpec(p.answer_spec as SpecInput);
 			const v = await validateSpec(spec);
 			if ("error" in v) throw new ToolError(`The answer_spec key doesn't parse: ${v.error}. Fix it (calculator style: x^2/2 + sqrt(x), e^x, ln x, pi, oo).`);
@@ -354,7 +352,6 @@ function buildAskExercise(ctx: ToolContext) {
 						teaching_run_id: run.id,
 						exam_problem_id: examProblemId,
 						problem: p.problem,
-						hints,
 						answer_spec: spec,
 						answer_display: p.answer_display,
 						solution: p.solution,
@@ -367,16 +364,13 @@ function buildAskExercise(ctx: ToolContext) {
 			const askedAt = new Date();
 			let answer;
 			try {
-				answer = await ctx.ui.askExercise({ id: toolCallId, problem: p.problem, hints, answer_type: spec.type }, signal);
+				answer = await ctx.ui.askExercise({ id: toolCallId, problem: p.problem, answer_type: spec.type }, signal);
 			} catch (err) {
 				throw new ToolError(`The card was not answered: ${(err as Error).message} The exercise [${exercise.id}] was stored without an attempt.`);
 			}
 			const answeredAt = new Date();
 			const text = answer.answer === null ? null : String(answer.answer).trim();
 			if (text === "") throw new ToolError("Empty answer from the UI.");
-			const conf = answer.confidence;
-			if (conf !== null && (!Number.isInteger(conf) || conf < 0 || conf > 100)) throw new ToolError("Invalid confidence from the UI.");
-			const hintsUsed = Math.max(0, Math.min(hints.length, Math.floor(Number(answer.hints_used) || 0)));
 			const thoughts = normalizeThoughts(answer.thoughts);
 
 			const check = text === null ? undefined : await checkAnswer(spec, text);
@@ -392,8 +386,7 @@ function buildAskExercise(ctx: ToolContext) {
 							exercise_id: exercise.id,
 							teaching_run_id: run.id,
 							answer: text,
-							confidence: text === null ? null : conf,
-							hints_used: hintsUsed,
+							confidence: null,
 							correct,
 							checked_by: decided ? "sympy" : null,
 							check_note: check?.note ?? null,
@@ -412,10 +405,10 @@ function buildAskExercise(ctx: ToolContext) {
 				ctx.ui.showExerciseResult(toolCallId, { ...base, status, checked_by: decided ? "sympy" : null, note: decided ? (check?.note ?? null) : null });
 			}
 
-			const head = `Attempt [${attemptId}] · exercise [${exercise.id}] · ${item.name} · hints used ${hintsUsed}/${hints.length}: `;
+			const head = `Attempt [${attemptId}] · exercise [${exercise.id}] · ${item.name}: `;
 			const th = thoughts ? ` · thoughts: "${clip(thoughts, 4000)}"` : " · no thoughts";
 			if (text === null) return ok(`${head}VET INTE (the user doesn't know)${th}.${COMMENT_REMINDER}`);
-			const given = `answered "${clip(text, 200)}" · confidence ${conf ?? "?"} %`;
+			const given = `answered "${clip(text, 200)}"`;
 			if (decided) return ok(`${head}${given} · ${correct ? "RIGHT" : "WRONG"} (SymPy: ${check!.note})${th}.${COMMENT_REMINDER}`);
 			awaitingJudgement.set(attemptId, { cardId: toolCallId, ui: ctx.ui, base });
 			return ok(

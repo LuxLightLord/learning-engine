@@ -43,7 +43,6 @@ export interface Exercise {
 	teaching_run_id: string | null;
 	exam_problem_id: string | null;
 	problem: string;
-	hints: string[];
 	answer_spec: AnswerSpec;
 	answer_display: string;
 	solution: string;
@@ -56,7 +55,6 @@ export interface ExerciseAttempt {
 	teaching_run_id: string | null;
 	answer: string | null;
 	confidence: number | null;
-	hints_used: number;
 	correct: boolean | null;
 	checked_by: "sympy" | "ai" | null;
 	check_note: string | null;

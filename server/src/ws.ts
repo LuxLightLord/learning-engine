@@ -189,7 +189,7 @@ class Connection {
 					break;
 				}
 				case "exercise_answer":
-					this.answer("exercise", msg.id, { answer: msg.answer, confidence: msg.confidence, hints_used: msg.hints_used, thoughts: msg.thoughts ?? null } satisfies ExerciseAnswer);
+					this.answer("exercise", msg.id, { answer: msg.answer, thoughts: msg.thoughts ?? null } satisfies ExerciseAnswer);
 					break;
 			}
 		} catch (err) {

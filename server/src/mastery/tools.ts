@@ -232,7 +232,7 @@ function buildAskMcq(ctx: ToolContext) {
 		name: "ask_mcq",
 		label: "Ask MCQ",
 		description:
-			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns the choice (or "vet inte"), confidence and right/wrong. The attempt is stored.',
+			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and, in calibration runs, a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns the choice (or "vet inte"), the confidence (calibration runs only) and right/wrong. The attempt is stored.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The calibration or teaching run (from start_calibration / start_teaching)" }),
 			item: Type.String({ description: "Item id or name that the question tests" }),
@@ -255,17 +255,18 @@ function buildAskMcq(ctx: ToolContext) {
 			if (p.correct_index < 0 || p.correct_index >= options.length) throw new ToolError(`correct_index must be 0–${options.length - 1}.`);
 			if (!p.question.trim()) throw new ToolError("The question must not be empty.");
 
+			const slider = run.kind === "calibration";
 			const askedAt = new Date();
 			let answer;
 			try {
-				answer = await ctx.ui.askMcq({ id: toolCallId, question: p.question, options }, signal);
+				answer = await ctx.ui.askMcq({ id: toolCallId, question: p.question, options, confidence: slider }, signal);
 			} catch (err) {
 				throw new ToolError(`The card was not answered: ${(err as Error).message} No attempt was stored.`);
 			}
 			const answeredAt = new Date();
 			const idx = answer.answer_index;
 			if (idx !== null && (!Number.isInteger(idx) || idx < 0 || idx >= options.length)) throw new ToolError("Invalid answer from the UI.");
-			const conf = answer.confidence;
+			const conf = slider ? answer.confidence : null;
 			if (conf !== null && (!Number.isInteger(conf) || conf < 0 || conf > 100)) throw new ToolError("Invalid confidence from the UI.");
 			const correct = idx === null ? null : idx === p.correct_index;
 			const thoughts = normalizeThoughts(answer.thoughts);
@@ -304,7 +305,7 @@ function buildAskMcq(ctx: ToolContext) {
 			const th = thoughts ? ` · thoughts: "${clip(thoughts, 4000)}"` : " · no thoughts";
 			const reminder = run.kind === "teaching" ? COMMENT_REMINDER : "";
 			if (idx === null) return ok(`${head}VET INTE (the user doesn't know)${th}.${reminder}`);
-			return ok(`${head}chose ${letter(idx)} ("${clip(options[idx], 120)}") · confidence ${conf ?? "?"} % · ${correct ? "RIGHT" : `WRONG (key ${letter(p.correct_index)})`}${th}.${reminder}`);
+			return ok(`${head}chose ${letter(idx)} ("${clip(options[idx], 120)}")${slider ? ` · confidence ${conf ?? "?"} %` : ""} · ${correct ? "RIGHT" : `WRONG (key ${letter(p.correct_index)})`}${th}.${reminder}`);
 		},
 	});
 }

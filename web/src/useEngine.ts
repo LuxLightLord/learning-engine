@@ -22,6 +22,8 @@ export type McqPart = {
 	id: string;
 	question: string;
 	options: string[];
+	/** Show the confidence slider (Quizzer only). */
+	confidence: boolean;
 	/** open: waiting for the user; sent: answered, waiting for the result; done: result shown; aborted: never answered. */
 	status: "open" | "sent" | "done" | "aborted";
 	answer?: McqAnswer;
@@ -32,7 +34,6 @@ export type ExercisePart = {
 	kind: "exercise";
 	id: string;
 	problem: string;
-	hints: string[];
 	answer_type: ExerciseAnswerType;
 	/** open: waiting for the user; sent: answered, waiting for the result; done: result shown (may still be "pending" until judged); aborted: never answered. */
 	status: "open" | "sent" | "done" | "aborted";
@@ -238,14 +239,14 @@ export function useEngine() {
 					break;
 				case "mcq":
 					setItems((it) =>
-						updateTurn(it, (parts) => [...parts, { kind: "mcq", id: msg.id, question: msg.question, options: msg.options, status: "open" }]),
+						updateTurn(it, (parts) => [...parts, { kind: "mcq", id: msg.id, question: msg.question, options: msg.options, confidence: msg.confidence, status: "open" }]),
 					);
 					break;
 				case "exercise":
 					setItems((it) =>
 						updateTurn(it, (parts) => [
 							...parts,
-							{ kind: "exercise", id: msg.id, problem: msg.problem, hints: msg.hints, answer_type: msg.answer_type, status: "open" },
+							{ kind: "exercise", id: msg.id, problem: msg.problem, answer_type: msg.answer_type, status: "open" },
 						]),
 					);
 					break;
