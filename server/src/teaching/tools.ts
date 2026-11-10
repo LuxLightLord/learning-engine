@@ -6,7 +6,7 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { getSubjectById, isUuid, loadGraph, q, resolveItem } from "../graph/store.ts";
-import { formatScope, normalizeThoughts, topicScope } from "../mastery/tools.ts";
+import { COMMENT_REMINDER, formatScope, normalizeThoughts, topicScope } from "../mastery/tools.ts";
 import { localDate } from "../mastery/store.ts";
 import type { ExerciseResult } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
@@ -414,9 +414,9 @@ function buildAskExercise(ctx: ToolContext) {
 
 			const head = `Attempt [${attemptId}] · exercise [${exercise.id}] · ${item.name} · hints used ${hintsUsed}/${hints.length}: `;
 			const th = thoughts ? ` · thoughts: "${clip(thoughts, 4000)}"` : " · no thoughts";
-			if (text === null) return ok(`${head}VET INTE (the user doesn't know)${th}.`);
+			if (text === null) return ok(`${head}VET INTE (the user doesn't know)${th}.${COMMENT_REMINDER}`);
 			const given = `answered "${clip(text, 200)}" · confidence ${conf ?? "?"} %`;
-			if (decided) return ok(`${head}${given} · ${correct ? "RIGHT" : "WRONG"} (SymPy: ${check!.note})${th}.`);
+			if (decided) return ok(`${head}${given} · ${correct ? "RIGHT" : "WRONG"} (SymPy: ${check!.note})${th}.${COMMENT_REMINDER}`);
 			awaitingJudgement.set(attemptId, { cardId: toolCallId, ui: ctx.ui, base });
 			return ok(
 				`${head}${given} · NEEDS_JUDGEMENT (${check!.note})${th}. Judge it strictly against the key (${spec.type === "text" ? spec.key : p.answer_display}) and call judge_exercise("${attemptId}", correct, note) now; the card shows "Rättas…" until then.`,
@@ -445,7 +445,7 @@ export const judgeExercise = defineTool({
 			awaitingJudgement.delete(a.id);
 			card.ui.showExerciseResult(card.cardId, { ...card.base, status: p.correct ? "correct" : "incorrect", checked_by: "ai", note });
 		}
-		return ok(`Attempt [${a.id}] judged ${p.correct ? "RIGHT" : "WRONG"}.`);
+		return ok(`Attempt [${a.id}] judged ${p.correct ? "RIGHT" : "WRONG"}.${COMMENT_REMINDER}`);
 	},
 });
 

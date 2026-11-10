@@ -52,6 +52,10 @@ const clip = (s: string | null | undefined, max: number) => {
 	return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 /** Thoughtbox text: trimmed, empty → null (plan P2). */
+/** Appended to Teacher check results: comments must be visible chat text, not only in the thinking. */
+export const COMMENT_REMINDER =
+	" If the answer or the thoughts show something beyond the card (a misconception, a lucky guess, a gap or a good insight), write your comment now as visible chat text: the user doesn't see your thinking.";
+
 export const normalizeThoughts = (t: unknown): string | null => (typeof t === "string" && t.trim() ? t.trim() : null);
 const levelLabel = (l: number) => `${l} (${LEVEL_SV[l as Level] ?? "?"})`;
 const letter = (i: number) => String.fromCharCode(65 + i);
@@ -298,8 +302,9 @@ function buildAskMcq(ctx: ToolContext) {
 
 			const head = `Attempt [${attemptId}] · ${item.name} · level ${levelLabel(level)}: `;
 			const th = thoughts ? ` · thoughts: "${clip(thoughts, 4000)}"` : " · no thoughts";
-			if (idx === null) return ok(`${head}VET INTE (the user doesn't know)${th}.`);
-			return ok(`${head}chose ${letter(idx)} ("${clip(options[idx], 120)}") · confidence ${conf ?? "?"} % · ${correct ? "RIGHT" : `WRONG (key ${letter(p.correct_index)})`}${th}.`);
+			const reminder = run.kind === "teaching" ? COMMENT_REMINDER : "";
+			if (idx === null) return ok(`${head}VET INTE (the user doesn't know)${th}.${reminder}`);
+			return ok(`${head}chose ${letter(idx)} ("${clip(options[idx], 120)}") · confidence ${conf ?? "?"} % · ${correct ? "RIGHT" : `WRONG (key ${letter(p.correct_index)})`}${th}.${reminder}`);
 		},
 	});
 }
