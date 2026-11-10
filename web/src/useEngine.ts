@@ -97,7 +97,7 @@ export interface Attachment {
 	image?: ImageAttachment;
 }
 
-const FALLBACK_AGENT = "Assistant";
+const FALLBACK_AGENT = "Extractor";
 /** Role of a seeded start (mirrors the server). */
 const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher" };
 const AGENT_KEY = "engine.agent";
@@ -400,6 +400,11 @@ export function useEngine() {
 		},
 		[sendRaw],
 	);
+
+	/** A remembered agent that no longer exists (e.g. a removed role) falls back to FALLBACK_AGENT. */
+	useEffect(() => {
+		if (agents.length && !agents.includes(wantedAgent.current) && agents.includes(FALLBACK_AGENT)) switchAgent(FALLBACK_AGENT);
+	}, [agents, switchAgent]);
 
 	/** Start a seeded chat from the course graph (replaces the current chat). */
 	const startSeeded = useCallback(

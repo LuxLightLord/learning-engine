@@ -1,6 +1,5 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { CANVAS_TOOLS } from "../canvas/tools.ts";
-import { listTestRecords, saveTestRecord } from "./test.ts";
 import { fetchWebpage } from "./web.ts";
 import { readDocument } from "../documents/tools.ts";
 import { GRAPH_TOOL_FACTORIES, GRAPH_TOOLS } from "../graph/tools.ts";
@@ -55,8 +54,6 @@ export function registerToolFactory(name: string, build: (ctx: ToolContext) => A
 }
 
 registerTools([
-	saveTestRecord,
-	listTestRecords,
 	fetchWebpage,
 	...CANVAS_TOOLS,
 	readDocument,

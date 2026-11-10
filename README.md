@@ -39,13 +39,14 @@ SQL migrations are in `supabase/migrations/`. Apply each new file by hand in the
 SQL editor, in order. The server uses the service-role key, so tables have RLS enabled and no
 public policies.
 
-- `0001_test_records.sql`: Foundation test table.
+- `0001_test_records.sql`: Foundation test table (dropped again by 0005).
 - `0002_extractor.sql`: subjects, knowledge graph (topics, items, prerequisites), documents,
   sources, past exams, imports and jobs (Step 1, Extractor).
 - `0003_quizzer.sql`: calibration runs, quiz attempts, mastery per item × level and difficulties
   (Step 2, Quizzer).
 - `0004_teacher.sql`: reserved exams, teaching runs + notes, topic progress, exercises + attempts,
   teaching-run links on quiz attempts / mastery / difficulties (Step 4, course graph + Teacher).
+- `0005_drop_test_records.sql`: drops the Foundation test table (Assistant role removed).
 
 ## What happens on start
 
@@ -161,7 +162,6 @@ server/   Node + TypeScript (Express + ws, pi SDK)
   src/vault/sync.ts      git pull/commit/push of the vault
   src/vault/knowledge.ts Kunskap/ + Subjects/ note rendering (one-way from Supabase)
   src/tools/registry.ts  custom tools by name (+ allowed built-in pi tools), per-session context
-  src/tools/test.ts      save_test_record / list_test_records
   src/tools/web.ts       fetch_webpage
   src/canvas/            Canvas client + the 5 canvas_* tools (copied from the pi extension)
   src/documents/         PDFs (mupdf text + page images), photos (sharp), read_document
