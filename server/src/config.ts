@@ -14,6 +14,10 @@ export interface Config {
 	sessionsDir: string;
 	/** Deepgram key for voice dictation / Thoughtbox (optional: without it the mic shows an error). */
 	deepgramApiKey: string | undefined;
+	/** Folder with languagetool-server.jar (optional: without it the browser spellcheck is used). */
+	languagetoolDir: string | undefined;
+	/** Port of the local LanguageTool server (default 8081). */
+	languagetoolPort: number;
 }
 
 function loadConfig(): Config {
@@ -45,6 +49,11 @@ function loadConfig(): Config {
 	if (!Number.isInteger(port) || port <= 0) {
 		throw new Error(`PORT must be a positive integer, got "${portRaw}"`);
 	}
+	const ltPortRaw = process.env.LANGUAGETOOL_PORT?.trim() || "8081";
+	const languagetoolPort = Number(ltPortRaw);
+	if (!Number.isInteger(languagetoolPort) || languagetoolPort <= 0) {
+		throw new Error(`LANGUAGETOOL_PORT must be a positive integer, got "${ltPortRaw}"`);
+	}
 	const resolvedVault = path.resolve(vaultPath);
 	if (!existsSync(path.join(resolvedVault, "Agent"))) {
 		throw new Error(`VAULT_PATH "${resolvedVault}" does not contain an Agent/ folder`);
@@ -57,6 +66,8 @@ function loadConfig(): Config {
 		port,
 		sessionsDir: path.join(ENGINE_ROOT, ".sessions"),
 		deepgramApiKey: process.env.DEEPGRAM_API_KEY?.trim() || undefined,
+		languagetoolDir: process.env.LANGUAGETOOL_DIR?.trim() || undefined,
+		languagetoolPort,
 	};
 }
 

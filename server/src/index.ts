@@ -10,6 +10,9 @@ import { courseGraph } from "./graph/course.ts";
 import { getSubject, listSubjects, resolveTopic } from "./graph/store.ts";
 import { setTopicDone } from "./teaching/store.ts";
 import { getSyncStatus, startVaultSync, stopVaultSync } from "./vault/sync.ts";
+import * as spellcheck from "./spellcheck.ts";
+
+const SPELLCHECK_MAX_CHARS = 20_000;
 
 const app = express();
 app.get("/api/health", (_req, res) => {
@@ -57,9 +60,32 @@ app.post("/api/topic-progress", express.json(), async (req, res) => {
 	}
 });
 
+// Swedish spellcheck via local LanguageTool (Thoughtbox + chat box).
+app.get("/api/spellcheck/status", async (_req, res) => {
+	res.json({ available: await spellcheck.isAvailable() });
+});
+app.post("/api/spellcheck", express.json(), async (req, res) => {
+	const { text } = (req.body ?? {}) as { text?: unknown };
+	if (typeof text !== "string") return void res.status(400).json({ error: "Expected {text}" });
+	if (text.length > SPELLCHECK_MAX_CHARS) return void res.status(400).json({ error: `Text over ${SPELLCHECK_MAX_CHARS} chars` });
+	const matches = await spellcheck.check(text);
+	res.json(matches ? { available: true, matches } : { available: false });
+});
+app.post("/api/spellcheck/words", express.json(), (req, res) => {
+	try {
+		const { word } = (req.body ?? {}) as { word?: unknown };
+		if (typeof word !== "string") return void res.status(400).json({ error: "Expected {word}" });
+		spellcheck.addWord(word);
+		res.json({ ok: true });
+	} catch (err) {
+		res.status(400).json({ error: (err as Error).message });
+	}
+});
+
 const server = createServer(app);
 attachWebSocket(server);
 
+void spellcheck.ensureLanguageTool();
 await startVaultSync();
 buildNoteIndex();
 await jobRunner.init();
