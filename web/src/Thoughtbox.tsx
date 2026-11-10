@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cancel, isRecordingInto, registerCardTarget, useDictation } from "./dictation.ts";
 import { MicButton } from "./MicButton.tsx";
+import { SpellField } from "./SpellField.tsx";
 import { useTextTarget } from "./useTextTarget.ts";
 
 const MAX_ROWS = 10;
@@ -49,12 +50,10 @@ export function Thoughtbox({ tb, disabled }: { tb: ThoughtboxState; disabled?: b
 				<span className="muted small">Tankar</span>
 				<MicButton target={target} disabled={disabled} />
 			</div>
-			<textarea
-				ref={ref}
+			<SpellField
+				textareaRef={ref}
 				value={value}
-				onChange={(ev) => setValue(ev.target.value)}
-				lang="sv"
-				spellCheck={true}
+				setValue={setValue}
 				placeholder="Tänk högt (valfritt): tala med 🎤 / Alt+M eller skriv"
 				rows={3}
 			/>

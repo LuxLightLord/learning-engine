@@ -161,6 +161,32 @@ Speech-to-text in the web app (Swedish). No spoken replies.
   Deepgram (Nova-3, `language=sv`). Cost: about $0.46 per hour of recording, silence included, so
   stop the mic when you're done. `STT_DEBUG=1` logs the stream on the server console.
 
+## Svensk stavningskontroll
+
+Spelling and grammar help in the **Thoughtbox** and the **chat box**. Nothing is changed automatically:
+you see underlines and pick a fix yourself.
+
+- **LanguageTool (desktop):** a local LanguageTool server checks the text ~1 s after you stop typing or
+  dictating. Spelling errors get a red wavy underline, grammar errors a blue one (whitespace, typography
+  and style are skipped). Click an underlined word to open a popup with the message, up to 3
+  suggestions, **Ignorera** (this spot only, until the text there changes) and, for spelling,
+  **Lägg till i ordlista**. Escape or a click outside closes it.
+- **Install:** download `https://languagetool.org/download/LanguageTool-stable.zip` (~250 MB, needs
+  Java 17+) and unzip it so that `E:\Learning\LanguageTool\languagetool-server.jar` exists. Then set
+  `LANGUAGETOOL_DIR=E:\Learning\LanguageTool` in `Engine/.env` (optional `LANGUAGETOOL_PORT`, default
+  8081).
+- **Auto-start:** when the Engine server starts and LanguageTool isn't reachable, it launches it in the
+  background (log: `<LANGUAGETOOL_DIR>/server.log`). LanguageTool **keeps running until reboot**: it
+  survives Engine restarts and Ctrl+C. It uses ~0.5–1 GB of RAM. To stop it, kill the `java` process.
+- **Fallback (e.g. the laptop without LanguageTool):** the fields use the browser's own spellcheck
+  (`lang="sv"`). In Chrome turn on Swedish under `chrome://settings/languages` → Spell check (Edge:
+  `edge://settings/languages`; Firefox needs the Swedish dictionary add-on). While LanguageTool is
+  reachable the browser spellcheck is off in those fields, so you don't get two sets of underlines.
+- **Word list:** `Engine/languagetool-words.txt` (one word per line, tracked in git so the laptop gets
+  it). Words in it are never flagged, regardless of capitalisation.
+- **Privacy:** everything runs locally. Nothing leaves the machine; it's free and has no rate limits.
+  Swedish grammar coverage in LanguageTool is modest; spelling is the strong part.
+
 ## Graph review and reserved exams
 
 Write "Granska grafen" in an Extractor chat: it queues a standalone graph pass (an import with only a

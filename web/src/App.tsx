@@ -8,6 +8,7 @@ import { Markdown } from "./Markdown.tsx";
 import { McqCard } from "./McqCard.tsx";
 import { MicButton } from "./MicButton.tsx";
 import { useTextTarget } from "./useTextTarget.ts";
+import { SpellField } from "./SpellField.tsx";
 import { useEngine, type Attachment, type ChatItem, type Part } from "./useEngine.ts";
 
 /** Tools whose successful result is shown as a visible summary box (end of a calibration / lesson). */
@@ -345,14 +346,12 @@ export function App() {
 									ev.target.value = "";
 								}}
 							/>
-							<textarea
-								ref={chatInput}
+							<SpellField
+								textareaRef={chatInput}
 								value={text}
-								onChange={(ev) => setText(ev.target.value)}
+								setValue={setText}
 								onKeyDown={onKeyDown}
 								onPaste={onPaste}
-								lang="sv"
-								spellCheck={true}
 								placeholder="Message (Enter to send, Shift+Enter for newline, paste or drop images)"
 								rows={3}
 							/>
