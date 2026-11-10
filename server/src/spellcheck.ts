@@ -4,7 +4,7 @@
  * matches are returned; words in the personal word list (languagetool-words.txt) are never flagged.
  */
 import { spawn } from "node:child_process";
-import { existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config, ENGINE_ROOT } from "./config.ts";
 
@@ -42,6 +42,25 @@ export async function isAvailable(timeoutMs = 1000): Promise<boolean> {
 	}
 }
 
+/**
+ * Launcher hop (runs in its own short-lived node process): starts java detached with its output appended
+ * to server.log, then exits. The orphaned java isn't part of the Engine's process tree, so tree-kills
+ * (Ctrl+C via concurrently, taskkill /T) don't reach it (S4). argv: dir, port, jar.
+ */
+const LAUNCHER = `
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const [dir, port, jar] = process.argv.slice(1);
+const logFile = path.join(dir, "server.log");
+const log = fs.openSync(logFile, "a");
+const child = spawn("java", ["-cp", jar, "org.languagetool.server.HTTPServer", "--port", port], {
+	cwd: dir, detached: true, windowsHide: true, stdio: ["ignore", log, log],
+});
+child.on("error", (err) => { fs.appendFileSync(logFile, "[engine launcher] " + err.message + "\\n"); process.exit(1); });
+child.on("spawn", () => { child.unref(); process.exit(0); });
+`;
+
 /** Called once at startup (not awaited, never throws): starts LanguageTool if it isn't running (S4). */
 export async function ensureLanguageTool(): Promise<void> {
 	try {
@@ -51,12 +70,11 @@ export async function ensureLanguageTool(): Promise<void> {
 			console.log("[spellcheck] not configured");
 			return;
 		}
-		const log = openSync(path.join(dir, "server.log"), "a");
-		const child = spawn(
-			"java",
-			["-cp", JAR, "org.languagetool.server.HTTPServer", "--port", String(config.languagetoolPort)],
-			{ cwd: dir, detached: true, windowsHide: true, stdio: ["ignore", log, log] },
-		);
+		const child = spawn(process.execPath, ["-e", LAUNCHER, dir, String(config.languagetoolPort), JAR], {
+			detached: true,
+			windowsHide: true,
+			stdio: "ignore",
+		});
 		child.on("error", (err) => console.log(`[spellcheck] not reachable (${err.message})`));
 		child.unref();
 		console.log("[spellcheck] started LanguageTool");
