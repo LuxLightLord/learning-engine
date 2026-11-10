@@ -47,6 +47,7 @@ public policies.
 - `0004_teacher.sql`: reserved exams, teaching runs + notes, topic progress, exercises + attempts,
   teaching-run links on quiz attempts / mastery / difficulties (Step 4, course graph + Teacher).
 - `0005_drop_test_records.sql`: drops the Foundation test table (Assistant role removed).
+- `0006_thoughts.sql`: thoughts (Thoughtbox) on quiz and exercise attempts.
 
 ## What happens on start
 
