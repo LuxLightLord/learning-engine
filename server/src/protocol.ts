@@ -27,7 +27,11 @@ export type ClientMessage =
 	/** Answer to an open exercise card. answer null = "Vet inte". */
 	| ({ type: "exercise_answer"; id: string } & ExerciseAnswer)
 	/** Live preview of an exercise answer (rendered by SymPy). */
-	| { type: "preview_request"; id: string; answer_type: ExerciseAnswerType; text: string };
+	| { type: "preview_request"; id: string; answer_type: ExerciseAnswerType; text: string }
+	/** Pause reminder: threshold in points per hour (integer ≥ 1). */
+	| { type: "pause_set_threshold"; threshold: number }
+	/** "Jag har tagit en paus": resets the count. */
+	| { type: "pause_taken" };
 
 /** Quizzer card shown to the user (item/level and key are not sent until answered). */
 export interface McqCard {
@@ -36,6 +40,8 @@ export interface McqCard {
 	options: string[];
 	/** Show the confidence slider (Quizzer only). */
 	confidence: boolean;
+	/** What the question would be worth on the course exam (shown on the card). */
+	points: number;
 }
 
 export interface McqAnswer {
@@ -62,6 +68,8 @@ export interface ExerciseCard {
 	id: string;
 	problem: string;
 	answer_type: ExerciseAnswerType;
+	/** What the exercise would be worth on the course exam (shown on the card). */
+	points: number;
 }
 
 export interface ExerciseAnswer {
@@ -182,7 +190,9 @@ export type ServerMessage =
 	/** The chat continues in a fresh session (after complete_item); earlier messages are no longer in context. */
 	| { type: "context_reset"; label: string }
 	/** Mastery/progress/difficulties/graph changed: refetch the course graph (subject omitted = any). */
-	| { type: "graph_changed"; subject?: string };
+	| { type: "graph_changed"; subject?: string }
+	/** Pause reminder state (on connect and on every change): answered points since max(now − 1 h, taken_at). */
+	| { type: "pause"; threshold: number; taken_at: string | null; entries: { at: string; points: number }[] };
 
 /** GET /api/jobs: the latest import with its jobs (jobs panel). */
 export interface JobListEntry {

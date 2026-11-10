@@ -9,6 +9,9 @@ const LEVEL_SV: Record<number, string> = { 1: "känner till", 2: "förstår", 3:
 const letter = (i: number) => String.fromCharCode(65 + i);
 const SLIDER_STEP = 10;
 
+/** Points with a Swedish decimal comma: 2 → "2 p", 0.5 → "0,5 p". */
+export const fmtPoints = (n: number) => `${String(n).replace(".", ",")} p`;
+
 /** Is the keyboard focus in a text field (keys then belong to it, not the card)? */
 export function typingInField(): boolean {
 	const el = document.activeElement as HTMLElement | null;
@@ -96,6 +99,9 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 
 	return (
 		<div className={`mcq mcq-${part.status}`}>
+			<div className="card-points" title="Poäng (som på tentan)">
+				{fmtPoints(part.points)}
+			</div>
 			<div className="mcq-question">
 				<Markdown text={part.question} />
 			</div>

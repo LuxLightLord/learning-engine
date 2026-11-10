@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ExerciseAnswer, ExerciseAnswerType } from "../../server/src/protocol.ts";
 import { isRecordingInto, stop, useDictation } from "./dictation.ts";
 import { Markdown } from "./Markdown.tsx";
-import { typingInField } from "./McqCard.tsx";
+import { fmtPoints, typingInField } from "./McqCard.tsx";
 import { Thoughtbox, thoughtsOf, useThoughtbox } from "./Thoughtbox.tsx";
 import type { ExercisePart } from "./useEngine.ts";
 
@@ -118,6 +118,9 @@ export function ExerciseCard({
 
 	return (
 		<div className={`mcq exercise exercise-${part.status}`}>
+			<div className="card-points" title="Poäng (som på tentan)">
+				{fmtPoints(part.points)}
+			</div>
 			<div className="exercise-label muted small">Uppgift</div>
 			<div className="mcq-question">
 				<Markdown text={part.problem} />

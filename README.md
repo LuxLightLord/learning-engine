@@ -49,6 +49,8 @@ public policies.
 - `0005_drop_test_records.sql`: drops the Foundation test table (Assistant role removed).
 - `0006_thoughts.sql`: thoughts (Thoughtbox) on quiz and exercise attempts.
 - `0007_drop_hints.sql`: drops the exercise hints (`exercises.hints`, `exercise_attempts.hints_used`).
+- `0008_points_pause.sql`: points per card (`exercises.points`, `quiz_attempts.points`) + `app_settings`
+  for the pause reminder.
 
 ## What happens on start
 
@@ -186,6 +188,24 @@ you see underlines and pick a fix yourself.
   it). Words in it are never flagged, regardless of capitalisation.
 - **Privacy:** everything runs locally. Nothing leaves the machine; it's free and has no rate limits.
   Swedish grammar coverage in LanguageTool is modest; spelling is the strong part.
+
+## Pauspåminnelse
+
+A break reminder (from Lin_Alg): after enough points in the last hour, take a short pause and drink water.
+
+- **Points per card:** every MCQ and exercise card shows what it would be worth on the course exam
+  (e.g. "2 p"), set by the Quizzer/Teacher (`ask_mcq` `points`; `ask_exercise` uses the stored points of
+  a real exam part, else its `points`). Every **answered** card counts in full, right or wrong;
+  "Vet inte" = 0, old cards without points = 0.
+- **Header "💧 7/10 p":** points answered in the rolling last hour since your last pause / the threshold.
+  Click it to set the threshold ("Pauspåminnelse efter (p inom 1 h)", default 10) or press **Jag har
+  tagit en paus** (resets the count).
+- When the threshold is reached a **modal** opens: **Jag har tagit en paus** or **Senare** (only closes
+  it; the header turns orange with an inline pause button, and the modal opens again only at the next
+  crossing after a pause). It doesn't stop the agent.
+- Threshold and last pause are stored in Supabase (`app_settings` key `pause`, migration
+  `0008_points_pause.sql`), shared by desktop and laptop. Live updates reach only browsers connected to
+  the same Engine; the other machine catches up on refresh/reconnect or its next answered card.
 
 ## Graph review and reserved exams
 

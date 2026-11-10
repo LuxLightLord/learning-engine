@@ -8,6 +8,7 @@ import { Type } from "typebox";
 import { getSubjectById, isUuid, loadGraph, q, resolveItem } from "../graph/store.ts";
 import { COMMENT_REMINDER, formatScope, normalizeThoughts, topicScope } from "../mastery/tools.ts";
 import { localDate } from "../mastery/store.ts";
+import { emitPauseChanged } from "../pause.ts";
 import type { ExerciseResult } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
 import { ANSWER_TYPES, type AnswerSpec, type AnswerType, checkAnswer, validateSpec } from "../sympy/checker.ts";
@@ -314,7 +315,7 @@ function buildAskExercise(ctx: ToolContext) {
 		name: "ask_exercise",
 		label: "Ask exercise",
 		description:
-			'Show an exercise card and wait for the answer. The card has the problem, a calculator-style answer field with a live preview and "Vet inte". The answer is checked by SymPy against answer_spec; the result, the answer and (on "Visa lösning") your solution are shown on the card. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns right/wrong, or needs_judgement with an attempt id when SymPy can\'t decide (always for type text): then judge it with judge_exercise. The exercise and attempt are stored.',
+			'Show an exercise card and wait for the answer. The card has the problem, a calculator-style answer field with a live preview and "Vet inte". The answer is checked by SymPy against answer_spec; the result, the answer and (on "Visa lösning") your solution are shown on the card. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns right/wrong, or needs_judgement with an attempt id when SymPy can\'t decide (always for type text): then judge it with judge_exercise. The exercise and attempt are stored. The card shows the points.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The teaching run" }),
 			item: Type.String({ description: "Item id or name the exercise practises" }),
@@ -322,6 +323,12 @@ function buildAskExercise(ctx: ToolContext) {
 			answer_spec: specSchema,
 			answer_display: Type.String({ description: "The answer as shown to the user after answering (Swedish, LaTeX)" }),
 			solution: Type.String({ description: "Full solution (Swedish, Markdown + LaTeX), shown on \"Visa lösning\"" }),
+			points: Type.Optional(
+				Type.Number({
+					exclusiveMinimum: 0,
+					description: "What this exercise would be worth on the course exam; required unless exam_problem_id is a part with stored points (then those are used)",
+				}),
+			),
 			exam_problem_id: Type.Optional(Type.String({ description: "The exam part (from get_item_exam_parts) when this IS a real exam part" })),
 		}),
 		async execute(toolCallId, p, signal) {
@@ -333,15 +340,26 @@ function buildAskExercise(ctx: ToolContext) {
 			const spec = buildSpec(p.answer_spec as SpecInput);
 			const v = await validateSpec(spec);
 			if ("error" in v) throw new ToolError(`The answer_spec key doesn't parse: ${v.error}. Fix it (calculator style: x^2/2 + sqrt(x), e^x, ln x, pi, oo).`);
+			if (p.points !== undefined && (!Number.isFinite(p.points) || p.points <= 0)) throw new ToolError("points must be > 0.");
 			let examProblemId: string | null = null;
+			let examPoints: number | null = null;
 			if (p.exam_problem_id) {
 				if (!isUuid(p.exam_problem_id)) throw new ToolError(`Invalid exam_problem_id "${p.exam_problem_id}".`);
-				const rows = await q<{ id: string; exams: { reserved: boolean } | null }[]>(
-					supabase.from("exam_problems").select("id, exams(reserved)").eq("id", p.exam_problem_id.trim()) as any,
+				const rows = await q<{ id: string; points: number | null; exams: { reserved: boolean } | null }[]>(
+					supabase.from("exam_problems").select("id, points, exams(reserved)").eq("id", p.exam_problem_id.trim()) as any,
 					"exam_problems",
 				);
 				if (!rows[0] || rows[0].exams?.reserved) throw new ToolError(`Unknown exam part ${p.exam_problem_id}.`);
 				examProblemId = rows[0].id;
+				examPoints = rows[0].points === null ? null : Number(rows[0].points);
+			}
+			const points = examPoints ?? p.points;
+			if (points === undefined) {
+				throw new ToolError(
+					examProblemId
+						? "Give points (this exam part has no stored points): what the exercise would be worth on the course exam."
+						: "Give points (no exam_problem_id): what the exercise would be worth on the course exam.",
+				);
 			}
 
 			const exercise = await q<Exercise>(
@@ -355,6 +373,7 @@ function buildAskExercise(ctx: ToolContext) {
 						answer_spec: spec,
 						answer_display: p.answer_display,
 						solution: p.solution,
+						points,
 					})
 					.select("*")
 					.single(),
@@ -364,7 +383,7 @@ function buildAskExercise(ctx: ToolContext) {
 			const askedAt = new Date();
 			let answer;
 			try {
-				answer = await ctx.ui.askExercise({ id: toolCallId, problem: p.problem, answer_type: spec.type }, signal);
+				answer = await ctx.ui.askExercise({ id: toolCallId, problem: p.problem, answer_type: spec.type, points }, signal);
 			} catch (err) {
 				throw new ToolError(`The card was not answered: ${(err as Error).message} The exercise [${exercise.id}] was stored without an attempt.`);
 			}
@@ -400,6 +419,7 @@ function buildAskExercise(ctx: ToolContext) {
 					"exercise_attempts",
 				);
 				attemptId = row.id;
+				emitPauseChanged();
 			} finally {
 				const status: ExerciseResult["status"] = text === null ? "dontknow" : decided ? (correct ? "correct" : "incorrect") : "pending";
 				ctx.ui.showExerciseResult(toolCallId, { ...base, status, checked_by: decided ? "sympy" : null, note: decided ? (check?.note ?? null) : null });

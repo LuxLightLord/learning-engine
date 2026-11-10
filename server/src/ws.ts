@@ -4,6 +4,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { createSessionForAgent } from "./agentSession.ts";
 import type { ClientMessage, ExerciseAnswer, ExerciseCard, McqAnswer, McqCard, ServerMessage, SessionSeed } from "./protocol.ts";
 import { onGraphChanged } from "./events.ts";
+import { getPauseState, onPauseChanged, setThreshold, takePause } from "./pause.ts";
 import { previewAnswer } from "./sympy/checker.ts";
 import type { ToolUi } from "./tools/registry.ts";
 import { AgentLoadError, loadAgent } from "./vault/agents.ts";
@@ -116,6 +117,8 @@ class Connection {
 	constructor(private readonly ws: WebSocket) {
 		const offSync = onSyncStatus((s) => this.send({ type: "sync", ...s }));
 		const offGraph = onGraphChanged((subject) => this.send({ type: "graph_changed", ...(subject ? { subject } : {}) }));
+		const offPause = onPauseChanged(() => void this.sendPause());
+		void this.sendPause();
 		this.send({ type: "sync", ...getSyncStatus() });
 		const offJobs = jobRunner.subscribe({
 			state: (s) => this.send({ type: "jobs", ...s }),
@@ -130,12 +133,31 @@ class Connection {
 			offSync();
 			offJobs();
 			offGraph();
+			offPause();
 			this.disposeSession();
 		});
 	}
 
 	private send(msg: ServerMessage): void {
 		if (this.ws.readyState === this.ws.OPEN) this.ws.send(JSON.stringify(msg));
+	}
+
+	/** Fresh pause-reminder state; a Supabase error becomes an error toast. */
+	private async sendPause(): Promise<void> {
+		try {
+			this.send({ type: "pause", ...(await getPauseState()) });
+		} catch (err) {
+			this.send({ type: "toast", text: `Pauspåminnelse: ${(err as Error).message}`, level: "error" });
+		}
+	}
+
+	/** Pause-reminder change from the client; a Supabase error becomes an error toast. */
+	private async pauseAction(fn: () => Promise<void>): Promise<void> {
+		try {
+			await fn();
+		} catch (err) {
+			this.send({ type: "toast", text: `Pauspåminnelse: ${(err as Error).message}`, level: "error" });
+		}
 	}
 
 	private rejectPending(reason: string): void {
@@ -190,6 +212,18 @@ class Connection {
 				}
 				case "exercise_answer":
 					this.answer("exercise", msg.id, { answer: msg.answer, thoughts: msg.thoughts ?? null } satisfies ExerciseAnswer);
+					break;
+				case "pause_set_threshold": {
+					const n = msg.threshold;
+					if (!Number.isInteger(n) || n < 1) {
+						this.send({ type: "toast", text: "Pauspåminnelse: gränsen måste vara ett heltal ≥ 1.", level: "error" });
+						break;
+					}
+					await this.pauseAction(() => setThreshold(n));
+					break;
+				}
+				case "pause_taken":
+					await this.pauseAction(takePause);
 					break;
 			}
 		} catch (err) {

@@ -7,6 +7,7 @@ import { JobsPanel, jobsBadge } from "./JobsPanel.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { McqCard } from "./McqCard.tsx";
 import { MicButton } from "./MicButton.tsx";
+import { PauseBadge, PauseModal } from "./PauseModal.tsx";
 import { useTextTarget } from "./useTextTarget.ts";
 import { SpellField } from "./SpellField.tsx";
 import { useEngine, type Attachment, type ChatItem, type Part } from "./useEngine.ts";
@@ -163,6 +164,8 @@ export function App() {
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [dragging, setDragging] = useState(false);
 	const [jobsOpen, setJobsOpen] = useState(false);
+	/** "Senare" was pressed for the current threshold crossing (client memory; reset when no longer over). */
+	const [pauseDismissed, setPauseDismissed] = useState(false);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const bottom = useRef<HTMLDivElement>(null);
 	const acceptsPdf = agent?.uploads === "material";
@@ -171,7 +174,10 @@ export function App() {
 		bottom.current?.scrollIntoView({ block: "end" });
 	}, [items]);
 
-	const { addToast } = e;
+	const { addToast, pauseOver } = e;
+	useEffect(() => {
+		if (!pauseOver) setPauseDismissed(false);
+	}, [pauseOver]);
 	useEffect(() => setDictationNotifier(addToast), [addToast]);
 
 	// Dictation hotkeys (capture phase): Alt+M = stop the running recording, else start into the open
@@ -293,6 +299,16 @@ export function App() {
 				<button className={`jobs-badge ${e.jobs.failed ? "has-failed" : ""}`} onClick={() => setJobsOpen(true)} title="Jobb">
 					{jobsBadge(e.jobs)}
 				</button>
+				{e.pause && (
+					<PauseBadge
+						points={e.pausePoints}
+						threshold={e.pause.threshold}
+						reminding={pauseOver && pauseDismissed}
+						disabled={!connected}
+						onSetThreshold={e.pauseSetThreshold}
+						onTaken={e.pauseTaken}
+					/>
+				)}
 				<div className={`sync sync-${sync.state}`} title={sync.message ?? ""}>
 					● {SYNC_LABEL[sync.state]}
 				</div>
@@ -378,6 +394,10 @@ export function App() {
 					onRetry={e.jobRetry}
 					onClose={() => setJobsOpen(false)}
 				/>
+			)}
+
+			{pauseOver && !pauseDismissed && (
+				<PauseModal points={e.pausePoints} onTaken={e.pauseTaken} onLater={() => setPauseDismissed(true)} />
 			)}
 
 			<div className="toasts">

@@ -24,6 +24,8 @@ export type McqPart = {
 	options: string[];
 	/** Show the confidence slider (Quizzer only). */
 	confidence: boolean;
+	/** Exam-equivalent points (shown on the card). */
+	points: number;
 	/** open: waiting for the user; sent: answered, waiting for the result; done: result shown; aborted: never answered. */
 	status: "open" | "sent" | "done" | "aborted";
 	answer?: McqAnswer;
@@ -35,6 +37,8 @@ export type ExercisePart = {
 	id: string;
 	problem: string;
 	answer_type: ExerciseAnswerType;
+	/** Exam-equivalent points (shown on the card). */
+	points: number;
 	/** open: waiting for the user; sent: answered, waiting for the result; done: result shown (may still be "pending" until judged); aborted: never answered. */
 	status: "open" | "sent" | "done" | "aborted";
 	answer?: ExerciseAnswer;
@@ -98,6 +102,24 @@ export interface Attachment {
 	image?: ImageAttachment;
 }
 
+/** Pause reminder state from the server (answered points since max(now − 1 h, taken_at)). */
+export interface PauseInfo {
+	threshold: number;
+	taken_at: string | null;
+	entries: { at: string; points: number }[];
+}
+
+const PAUSE_WINDOW_MS = 60 * 60 * 1000;
+/** The rolling window shrinks without server pushes. */
+const PAUSE_TICK_MS = 30_000;
+
+/** Points answered within the last hour since the last pause, rounded to 1 decimal. */
+function pausePoints(p: PauseInfo, now: number): number {
+	const since = Math.max(now - PAUSE_WINDOW_MS, p.taken_at ? new Date(p.taken_at).getTime() : 0);
+	const sum = p.entries.reduce((s, e) => (new Date(e.at).getTime() > since ? s + e.points : s), 0);
+	return Math.round(sum * 10) / 10;
+}
+
 const FALLBACK_AGENT = "Extractor";
 /** Role of a seeded start (mirrors the server). */
 const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher" };
@@ -151,6 +173,8 @@ export function useEngine() {
 	const [toasts, setToasts] = useState<Toast[]>([]);
 	/** Bumped on graph_changed: the course graph refetches. */
 	const [graphVersion, setGraphVersion] = useState(0);
+	const [pause, setPause] = useState<PauseInfo | undefined>();
+	const [now, setNow] = useState(() => Date.now());
 	const wsRef = useRef<WebSocket | undefined>(undefined);
 	const everConnected = useRef(false);
 	const wantedAgent = useRef(initialAgent());
@@ -184,6 +208,10 @@ export function useEngine() {
 					break;
 				case "graph_changed":
 					setGraphVersion((v) => v + 1);
+					break;
+				case "pause":
+					setPause({ threshold: msg.threshold, taken_at: msg.taken_at, entries: msg.entries });
+					setNow(Date.now());
 					break;
 				case "text_delta":
 					setItems((it) => appendDelta(it, "text", msg.delta));
@@ -239,14 +267,14 @@ export function useEngine() {
 					break;
 				case "mcq":
 					setItems((it) =>
-						updateTurn(it, (parts) => [...parts, { kind: "mcq", id: msg.id, question: msg.question, options: msg.options, confidence: msg.confidence, status: "open" }]),
+						updateTurn(it, (parts) => [...parts, { kind: "mcq", id: msg.id, question: msg.question, options: msg.options, confidence: msg.confidence, points: msg.points, status: "open" }]),
 					);
 					break;
 				case "exercise":
 					setItems((it) =>
 						updateTurn(it, (parts) => [
 							...parts,
-							{ kind: "exercise", id: msg.id, problem: msg.problem, answer_type: msg.answer_type, status: "open" },
+							{ kind: "exercise", id: msg.id, problem: msg.problem, answer_type: msg.answer_type, points: msg.points, status: "open" },
 						]),
 					);
 					break;
@@ -428,6 +456,16 @@ export function useEngine() {
 	const jobsPause = useCallback(() => sendRaw({ type: "jobs_pause" }), [sendRaw]);
 	const jobRetry = useCallback((id: string) => sendRaw({ type: "job_retry", id }), [sendRaw]);
 
+	const pauseSetThreshold = useCallback((n: number) => sendRaw({ type: "pause_set_threshold", threshold: n }), [sendRaw]);
+	const pauseTaken = useCallback(() => sendRaw({ type: "pause_taken" }), [sendRaw]);
+
+	useEffect(() => {
+		const t = window.setInterval(() => setNow(Date.now()), PAUSE_TICK_MS);
+		return () => window.clearInterval(t);
+	}, []);
+	const pausePts = pause ? pausePoints(pause, now) : 0;
+	const pauseOver = !!pause && pausePts >= pause.threshold;
+
 	return {
 		items,
 		running,
@@ -452,5 +490,11 @@ export function useEngine() {
 		jobsStart,
 		jobsPause,
 		jobRetry,
+		/** undefined until the server sent the pause state. */
+		pause,
+		pausePoints: pausePts,
+		pauseOver,
+		pauseSetThreshold,
+		pauseTaken,
 	};
 }

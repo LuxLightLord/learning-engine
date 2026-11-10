@@ -20,6 +20,7 @@ import {
 	unreservedExamParts,
 } from "../graph/store.ts";
 import { emitGraphChanged } from "../events.ts";
+import { emitPauseChanged } from "../pause.ts";
 import { getAnyActiveRun, getAnyRun, runColumns } from "../teaching/store.ts";
 import { supabase } from "../supabase.ts";
 import type { ToolContext } from "../tools/registry.ts";
@@ -232,7 +233,7 @@ function buildAskMcq(ctx: ToolContext) {
 		name: "ask_mcq",
 		label: "Ask MCQ",
 		description:
-			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and, in calibration runs, a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns the choice (or "vet inte"), the confidence (calibration runs only) and right/wrong. The attempt is stored.',
+			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and, in calibration runs, a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns the choice (or "vet inte"), the confidence (calibration runs only) and right/wrong. The attempt is stored. The card shows the points.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The calibration or teaching run (from start_calibration / start_teaching)" }),
 			item: Type.String({ description: "Item id or name that the question tests" }),
@@ -241,6 +242,10 @@ function buildAskMcq(ctx: ToolContext) {
 			options: Type.Array(Type.String(), { minItems: 3, maxItems: 5, description: "3–5 options, exactly one correct" }),
 			correct_index: Type.Integer({ minimum: 0, description: "0-based index of the correct option" }),
 			explanation: Type.String({ description: 'Short Swedish explanation shown on "Varför?" after answering' }),
+			points: Type.Number({
+				exclusiveMinimum: 0,
+				description: "What this question would be worth on the course exam (compare the exam parts from get_item_exam_parts); shown on the card",
+			}),
 		}),
 		async execute(toolCallId, p, signal) {
 			if (!ctx.ui) throw new ToolError("ask_mcq needs the web chat (no UI in this session).");
@@ -254,12 +259,13 @@ function buildAskMcq(ctx: ToolContext) {
 			if (new Set(options.map((o) => o.toLowerCase())).size !== options.length) throw new ToolError("Options must be distinct.");
 			if (p.correct_index < 0 || p.correct_index >= options.length) throw new ToolError(`correct_index must be 0–${options.length - 1}.`);
 			if (!p.question.trim()) throw new ToolError("The question must not be empty.");
+			if (!Number.isFinite(p.points) || p.points <= 0) throw new ToolError("points must be > 0.");
 
 			const slider = run.kind === "calibration";
 			const askedAt = new Date();
 			let answer;
 			try {
-				answer = await ctx.ui.askMcq({ id: toolCallId, question: p.question, options, confidence: slider }, signal);
+				answer = await ctx.ui.askMcq({ id: toolCallId, question: p.question, options, confidence: slider, points: p.points }, signal);
 			} catch (err) {
 				throw new ToolError(`The card was not answered: ${(err as Error).message} No attempt was stored.`);
 			}
@@ -288,6 +294,7 @@ function buildAskMcq(ctx: ToolContext) {
 							confidence: idx === null ? null : conf,
 							correct,
 							thoughts,
+							points: p.points,
 							asked_at: askedAt.toISOString(),
 							answered_at: answeredAt.toISOString(),
 							answer_ms: answeredAt.getTime() - askedAt.getTime(),
@@ -297,6 +304,7 @@ function buildAskMcq(ctx: ToolContext) {
 					"quiz_attempts",
 				);
 				attemptId = row.id;
+				emitPauseChanged();
 			} finally {
 				ctx.ui.showResult(toolCallId, { correct_index: p.correct_index, explanation: p.explanation, item: item.name, level });
 			}

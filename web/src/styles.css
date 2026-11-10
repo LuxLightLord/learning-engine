@@ -237,3 +237,19 @@ button.mic.mic-stopping { color: var(--muted); }
 .spell-fix { background: var(--accent); color: #111; border: none; font-weight: 600; padding: 3px 10px; }
 .spell-actions { display: flex; gap: 6px; }
 .spell-actions button { padding: 3px 10px; font-size: 0.95em; }
+
+/* Pause reminder: header item, popover, modal; points label on cards */
+.pause-badge { position: relative; display: flex; align-items: center; gap: 6px; }
+.pause-badge-label { font-size: 0.85em; font-variant-numeric: tabular-nums; }
+.pause-badge.reminding .pause-badge-label { border-color: var(--warn); color: var(--warn); }
+.pause-badge-take { font-size: 0.85em; padding: 4px 10px; background: var(--warn); color: #111; border: none; }
+.pause-popover { position: absolute; top: calc(100% + 6px); right: 0; z-index: 15; width: 260px; display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid #555; border-radius: 8px; padding: 10px 12px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); font-size: 0.9em; }
+.pause-popover label { display: flex; flex-direction: column; gap: 4px; }
+.pause-popover input { background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 4px 8px; font: inherit; width: 6em; }
+.pause-overlay { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, 0.5); display: flex; align-items: center; justify-content: center; }
+.pause-modal { width: min(420px, calc(100% - 32px)); background: var(--panel); border: 1px solid var(--warn); border-radius: 10px; padding: 16px 18px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+.pause-modal p { margin: 0 0 14px; line-height: 1.5; }
+.pause-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.mcq { position: relative; }
+.card-points { position: absolute; top: 8px; right: 12px; font-size: 0.8em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.card-points + .mcq-question, .card-points + .exercise-label { padding-right: 3.5em; }
