@@ -140,6 +140,27 @@ that marks the node done.
   (`teaching_notes`): close the tab any time and press Starta to resume, on either machine. Exercises
   and attempts are stored in `exercises` / `exercise_attempts`; done topics in `topic_progress`.
 
+## Röst (diktering och Tankar)
+
+Speech-to-text in the web app (Swedish). No spoken replies.
+
+- **Setup:** `DEEPGRAM_API_KEY` in `Engine/.env` (console.deepgram.com; also on the laptop, in its own
+  `.env`) and migration `0006_thoughts.sql`. Without the key everything else works and the mic shows
+  an error toast. Allow mic access in the browser the first time.
+- **🎤 in the composer** (next to 📎): dictate into the chat box. Finished phrases are inserted at the
+  cursor while you speak; the current phrase is shown in grey. Click again to stop.
+- **Tankar (Thoughtbox)** on every open MCQ and exercise card: speak or type your reasoning while you
+  solve. It's sent to the agent with the answer (Svara / Vet inte; a running recording is finished
+  first) and stored with the attempt (`quiz_attempts.thoughts` / `exercise_attempts.thoughts`). The
+  Quizzer and the Teacher use it as evidence and comment briefly when it shows something. Answered
+  cards show it under **Dina tankar**.
+- **Keys:** `Alt+M` starts recording into the open card's Thoughtbox, or the chat box if no card is
+  open, and stops a running recording. `Alt+N` cancels and removes the text of that recording (if you
+  typed in the field meanwhile, nothing is removed).
+- Audio goes from the browser via the Engine server (`/ws/stt`, the key stays on the server) to
+  Deepgram (Nova-3, `language=sv`). Cost: about $0.46 per hour of recording, silence included, so
+  stop the mic when you're done. `STT_DEBUG=1` logs the stream on the server console.
+
 ## Graph review and reserved exams
 
 Write "Granska grafen" in an Extractor chat: it queues a standalone graph pass (an import with only a
