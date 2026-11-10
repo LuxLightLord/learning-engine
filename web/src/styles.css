@@ -155,6 +155,9 @@ button.icon { padding: 2px 8px; }
 .topic-node.start-layer { opacity: 0.72; background: #26272b; }
 .topic-node.available { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(122, 162, 247, 0.55), 0 0 12px rgba(122, 162, 247, 0.35); opacity: 1; }
 .topic-node.selected { outline: 2px solid var(--text); outline-offset: 2px; }
+.react-flow__edge.edge-prereq path { stroke: var(--accent); }
+.react-flow__edge.edge-unlocks path { stroke: var(--ok); }
+.react-flow__edge.edge-dimmed { opacity: 0.15; }
 .react-flow__edge.edge-broken path { stroke: var(--warn); }
 .react-flow__handle { opacity: 0; }
 
