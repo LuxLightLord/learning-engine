@@ -351,6 +351,8 @@ export function App() {
 								onChange={(ev) => setText(ev.target.value)}
 								onKeyDown={onKeyDown}
 								onPaste={onPaste}
+								lang="sv"
+								spellCheck={true}
 								placeholder="Message (Enter to send, Shift+Enter for newline, paste or drop images)"
 								rows={3}
 							/>

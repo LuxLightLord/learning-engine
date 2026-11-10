@@ -53,6 +53,8 @@ export function Thoughtbox({ tb, disabled }: { tb: ThoughtboxState; disabled?: b
 				ref={ref}
 				value={value}
 				onChange={(ev) => setValue(ev.target.value)}
+				lang="sv"
+				spellCheck={true}
 				placeholder="Tänk högt (valfritt): tala med 🎤 / Alt+M eller skriv"
 				rows={3}
 			/>
