@@ -23,7 +23,7 @@ export type ClientMessage =
 	| { type: "jobs_pause" }
 	| { type: "job_retry"; id: string }
 	/** Answer to an open MCQ card. answer_index/confidence null = "Vet inte". */
-	| { type: "mcq_answer"; id: string; answer_index: number | null; confidence: number | null }
+	| ({ type: "mcq_answer"; id: string } & McqAnswer)
 	/** Answer to an open exercise card. answer/confidence null = "Vet inte". */
 	| ({ type: "exercise_answer"; id: string } & ExerciseAnswer)
 	/** Live preview of an exercise answer (rendered by SymPy). */
@@ -39,6 +39,8 @@ export interface McqCard {
 export interface McqAnswer {
 	answer_index: number | null;
 	confidence: number | null;
+	/** Thoughtbox text (spoken or typed reasoning); null = none. */
+	thoughts: string | null;
 }
 
 /** Shown on the card after answering. */
@@ -67,6 +69,8 @@ export interface ExerciseAnswer {
 	answer: string | null;
 	confidence: number | null;
 	hints_used: number;
+	/** Thoughtbox text (spoken or typed reasoning); null = none. */
+	thoughts: string | null;
 }
 
 /** Shown on the card after answering (pending = "Rättas…" until the Teacher judges). */
@@ -79,6 +83,17 @@ export interface ExerciseResult {
 	/** Item name. */
 	item: string;
 }
+
+// ---------- speech-to-text (WebSocket /ws/stt, one socket = one recording) ----------
+
+/** Browser → server: binary audio chunks (WebM/Opus), plus this text message to finish. */
+export type SttClientMessage = { type: "stop" };
+
+/** Server → browser. closed: Deepgram finished after stop (all finals sent). */
+export type SttServerMessage =
+	| { type: "transcript"; text: string; is_final: boolean }
+	| { type: "closed" }
+	| { type: "error"; message: string };
 
 // ---------- course graph (GET /api/course-graph) ----------
 

@@ -51,6 +51,8 @@ const clip = (s: string | null | undefined, max: number) => {
 	const t = (s ?? "").trim();
 	return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
+/** Thoughtbox text: trimmed, empty → null (plan P2). */
+export const normalizeThoughts = (t: unknown): string | null => (typeof t === "string" && t.trim() ? t.trim() : null);
 const levelLabel = (l: number) => `${l} (${LEVEL_SV[l as Level] ?? "?"})`;
 const letter = (i: number) => String.fromCharCode(65 + i);
 
@@ -66,7 +68,8 @@ function fmtAttempt(a: Attempt, itemName: (id: string) => string): string {
 		: a.answer_index === null
 			? "vet inte"
 			: `${a.correct ? "right" : "wrong"} (chose ${letter(a.answer_index)}, key ${letter(a.correct_index)}), confidence ${a.confidence ?? "?"} %`;
-	return `- [${a.id}] ${itemName(a.item_id)} · level ${levelLabel(a.level)} · ${answer} — Q: ${oneLine(a.question, 120)}`;
+	const thoughts = a.thoughts ? ` · thoughts: "${clip(a.thoughts.replace(/\s+/g, " "), 300)}"` : "";
+	return `- [${a.id}] ${itemName(a.item_id)} · level ${levelLabel(a.level)} · ${answer}${thoughts} — Q: ${oneLine(a.question, 120)}`;
 }
 
 // ---------- topic scope (start_calibration, start_teaching) ----------
@@ -225,7 +228,7 @@ function buildAskMcq(ctx: ToolContext) {
 		name: "ask_mcq",
 		label: "Ask MCQ",
 		description:
-			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. Returns the choice (or "vet inte"), confidence and right/wrong. The attempt is stored.',
+			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns the choice (or "vet inte"), confidence and right/wrong. The attempt is stored.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The calibration or teaching run (from start_calibration / start_teaching)" }),
 			item: Type.String({ description: "Item id or name that the question tests" }),
@@ -261,6 +264,7 @@ function buildAskMcq(ctx: ToolContext) {
 			const conf = answer.confidence;
 			if (conf !== null && (!Number.isInteger(conf) || conf < 0 || conf > 100)) throw new ToolError("Invalid confidence from the UI.");
 			const correct = idx === null ? null : idx === p.correct_index;
+			const thoughts = normalizeThoughts(answer.thoughts);
 
 			let attemptId = "?";
 			try {
@@ -278,6 +282,7 @@ function buildAskMcq(ctx: ToolContext) {
 							answer_index: idx,
 							confidence: idx === null ? null : conf,
 							correct,
+							thoughts,
 							asked_at: askedAt.toISOString(),
 							answered_at: answeredAt.toISOString(),
 							answer_ms: answeredAt.getTime() - askedAt.getTime(),
@@ -292,8 +297,9 @@ function buildAskMcq(ctx: ToolContext) {
 			}
 
 			const head = `Attempt [${attemptId}] · ${item.name} · level ${levelLabel(level)}: `;
-			if (idx === null) return ok(`${head}VET INTE (the user doesn't know).`);
-			return ok(`${head}chose ${letter(idx)} ("${clip(options[idx], 120)}") · confidence ${conf ?? "?"} % · ${correct ? "RIGHT" : `WRONG (key ${letter(p.correct_index)})`}.`);
+			const th = thoughts ? ` · thoughts: "${clip(thoughts, 4000)}"` : " · no thoughts";
+			if (idx === null) return ok(`${head}VET INTE (the user doesn't know)${th}.`);
+			return ok(`${head}chose ${letter(idx)} ("${clip(options[idx], 120)}") · confidence ${conf ?? "?"} % · ${correct ? "RIGHT" : `WRONG (key ${letter(p.correct_index)})`}${th}.`);
 		},
 	});
 }

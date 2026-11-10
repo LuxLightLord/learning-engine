@@ -12,6 +12,8 @@ export interface Config {
 	port: number;
 	/** Local, gitignored folder for persistent pi chat sessions (D5: not synced). */
 	sessionsDir: string;
+	/** Deepgram key for voice dictation / Thoughtbox (optional: without it the mic shows an error). */
+	deepgramApiKey: string | undefined;
 }
 
 function loadConfig(): Config {
@@ -54,6 +56,7 @@ function loadConfig(): Config {
 		vaultPath: resolvedVault,
 		port,
 		sessionsDir: path.join(ENGINE_ROOT, ".sessions"),
+		deepgramApiKey: process.env.DEEPGRAM_API_KEY?.trim() || undefined,
 	};
 }
 

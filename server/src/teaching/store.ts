@@ -60,6 +60,8 @@ export interface ExerciseAttempt {
 	correct: boolean | null;
 	checked_by: "sympy" | "ai" | null;
 	check_note: string | null;
+	/** Thoughtbox text (spoken or typed reasoning); null = none. */
+	thoughts: string | null;
 	asked_at: string;
 	answered_at: string;
 	answer_ms: number | null;

@@ -6,7 +6,7 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { getSubjectById, isUuid, loadGraph, q, resolveItem } from "../graph/store.ts";
-import { formatScope, topicScope } from "../mastery/tools.ts";
+import { formatScope, normalizeThoughts, topicScope } from "../mastery/tools.ts";
 import { localDate } from "../mastery/store.ts";
 import type { ExerciseResult } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
@@ -314,7 +314,7 @@ function buildAskExercise(ctx: ToolContext) {
 		name: "ask_exercise",
 		label: "Ask exercise",
 		description:
-			'Show an exercise card and wait for the answer. The card has the problem, a calculator-style answer field with a live preview, "Ledtråd" (your hints, one at a time), "Vet inte" and a confidence slider. The answer is checked by SymPy against answer_spec; the result, the answer and (on "Visa lösning") your solution are shown on the card. Returns right/wrong, or needs_judgement with an attempt id when SymPy can\'t decide (always for type text): then judge it with judge_exercise. The exercise and attempt are stored.',
+			'Show an exercise card and wait for the answer. The card has the problem, a calculator-style answer field with a live preview, "Ledtråd" (your hints, one at a time), "Vet inte" and a confidence slider. The answer is checked by SymPy against answer_spec; the result, the answer and (on "Visa lösning") your solution are shown on the card. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns right/wrong, or needs_judgement with an attempt id when SymPy can\'t decide (always for type text): then judge it with judge_exercise. The exercise and attempt are stored.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The teaching run" }),
 			item: Type.String({ description: "Item id or name the exercise practises" }),
@@ -377,6 +377,7 @@ function buildAskExercise(ctx: ToolContext) {
 			const conf = answer.confidence;
 			if (conf !== null && (!Number.isInteger(conf) || conf < 0 || conf > 100)) throw new ToolError("Invalid confidence from the UI.");
 			const hintsUsed = Math.max(0, Math.min(hints.length, Math.floor(Number(answer.hints_used) || 0)));
+			const thoughts = normalizeThoughts(answer.thoughts);
 
 			const check = text === null ? undefined : await checkAnswer(spec, text);
 			const decided = check && check.result !== "undecided";
@@ -396,6 +397,7 @@ function buildAskExercise(ctx: ToolContext) {
 							correct,
 							checked_by: decided ? "sympy" : null,
 							check_note: check?.note ?? null,
+							thoughts,
 							asked_at: askedAt.toISOString(),
 							answered_at: answeredAt.toISOString(),
 							answer_ms: answeredAt.getTime() - askedAt.getTime(),
@@ -411,12 +413,13 @@ function buildAskExercise(ctx: ToolContext) {
 			}
 
 			const head = `Attempt [${attemptId}] · exercise [${exercise.id}] · ${item.name} · hints used ${hintsUsed}/${hints.length}: `;
-			if (text === null) return ok(`${head}VET INTE (the user doesn't know).`);
+			const th = thoughts ? ` · thoughts: "${clip(thoughts, 4000)}"` : " · no thoughts";
+			if (text === null) return ok(`${head}VET INTE (the user doesn't know)${th}.`);
 			const given = `answered "${clip(text, 200)}" · confidence ${conf ?? "?"} %`;
-			if (decided) return ok(`${head}${given} · ${correct ? "RIGHT" : "WRONG"} (SymPy: ${check!.note}).`);
+			if (decided) return ok(`${head}${given} · ${correct ? "RIGHT" : "WRONG"} (SymPy: ${check!.note})${th}.`);
 			awaitingJudgement.set(attemptId, { cardId: toolCallId, ui: ctx.ui, base });
 			return ok(
-				`${head}${given} · NEEDS_JUDGEMENT (${check!.note}). Judge it strictly against the key (${spec.type === "text" ? spec.key : p.answer_display}) and call judge_exercise("${attemptId}", correct, note) now; the card shows "Rättas…" until then.`,
+				`${head}${given} · NEEDS_JUDGEMENT (${check!.note})${th}. Judge it strictly against the key (${spec.type === "text" ? spec.key : p.answer_display}) and call judge_exercise("${attemptId}", correct, note) now; the card shows "Rättas…" until then.`,
 			);
 		},
 	});

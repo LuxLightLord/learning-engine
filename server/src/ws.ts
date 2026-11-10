@@ -9,6 +9,7 @@ import type { ToolUi } from "./tools/registry.ts";
 import { AgentLoadError, loadAgent } from "./vault/agents.ts";
 import { getSyncStatus, onSyncStatus } from "./vault/sync.ts";
 import { jobRunner } from "./jobs/runner.ts";
+import { attachStt } from "./stt.ts";
 
 /** Role that receives final import reports in its open chats. */
 const REPORT_AGENT = "Extractor";
@@ -180,7 +181,7 @@ class Connection {
 					await jobRunner.retry(msg.id);
 					break;
 				case "mcq_answer":
-					this.answer("mcq", msg.id, { answer_index: msg.answer_index, confidence: msg.confidence } satisfies McqAnswer);
+					this.answer("mcq", msg.id, { answer_index: msg.answer_index, confidence: msg.confidence, thoughts: msg.thoughts ?? null } satisfies McqAnswer);
 					break;
 				case "preview_request": {
 					const r = await previewAnswer(msg.answer_type, msg.text);
@@ -188,7 +189,7 @@ class Connection {
 					break;
 				}
 				case "exercise_answer":
-					this.answer("exercise", msg.id, { answer: msg.answer, confidence: msg.confidence, hints_used: msg.hints_used } satisfies ExerciseAnswer);
+					this.answer("exercise", msg.id, { answer: msg.answer, confidence: msg.confidence, hints_used: msg.hints_used, thoughts: msg.thoughts ?? null } satisfies ExerciseAnswer);
 					break;
 			}
 		} catch (err) {
@@ -266,7 +267,20 @@ class Connection {
 	}
 }
 
+/**
+ * WebSockets on the HTTP server, routed by path: /ws = chat, /ws/stt = speech-to-text (one socket per
+ * recording). Two WebSocketServers with `path` on one server don't coexist in `ws` (the first rejects
+ * the other's upgrades), so both run with noServer.
+ */
 export function attachWebSocket(server: Server): void {
-	const wss = new WebSocketServer({ server, path: "/ws" });
-	wss.on("connection", (ws) => new Connection(ws));
+	const chat = new WebSocketServer({ noServer: true });
+	const stt = new WebSocketServer({ noServer: true });
+	chat.on("connection", (ws) => new Connection(ws));
+	stt.on("connection", (ws) => attachStt(ws));
+	server.on("upgrade", (req, socket, head) => {
+		const { pathname } = new URL(req.url ?? "/", "http://localhost");
+		const wss = pathname === "/ws" ? chat : pathname === "/ws/stt" ? stt : undefined;
+		if (!wss) return void socket.destroy();
+		wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+	});
 }
