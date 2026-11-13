@@ -6,6 +6,7 @@ import {
 	ModelRuntime,
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
+import { existsSync } from "node:fs";
 import { config } from "./config.ts";
 import { customToolsFor, type ToolContext } from "./tools/registry.ts";
 import { AgentLoadError, type AgentDefinition } from "./vault/agents.ts";
@@ -44,11 +45,14 @@ export interface SessionOptions {
 	toolContext?: ToolContext;
 	/** Where the session file is stored (default: config.sessionsDir). */
 	sessionsDir?: string;
+	/** Reopen this pi session file (resumed chat) instead of starting a new one. A missing file falls back to a new session. */
+	sessionFile?: string;
 }
 
 /** Creates a persistent pi session for an agent definition loaded from the vault. */
 export async function createSessionForAgent(def: AgentDefinition, opts: SessionOptions = {}): Promise<AgentSession> {
 	const cwd = config.vaultPath;
+	const sessionsDir = opts.sessionsDir ?? config.sessionsDir;
 	const modelRuntime = await getModelRuntime();
 	const model = await findModel(modelRuntime, def.model, def.name);
 
@@ -76,7 +80,10 @@ export async function createSessionForAgent(def: AgentDefinition, opts: SessionO
 		resourceLoader,
 		tools: def.tools,
 		customTools: customToolsFor(def.tools, opts.toolContext ?? {}),
-		sessionManager: SessionManager.create(cwd, opts.sessionsDir ?? config.sessionsDir),
+		sessionManager:
+			opts.sessionFile && existsSync(opts.sessionFile)
+				? SessionManager.open(opts.sessionFile, sessionsDir)
+				: SessionManager.create(cwd, sessionsDir),
 	});
 	return session;
 }

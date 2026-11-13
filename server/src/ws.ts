@@ -2,12 +2,13 @@ import type { Server } from "node:http";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createSessionForAgent } from "./agentSession.ts";
-import type { ClientMessage, ExerciseAnswer, ExerciseCard, McqAnswer, McqCard, ServerMessage, SessionSeed } from "./protocol.ts";
+import type { ChatEvent, ClientMessage, ExerciseAnswer, ExerciseCard, McqAnswer, McqCard, ServerMessage, SessionSeed } from "./protocol.ts";
+import * as chats from "./chats/store.ts";
 import { onGraphChanged } from "./events.ts";
 import { getPauseState, onPauseChanged, setThreshold, takePause } from "./pause.ts";
 import { previewAnswer } from "./sympy/checker.ts";
 import type { ToolUi } from "./tools/registry.ts";
-import { AgentLoadError, loadAgent } from "./vault/agents.ts";
+import { AgentLoadError, type AgentDefinition, loadAgent } from "./vault/agents.ts";
 import { getSyncStatus, onSyncStatus } from "./vault/sync.ts";
 import { jobRunner } from "./jobs/runner.ts";
 import { attachStt } from "./stt.ts";
@@ -17,6 +18,41 @@ const REPORT_AGENT = "Extractor";
 /** Roles of a seeded start (course graph: Starta / Kalibrera om / Undervisa / Fortsätt med Teachern). */
 const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher" };
 const seedPrompt = (s: SessionSeed) => `${s.kind === "calibrate" ? "Kalibrera" : "Undervisa"} ${s.topic} (${s.subject})`;
+
+/** Server messages that belong to the chat and are saved in its transcript. */
+const LOGGED: ReadonlySet<ServerMessage["type"]> = new Set<ServerMessage["type"]>([
+	"text_delta",
+	"thinking_delta",
+	"tool_start",
+	"tool_end",
+	"error",
+	"done",
+	"report",
+	"mcq",
+	"mcq_result",
+	"exercise",
+	"exercise_result",
+	"context_reset",
+]);
+
+/** The connection that has each saved chat open (a newer tab takes over). */
+const openChats = new Map<string, Connection>();
+
+/** The last turn never finished: a prompt (user or auto_prompt) after the last done. */
+function isInterrupted(events: ChatEvent[]): boolean {
+	let lastPrompt = -1;
+	let lastDone = -1;
+	events.forEach((ev, i) => {
+		if (ev.kind === "user" || (ev.kind === "server" && ev.msg.type === "started" && ev.msg.auto_prompt)) lastPrompt = i;
+		else if (ev.kind === "server" && ev.msg.type === "done") lastDone = i;
+	});
+	return lastPrompt > lastDone;
+}
+
+/** A chat was deleted (DELETE /api/chats/:id): a connection that has it open drops it. */
+export function chatDeleted(id: string): void {
+	openChats.get(id)?.closeChat({ type: "chat_deleted" });
+}
 
 function toolResultText(result: unknown): string {
 	const content = (result as { content?: Array<{ type: string; text?: string }> } | undefined)?.content;
@@ -66,6 +102,8 @@ class Connection {
 	private session: AgentSession | undefined;
 	private unsubscribe: (() => void) | undefined;
 	private agentName: string | undefined;
+	/** Saved chat of this connection (undefined until the first prompt). */
+	private chatId: string | undefined;
 	/** Set by complete_item: when the current turn ends, continue in a fresh Teacher session. */
 	private freshSession: { subject: string; topic: string; label: string } | undefined;
 	/** Whether the last turn was aborted (Stop). */
@@ -134,12 +172,53 @@ class Connection {
 			offJobs();
 			offGraph();
 			offPause();
+			this.detachChat();
 			this.disposeSession();
 		});
 	}
 
 	private send(msg: ServerMessage): void {
+		if (this.chatId && (LOGGED.has(msg.type) || (msg.type === "started" && msg.auto_prompt))) {
+			chats.appendEvent(this.chatId, { kind: "server", msg });
+		}
 		if (this.ws.readyState === this.ws.OPEN) this.ws.send(JSON.stringify(msg));
+	}
+
+	/** Log a client-side event (user prompt, card answer) to the saved chat. */
+	private log(ev: ChatEvent): void {
+		if (this.chatId) chats.appendEvent(this.chatId, ev);
+	}
+
+	/** Stop saving to the current chat (new chat, closed socket, taken over, deleted). */
+	private detachChat(): void {
+		if (!this.chatId) return;
+		chats.flushChat(this.chatId);
+		if (openChats.get(this.chatId) === this) openChats.delete(this.chatId);
+		this.chatId = undefined;
+	}
+
+	private attachChat(id: string): void {
+		const other = openChats.get(id);
+		if (other && other !== this) other.closeChat({ type: "chat_taken_over" });
+		openChats.set(id, this);
+		this.chatId = id;
+	}
+
+	/** Create the saved chat (first prompt / auto_prompt) and tell the client its id. */
+	private ensureChat(title: string): void {
+		if (this.chatId || !this.agentName) return;
+		const meta = chats.createChat(this.agentName, title);
+		this.attachChat(meta.id);
+		const file = this.session?.sessionManager.getSessionFile();
+		if (file) chats.addSession(meta.id, file);
+		this.send({ type: "chat_saved", chat_id: meta.id });
+	}
+
+	/** Drop this connection's chat (another tab took it over, or it was deleted) and tell the client. */
+	closeChat(msg: ServerMessage): void {
+		this.detachChat();
+		this.disposeSession();
+		this.send(msg);
 	}
 
 	/** Fresh pause-reminder state; a Supabase error becomes an error toast. */
@@ -187,8 +266,11 @@ class Connection {
 				case "start":
 					await this.start(msg.seed ? SEED_AGENT[msg.seed.kind] : msg.agent, msg.seed ? seedPrompt(msg.seed) : undefined);
 					break;
+				case "resume":
+					await this.resume(msg.chat, msg.agent);
+					break;
 				case "prompt":
-					await this.prompt(msg.text, msg.images ?? [], msg.files ?? []);
+					await this.prompt(msg.text, msg.images ?? [], msg.files ?? [], msg.display_files ?? []);
 					break;
 				case "abort":
 					await this.session?.abort();
@@ -202,9 +284,12 @@ class Connection {
 				case "job_retry":
 					await jobRunner.retry(msg.id);
 					break;
-				case "mcq_answer":
-					this.answer("mcq", msg.id, { answer_index: msg.answer_index, confidence: msg.confidence, thoughts: msg.thoughts ?? null } satisfies McqAnswer);
+				case "mcq_answer": {
+					const a = { answer_index: msg.answer_index, confidence: msg.confidence, thoughts: msg.thoughts ?? null } satisfies McqAnswer;
+					if (this.pending.get(msg.id)?.kind === "mcq") this.log({ kind: "mcq_answer", id: msg.id, answer: a });
+					this.answer("mcq", msg.id, a);
 					break;
+				}
 				case "preview_request": {
 					const r = await previewAnswer(msg.answer_type, msg.text);
 					this.send("error" in r ? { type: "preview", id: msg.id, latex: null, error: r.error } : { type: "preview", id: msg.id, latex: r.latex });
@@ -214,7 +299,11 @@ class Connection {
 					if (msg.answers !== null && !(Array.isArray(msg.answers) && msg.answers.every((x) => x === null || typeof x === "string"))) {
 						throw new Error("Invalid exercise answer (answers must be null or a list of texts).");
 					}
-					this.answer("exercise", msg.id, { answers: msg.answers, thoughts: msg.thoughts ?? null } satisfies ExerciseAnswer);
+					{
+						const a = { answers: msg.answers, thoughts: msg.thoughts ?? null } satisfies ExerciseAnswer;
+						if (this.pending.get(msg.id)?.kind === "exercise") this.log({ kind: "exercise_answer", id: msg.id, answer: a });
+						this.answer("exercise", msg.id, a);
+					}
 					break;
 				case "pause_set_threshold": {
 					const n = msg.threshold;
@@ -242,22 +331,20 @@ class Connection {
 
 	/**
 	 * Start a new chat: re-reads the agent note from the vault each time. With autoPrompt (seeded start,
-	 * fresh session) the server sends that first prompt itself.
+	 * fresh session) the server sends that first prompt itself. keepChat: the Teacher fresh-session
+	 * handoff continues the same saved chat in a new pi session.
 	 */
-	private async start(agentName: string, autoPrompt?: string): Promise<void> {
+	private async start(agentName: string, autoPrompt?: string, opts: { keepChat?: boolean } = {}): Promise<void> {
+		if (!opts.keepChat) this.detachChat();
 		this.disposeSession();
 		const def = loadAgent(agentName);
 		if (!def.chat) throw new AgentLoadError([`Agent/${agentName}.md has chat: false (job role, not a chat role)`]);
-		const session = await createSessionForAgent(def, {
-			toolContext: { ui: this.ui, requestFreshSession: (req) => (this.freshSession = req) },
-		});
-		this.session = session;
-		this.agentName = def.name;
-		this.unsubscribe = session.subscribe((event) => {
-			if (event.type === "agent_settled") this.lastAborted = event.aborted;
-			const out = translate(event);
-			if (out) this.send(out);
-		});
+		const session = await this.openSession(def);
+		if (this.chatId) {
+			const file = session.sessionManager.getSessionFile();
+			if (file) chats.addSession(this.chatId, file);
+		}
+		if (autoPrompt) this.ensureChat(autoPrompt);
 		this.send({
 			type: "started",
 			agent: def.name,
@@ -265,6 +352,7 @@ class Connection {
 			thinking: session.thinkingLevel,
 			tools: session.getActiveToolNames(),
 			uploads: def.uploads,
+			chat_id: this.chatId ?? null,
 			...(autoPrompt ? { auto_prompt: autoPrompt } : {}),
 		});
 		if (autoPrompt) {
@@ -276,9 +364,65 @@ class Connection {
 		}
 	}
 
-	private async prompt(text: string, images: { data: string; mimeType: string }[], files: string[]): Promise<void> {
+	/** Create the pi session for an agent (or reopen sessionFile) and forward its events. */
+	private async openSession(def: AgentDefinition, sessionFile?: string): Promise<AgentSession> {
+		const session = await createSessionForAgent(def, {
+			toolContext: { ui: this.ui, requestFreshSession: (req) => (this.freshSession = req) },
+			sessionFile,
+		});
+		this.session = session;
+		this.agentName = def.name;
+		this.unsubscribe = session.subscribe((event) => {
+			if (event.type === "agent_settled") this.lastAborted = event.aborted;
+			const out = translate(event);
+			if (out) this.send(out);
+		});
+		return session;
+	}
+
+	/** Reopen a saved chat: its latest pi session (model context) + the transcript replay for the UI. */
+	private async resume(chatId: string, fallbackAgent: string): Promise<void> {
+		this.detachChat();
+		this.disposeSession();
+		const chat = chats.readChat(chatId);
+		if (!chat) {
+			this.send({ type: "toast", text: "Chatten finns inte längre.", level: "warning" });
+			await this.start(fallbackAgent);
+			return;
+		}
+		let def: AgentDefinition;
+		try {
+			def = loadAgent(chat.meta.agent);
+			if (!def.chat) throw new AgentLoadError([`Agent/${def.name}.md has chat: false (job role, not a chat role)`]);
+		} catch (err) {
+			// The chat's role can't be loaded any more: show why, then start a new chat (plan: overview item 1).
+			if (!(err instanceof AgentLoadError)) throw err;
+			this.send({ type: "error", message: `Could not reopen the chat (agent ${chat.meta.agent})`, problems: err.problems });
+			await this.start(fallbackAgent === chat.meta.agent ? "Extractor" : fallbackAgent);
+			return;
+		}
+		const session = await this.openSession(def, chat.meta.sessions.at(-1));
+		this.attachChat(chat.meta.id);
+		const file = session.sessionManager.getSessionFile();
+		if (file) chats.addSession(chat.meta.id, file);
+		this.send({
+			type: "started",
+			agent: def.name,
+			model: `${session.model?.provider}/${session.model?.id}`,
+			thinking: session.thinkingLevel,
+			tools: session.getActiveToolNames(),
+			uploads: def.uploads,
+			chat_id: chat.meta.id,
+			resumed: true,
+		});
+		this.send({ type: "history", events: chat.events, interrupted: isInterrupted(chat.events) });
+	}
+
+	private async prompt(text: string, images: { data: string; mimeType: string }[], files: string[], displayFiles: string[]): Promise<void> {
 		if (!this.session) throw new Error("No active chat. Start one first.");
 		if (this.session.isStreaming) throw new Error("The agent is still answering. Stop it or wait.");
+		this.ensureChat(text || displayFiles[0] || "(bild)");
+		this.log({ kind: "user", text, images, files: displayFiles });
 		if (files.length) text = `${text}\n\nBifogade filer: ${files.join(", ")}`.trim();
 		await this.run(text, images);
 	}
@@ -300,7 +444,7 @@ class Connection {
 		this.freshSession = undefined;
 		if (!fresh || this.session !== session || this.lastAborted) return;
 		this.send({ type: "context_reset", label: fresh.label });
-		await this.start(SEED_AGENT.teach, seedPrompt({ kind: "teach", subject: fresh.subject, topic: fresh.topic }));
+		await this.start(SEED_AGENT.teach, seedPrompt({ kind: "teach", subject: fresh.subject, topic: fresh.topic }), { keepChat: true });
 	}
 }
 

@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { ExerciseAnswer, ExerciseAnswerType, ImageAttachment, McqAnswer, SessionSeed } from "../../server/src/protocol.ts";
 import { cancel, currentTarget, getDictationState, openCardTarget, setDictationNotifier, start, stop, useDictation } from "./dictation.ts";
+import { ChatsPanel } from "./ChatsPanel.tsx";
 import { ExerciseCard } from "./ExerciseCard.tsx";
 import { GraphPane } from "./GraphPane.tsx";
 import { JobsPanel, jobsBadge } from "./JobsPanel.tsx";
@@ -165,6 +166,7 @@ export function App() {
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [dragging, setDragging] = useState(false);
 	const [jobsOpen, setJobsOpen] = useState(false);
+	const [chatsOpen, setChatsOpen] = useState(false);
 	/** "Senare" was pressed for the current threshold crossing (client memory; reset when no longer over). */
 	const [pauseDismissed, setPauseDismissed] = useState(false);
 	const fileInput = useRef<HTMLInputElement>(null);
@@ -210,6 +212,12 @@ export function App() {
 	const switchAgent = (name: string) => {
 		cancel();
 		e.switchAgent(name);
+	};
+	/** Reopen a saved chat from the Chattar panel; confirm when a turn is running. */
+	const openChat = (id: string) => {
+		if (running && !window.confirm("En tur pågår i chatten. Avbryta den och öppna en annan chatt?")) return;
+		cancel();
+		e.openChat(id);
 	};
 	const engineStartSeeded = e.startSeeded;
 	const startSeededNow = useCallback(
@@ -325,6 +333,9 @@ export function App() {
 				<div className={`sync sync-${sync.state}`} title={sync.message ?? ""}>
 					● {SYNC_LABEL[sync.state]}
 				</div>
+				<button onClick={() => setChatsOpen(true)} disabled={!connected}>
+					Chattar
+				</button>
 				<button onClick={newChat} disabled={!connected}>
 					New chat
 				</button>
@@ -408,6 +419,8 @@ export function App() {
 					onClose={() => setJobsOpen(false)}
 				/>
 			)}
+
+			{chatsOpen && <ChatsPanel agents={agents} currentId={e.chatId} onOpen={openChat} onClose={() => setChatsOpen(false)} />}
 
 			{pauseOver && !pauseDismissed && (
 				<PauseModal points={e.pausePoints} onTaken={e.pauseTaken} onLater={() => setPauseDismissed(true)} />

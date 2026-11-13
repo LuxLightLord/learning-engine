@@ -209,6 +209,23 @@ A break reminder (from Lin_Alg): after enough points in the last hour, take a sh
   `0008_points_pause.sql`), shared by desktop and laptop. Live updates reach only browsers connected to
   the same Engine; the other machine catches up on refresh/reconnect or its next answered card.
 
+## Sparade chattar
+
+Chats are saved locally and survive a restart (design: `Plans/chat-persistence.md` in the vault).
+
+- **Where:** `.sessions/chats/<id>.json` (title, agent, pi session files) + `<id>.events.jsonl` (the UI
+  transcript: everything the chat showed, your messages and card answers). The model context is the
+  pi session file in `.sessions/`. Local only: not committed, not synced to the other machine.
+- **Auto-resume:** after a server restart or a page reload the browser reopens the chat that was open
+  (`localStorage` `engine.chat`). The agent keeps its context; the chat looks as before. The agent note
+  (prompt, model, tools) is re-read from the vault. **New chat**, an agent switch and a seeded start
+  begin a fresh chat. A chat is saved from its first message on; empty chats are not saved.
+- **Interrupted turns:** if the Engine (or the page) stopped mid-turn, open cards show as aborted and a
+  notice says the last turn was interrupted. Nothing is sent until you write.
+- **Chattar** (header): saved chats, newest first, filter by agent, search in titles, click to reopen.
+  🗑 deletes a chat **permanently** (transcript + its pi session files).
+- The same chat open in two tabs: the newer tab takes over, the older one starts a new chat.
+
 ## Graph review and reserved exams
 
 Write "Granska grafen" in an Extractor chat: it queues a standalone graph pass (an import with only a

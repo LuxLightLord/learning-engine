@@ -1,7 +1,8 @@
 import { createServer } from "node:http";
 import express from "express";
 import { config } from "./config.ts";
-import { attachWebSocket } from "./ws.ts";
+import { attachWebSocket, chatDeleted } from "./ws.ts";
+import * as chats from "./chats/store.ts";
 import { listChatAgents } from "./vault/agents.ts";
 import { buildNoteIndex } from "./vault/knowledge.ts";
 import { jobRunner } from "./jobs/runner.ts";
@@ -29,6 +30,26 @@ app.get("/api/jobs", async (_req, res) => {
 	}
 });
 app.post("/api/upload", uploadRoute);
+
+// Saved chats (Chattar panel).
+app.get("/api/chats", (req, res) => {
+	try {
+		const agent = typeof req.query.agent === "string" && req.query.agent ? req.query.agent : undefined;
+		const q = typeof req.query.q === "string" ? req.query.q : undefined;
+		res.json({ chats: chats.listChats({ agent, q }) });
+	} catch (err) {
+		res.status(500).json({ error: (err as Error).message });
+	}
+});
+app.delete("/api/chats/:id", (req, res) => {
+	try {
+		chatDeleted(req.params.id);
+		if (!chats.deleteChat(req.params.id)) return void res.status(404).json({ error: "Unknown chat" });
+		res.status(204).end();
+	} catch (err) {
+		res.status(500).json({ error: (err as Error).message });
+	}
+});
 
 // Course graph (step 4): subjects for the selector, the graph, "Markera ej klar".
 app.get("/api/subjects", async (_req, res) => {
@@ -100,6 +121,7 @@ async function shutdown(signal: string): Promise<void> {
 	shuttingDown = true;
 	console.log(`[engine] ${signal}: flushing vault changes…`);
 	server.close();
+	chats.flushAll();
 	try {
 		await stopVaultSync();
 	} finally {

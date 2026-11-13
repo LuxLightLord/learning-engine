@@ -89,6 +89,17 @@ header select { background: var(--bg); color: var(--text); border: 1px solid #55
 .jobs-report { margin-top: 12px; }
 .jobs-report summary { cursor: pointer; font-weight: 600; }
 
+/* Chattar panel (saved chats) */
+.chats-filters { display: flex; gap: 8px; margin-bottom: 10px; }
+.chats-filters select, .chats-filters input { background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 4px 8px; font: inherit; }
+.chats-filters input { flex: 1; min-width: 0; }
+.chat-row { display: flex; align-items: center; gap: 6px; }
+.chat-row.current { border-left: 3px solid var(--accent); padding-left: 6px; }
+.chat-open { flex: 1; min-width: 0; text-align: left; background: none; border: none; padding: 2px 4px; }
+.chat-open:hover { background: #33363d; }
+.chat-open .muted { font-size: 0.85em; }
+.chat-delete { padding: 2px 8px; font-size: 0.85em; }
+
 .toasts { position: fixed; right: 16px; bottom: 120px; display: flex; flex-direction: column; gap: 8px; z-index: 20; }
 .toast { background: #33363d; border-left: 4px solid var(--accent); padding: 10px 14px; border-radius: 6px; max-width: 360px; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
 .toast-warning { border-left-color: var(--warn); }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+	ChatEvent,
 	ClientMessage,
 	ExerciseAnswer,
 	ExerciseAnswerType,
@@ -125,7 +126,10 @@ const FALLBACK_AGENT = "Extractor";
 /** Role of a seeded start (mirrors the server). */
 const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher" };
 const AGENT_KEY = "engine.agent";
+/** Open saved chat (auto-resume after reconnect / reload). */
+const CHAT_KEY = "engine.chat";
 const TOAST_MS = 8000;
+const INTERRUPTED_NOTICE = "Den senaste turen avbröts (Engine eller sidan startades om).";
 
 function initialAgent(): string {
 	try {
@@ -133,6 +137,99 @@ function initialAgent(): string {
 	} catch {
 		return FALLBACK_AGENT;
 	}
+}
+
+function storeGet(key: string): string | null {
+	try {
+		return localStorage.getItem(key);
+	} catch {
+		return null;
+	}
+}
+
+function storeSet(key: string, value: string | null): void {
+	try {
+		if (value === null) localStorage.removeItem(key);
+		else localStorage.setItem(key, value);
+	} catch {
+		// ignore
+	}
+}
+
+/** Pure chat-item update for one server message (live stream and transcript replay). */
+function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
+	switch (msg.type) {
+		case "started":
+			return msg.auto_prompt ? [...items, { role: "system", text: msg.auto_prompt }] : items;
+		case "text_delta":
+			return appendDelta(items, "text", msg.delta);
+		case "thinking_delta":
+			return appendDelta(items, "thinking", msg.delta);
+		case "tool_start":
+			if (msg.name === MCQ_TOOL || msg.name === EXERCISE_TOOL) return items; // shown as a card when the card message arrives
+			return updateTurn(items, (parts) => [...parts, { kind: "tool", id: msg.id, name: msg.name, args: msg.args, status: "running" }]);
+		case "tool_end":
+			// A card that never got its result was aborted (Stop, chat closed, error).
+			if (msg.name === MCQ_TOOL) return updateMcq(items, msg.id, (p) => (p.status === "done" ? p : { ...p, status: "aborted" }));
+			if (msg.name === EXERCISE_TOOL) return updateExercise(items, msg.id, (p) => (p.status === "done" ? p : { ...p, status: "aborted" }));
+			return updateTurn(items, (parts) =>
+				parts.map((p) =>
+					p.kind === "tool" && p.id === msg.id ? { ...p, status: msg.isError ? "error" : "ok", result: msg.result, details: msg.details } : p,
+				),
+			);
+		case "error":
+			return [...items, { role: "error", message: msg.message, problems: msg.problems }];
+		case "done":
+			return msg.aborted ? [...items, { role: "notice", text: "Stopped." }] : items;
+		case "report":
+			return [...items, { role: "report", subject: msg.subject, text: msg.text }];
+		case "mcq":
+			return updateTurn(items, (parts) => [
+				...parts,
+				{ kind: "mcq", id: msg.id, question: msg.question, options: msg.options, confidence: msg.confidence, points: msg.points, status: "open" },
+			]);
+		case "exercise":
+			return updateTurn(items, (parts) => [...parts, { kind: "exercise", id: msg.id, problem: msg.problem, parts: msg.parts, points: msg.points, status: "open" }]);
+		case "exercise_result": {
+			const { type: _t, id, ...result } = msg;
+			return updateExercise(items, id, (p) => ({ ...p, status: "done", result }));
+		}
+		case "mcq_result": {
+			const { type: _t, id, ...result } = msg;
+			return updateMcq(items, id, (p) => ({ ...p, status: "done", result }));
+		}
+		case "context_reset":
+			return [...items, { role: "divider", label: msg.label }];
+		default:
+			return items;
+	}
+}
+
+/** Cards that can no longer be answered (chat closed / turn interrupted). */
+function abortOpenCards(items: ChatItem[]): ChatItem[] {
+	return items.map((x) =>
+		x.role === "assistant"
+			? { ...x, parts: x.parts.map((p) => ((p.kind === "mcq" || p.kind === "exercise") && p.status !== "done" ? { ...p, status: "aborted" as const } : p)) }
+			: x,
+	);
+}
+
+/** Rebuild a resumed chat from its saved transcript. */
+function replayHistory(events: ChatEvent[], interrupted: boolean): ChatItem[] {
+	let items: ChatItem[] = [];
+	for (const ev of events) {
+		if (ev.kind === "server") items = reduceItems(items, ev.msg);
+		else if (ev.kind === "user") items = [...items, { role: "user", text: ev.text, images: ev.images, files: ev.files }];
+		else if (ev.kind === "mcq_answer") {
+			const answer = ev.answer;
+			items = updateMcq(items, ev.id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p));
+		} else {
+			const answer = ev.answer;
+			items = updateExercise(items, ev.id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p));
+		}
+	}
+	if (interrupted) items = [...abortOpenCards(items), { role: "notice", text: INTERRUPTED_NOTICE }];
+	return items;
 }
 
 /** Append a streamed delta to the current assistant turn (immutably). */
@@ -164,6 +261,7 @@ async function uploadFiles(agent: string, files: File[]): Promise<string[]> {
 
 export function useEngine() {
 	const [items, setItems] = useState<ChatItem[]>([]);
+	const [chatId, setChatId] = useState<string | null>(() => storeGet(CHAT_KEY));
 	const [running, setRunning] = useState(false);
 	const [connected, setConnected] = useState(false);
 	const [agent, setAgent] = useState<AgentInfo | undefined>();
@@ -177,7 +275,6 @@ export function useEngine() {
 	const [pause, setPause] = useState<PauseInfo | undefined>();
 	const [now, setNow] = useState(() => Date.now());
 	const wsRef = useRef<WebSocket | undefined>(undefined);
-	const everConnected = useRef(false);
 	const wantedAgent = useRef(initialAgent());
 	const toastId = useRef(0);
 	const previewId = useRef(0);
@@ -196,16 +293,40 @@ export function useEngine() {
 
 	const dismissToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
 
+	/** The open saved chat (auto-resume, highlighted in the Chattar panel). */
+	const rememberChat = useCallback((id: string | null) => {
+		storeSet(CHAT_KEY, id);
+		setChatId(id);
+	}, []);
+
 	const handle = useCallback(
 		(msg: ServerMessage) => {
+			// Chat items (shared with the transcript replay).
+			setItems((it) => reduceItems(it, msg));
 			switch (msg.type) {
 				case "started":
 					setAgent({ agent: msg.agent, model: msg.model, thinking: msg.thinking, tools: msg.tools, uploads: msg.uploads });
-					if (msg.auto_prompt) {
-						const text = msg.auto_prompt;
-						setItems((it) => [...it, { role: "system", text }]);
-						setRunning(true);
+					if (msg.auto_prompt) setRunning(true);
+					if (msg.chat_id) rememberChat(msg.chat_id);
+					if (msg.resumed) {
+						// The picker / New chat follow the reopened chat's role.
+						wantedAgent.current = msg.agent;
+						storeSet(AGENT_KEY, msg.agent);
 					}
+					break;
+				case "history":
+					setItems(replayHistory(msg.events, msg.interrupted));
+					setRunning(false);
+					break;
+				case "chat_saved":
+					rememberChat(msg.chat_id);
+					break;
+				case "chat_taken_over":
+				case "chat_deleted":
+					rememberChat(null);
+					setItems(msg.type === "chat_taken_over" ? [{ role: "notice", text: "Chatten öppnades i en annan flik." }] : []);
+					setRunning(false);
+					sendRaw({ type: "start", agent: wantedAgent.current });
 					break;
 				case "graph_changed":
 					setGraphVersion((v) => v + 1);
@@ -214,42 +335,8 @@ export function useEngine() {
 					setPause({ threshold: msg.threshold, taken_at: msg.taken_at, entries: msg.entries });
 					setNow(Date.now());
 					break;
-				case "text_delta":
-					setItems((it) => appendDelta(it, "text", msg.delta));
-					break;
-				case "thinking_delta":
-					setItems((it) => appendDelta(it, "thinking", msg.delta));
-					break;
-				case "tool_start":
-					if (msg.name === MCQ_TOOL || msg.name === EXERCISE_TOOL) break; // shown as a card when the card message arrives
-					setItems((it) =>
-						updateTurn(it, (parts) => [...parts, { kind: "tool", id: msg.id, name: msg.name, args: msg.args, status: "running" }]),
-					);
-					break;
-				case "tool_end":
-					if (msg.name === MCQ_TOOL) {
-						// A card that never got its result was aborted (Stop, chat closed, error).
-						setItems((it) => updateMcq(it, msg.id, (p) => (p.status === "done" ? p : { ...p, status: "aborted" })));
-						break;
-					}
-					if (msg.name === EXERCISE_TOOL) {
-						setItems((it) => updateExercise(it, msg.id, (p) => (p.status === "done" ? p : { ...p, status: "aborted" })));
-						break;
-					}
-					setItems((it) =>
-						updateTurn(it, (parts) =>
-							parts.map((p) =>
-								p.kind === "tool" && p.id === msg.id ? { ...p, status: msg.isError ? "error" : "ok", result: msg.result, details: msg.details } : p,
-							),
-						),
-					);
-					break;
-				case "error":
-					setItems((it) => [...it, { role: "error", message: msg.message, problems: msg.problems }]);
-					break;
 				case "done":
 					setRunning(false);
-					if (msg.aborted) setItems((it) => [...it, { role: "notice", text: "Stopped." }]);
 					break;
 				case "sync":
 					setSync({ state: msg.state, message: msg.message });
@@ -263,44 +350,15 @@ export function useEngine() {
 				case "toast":
 					addToast(msg.text, msg.level);
 					break;
-				case "report":
-					setItems((it) => [...it, { role: "report", subject: msg.subject, text: msg.text }]);
-					break;
-				case "mcq":
-					setItems((it) =>
-						updateTurn(it, (parts) => [...parts, { kind: "mcq", id: msg.id, question: msg.question, options: msg.options, confidence: msg.confidence, points: msg.points, status: "open" }]),
-					);
-					break;
-				case "exercise":
-					setItems((it) =>
-						updateTurn(it, (parts) => [
-							...parts,
-							{ kind: "exercise", id: msg.id, problem: msg.problem, parts: msg.parts, points: msg.points, status: "open" },
-						]),
-					);
-					break;
-				case "exercise_result": {
-					const { type: _t, id, ...result } = msg;
-					setItems((it) => updateExercise(it, id, (p) => ({ ...p, status: "done", result })));
-					break;
-				}
 				case "preview": {
 					const w = previewWaiters.current.get(msg.id);
 					previewWaiters.current.delete(msg.id);
 					w?.({ latex: msg.latex, error: msg.error });
 					break;
 				}
-				case "context_reset":
-					setItems((it) => [...it, { role: "divider", label: msg.label }]);
-					break;
-				case "mcq_result": {
-					const { type: _t, id, ...result } = msg;
-					setItems((it) => updateMcq(it, id, (p) => ({ ...p, status: "done", result })));
-					break;
-				}
 			}
 		},
-		[addToast],
+		[addToast, sendRaw, rememberChat],
 	);
 
 	// Agent list for the picker.
@@ -321,26 +379,15 @@ export function useEngine() {
 			wsRef.current = ws;
 			ws.onopen = () => {
 				setConnected(true);
-				if (everConnected.current) {
-					setItems((it) => {
-						if (!it.length) return it;
-						// Cards of the old chat can no longer be answered.
-						const closed = it.map((x) =>
-							x.role === "assistant"
-								? {
-										...x,
-										parts: x.parts.map((p) =>
-											(p.kind === "mcq" || p.kind === "exercise") && p.status !== "done" ? { ...p, status: "aborted" as const } : p,
-										),
-									}
-								: x,
-						);
-						return [...closed, { role: "notice", text: "Reconnected to the Engine. A new chat was started." }];
-					});
-				}
-				everConnected.current = true;
+				// Either the saved chat is replayed (history) or a new chat starts.
+				setItems([]);
 				setRunning(false);
-				ws.send(JSON.stringify({ type: "start", agent: wantedAgent.current } satisfies ClientMessage));
+				const chat = storeGet(CHAT_KEY);
+				ws.send(
+					JSON.stringify(
+						(chat ? { type: "resume", chat, agent: wantedAgent.current } : { type: "start", agent: wantedAgent.current }) satisfies ClientMessage,
+					),
+				);
 			};
 			ws.onmessage = (ev) => handle(JSON.parse(ev.data as string) as ServerMessage);
 			ws.onclose = () => {
@@ -372,7 +419,7 @@ export function useEngine() {
 					return;
 				}
 			}
-			sendRaw({ type: "prompt", text, images, files });
+			sendRaw({ type: "prompt", text, images, files, display_files: names });
 		},
 		[sendRaw, agent],
 	);
@@ -410,23 +457,31 @@ export function useEngine() {
 	);
 
 	const newChat = useCallback(() => {
+		rememberChat(null);
 		setItems([]);
 		setRunning(false);
 		sendRaw({ type: "start", agent: wantedAgent.current });
-	}, [sendRaw]);
+	}, [sendRaw, rememberChat]);
 
 	/** Switching agent starts a new chat; the choice is remembered. */
 	const switchAgent = useCallback(
 		(name: string) => {
 			wantedAgent.current = name;
-			try {
-				localStorage.setItem(AGENT_KEY, name);
-			} catch {
-				// ignore
-			}
+			storeSet(AGENT_KEY, name);
+			rememberChat(null);
 			setItems([]);
 			setRunning(false);
 			sendRaw({ type: "start", agent: name });
+		},
+		[sendRaw, rememberChat],
+	);
+
+	/** Reopen a saved chat (Chattar panel); replaces the current chat. */
+	const openChat = useCallback(
+		(id: string) => {
+			setItems([]);
+			setRunning(false);
+			sendRaw({ type: "resume", chat: id, agent: wantedAgent.current });
 		},
 		[sendRaw],
 	);
@@ -441,16 +496,13 @@ export function useEngine() {
 		(seed: SessionSeed) => {
 			const name = SEED_AGENT[seed.kind];
 			wantedAgent.current = name;
-			try {
-				localStorage.setItem(AGENT_KEY, name);
-			} catch {
-				// ignore
-			}
+			storeSet(AGENT_KEY, name);
+			rememberChat(null);
 			setItems([]);
 			setRunning(false);
 			sendRaw({ type: "start", agent: name, seed });
 		},
-		[sendRaw],
+		[sendRaw, rememberChat],
 	);
 
 	const jobsStart = useCallback(() => sendRaw({ type: "jobs_start" }), [sendRaw]);
@@ -469,6 +521,7 @@ export function useEngine() {
 
 	return {
 		items,
+		chatId,
 		running,
 		connected,
 		agent,
@@ -486,6 +539,7 @@ export function useEngine() {
 		requestPreview,
 		newChat,
 		switchAgent,
+		openChat,
 		startSeeded,
 		graphVersion,
 		jobsStart,

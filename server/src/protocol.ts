@@ -16,8 +16,13 @@ export interface SessionSeed {
 
 export type ClientMessage =
 	| { type: "start"; agent: string; seed?: SessionSeed }
-	/** files: vault paths of attachments stored via POST /api/upload (roles with uploads: material) */
-	| { type: "prompt"; text: string; images: ImageAttachment[]; files?: string[] }
+	/** Reopen a saved chat; agent = fallback role for a new chat if the saved chat no longer exists. */
+	| { type: "resume"; chat: string; agent: string }
+	/**
+	 * files: vault paths of attachments stored via POST /api/upload (roles with uploads: material).
+	 * display_files: attachment names as shown on the user bubble (saved in the chat transcript).
+	 */
+	| { type: "prompt"; text: string; images: ImageAttachment[]; files?: string[]; display_files?: string[] }
 	| { type: "abort" }
 	| { type: "jobs_start" }
 	| { type: "jobs_pause" }
@@ -170,9 +175,39 @@ export interface JobsStateMessage {
 	current?: { id: string; title: string; import_id: string; started_at: string | null };
 }
 
+// ---------- saved chats (Plans/chat-persistence.md) ----------
+
+/** One line of a chat's UI transcript (.sessions/chats/<id>.events.jsonl). */
+export type ChatEvent =
+	| { kind: "server"; msg: ServerMessage }
+	| { kind: "user"; text: string; images: ImageAttachment[]; files: string[] }
+	| { kind: "mcq_answer"; id: string; answer: McqAnswer }
+	| { kind: "exercise_answer"; id: string; answer: ExerciseAnswer };
+
+/** GET /api/chats entry. */
+export interface ChatSummary {
+	id: string;
+	/** Role at chat start. */
+	agent: string;
+	title: string;
+	created_at: string;
+	updated_at: string;
+}
+
 export type ServerMessage =
-	/** auto_prompt: the server sends this first prompt itself (seeded start or fresh session); shown as a small system line. */
-	| { type: "started"; agent: string; model: string; thinking: string; tools: string[]; uploads?: "material"; auto_prompt?: string }
+	/**
+	 * auto_prompt: the server sends this first prompt itself (seeded start or fresh session); shown as a small system line.
+	 * chat_id: the saved chat (null until it has its first prompt). resumed: a saved chat was reopened (history follows).
+	 */
+	| { type: "started"; agent: string; model: string; thinking: string; tools: string[]; uploads?: "material"; auto_prompt?: string; chat_id: string | null; resumed?: boolean }
+	/** Replay of a resumed chat's transcript. interrupted: the last turn never finished. */
+	| { type: "history"; events: ChatEvent[]; interrupted: boolean }
+	/** The chat got its files (first prompt): the client remembers the id for auto-resume. */
+	| { type: "chat_saved"; chat_id: string }
+	/** Another tab resumed this chat: this connection's chat was closed. */
+	| { type: "chat_taken_over" }
+	/** This connection's chat was deleted (Chattar panel). */
+	| { type: "chat_deleted" }
 	| { type: "text_delta"; delta: string }
 	| { type: "thinking_delta"; delta: string }
 	| { type: "tool_start"; id: string; name: string; args: unknown }
