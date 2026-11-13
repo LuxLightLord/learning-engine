@@ -35,9 +35,22 @@ Stop with **Ctrl+C**. Pending vault changes are committed and pushed before the 
 
 ## Supabase
 
-SQL migrations are in `supabase/migrations/`. Apply each new file by hand in the Supabase
-SQL editor, in order. The server uses the service-role key, so tables have RLS enabled and no
-public policies.
+SQL migrations are in `supabase/migrations/`. The server uses the service-role key, so tables have
+RLS enabled and no public policies.
+
+**Applying migrations:** `npm run migrate` (needs `SUPABASE_DB_URL` in `.env`: Supabase → Connect →
+Session pooler connection string with the database password; the service-role key can't run DDL).
+Applied files are recorded in `public.schema_migrations`.
+
+- `npm run migrate`: status (applied / pending); changes nothing.
+- `npm run migrate -- --show`: status + the SQL of the pending files.
+- `npm run migrate -- --apply`: applies the pending files in order, each in its own transaction with
+  its record; stops at the first error (that file is rolled back).
+- `npm run migrate -- --baseline NNNN`: records the files up to NNNN as applied **without running
+  them** (once, for a database migrated by hand; done for 0009 on 2026-11-13).
+- Without `SUPABASE_DB_URL`, paste a file into the Supabase SQL editor instead and record it with
+  `insert into public.schema_migrations (name) values ('NNNN_name.sql');`.
+
 
 - `0001_test_records.sql`: Foundation test table (dropped again by 0005).
 - `0002_extractor.sql`: subjects, knowledge graph (topics, items, prerequisites), documents,
