@@ -214,6 +214,8 @@ export interface DrillRun {
 	item_ids: string[];
 	/** Start level; the level per card is stored on the card. */
 	difficulty: DrillDifficulty;
+	/** Set when the drill was started from the Teacher's item-done box (migration 0011). */
+	teaching_run_id: string | null;
 	started_at: string;
 }
 
@@ -251,11 +253,70 @@ export async function getDrillRun(id: string): Promise<DrillRun> {
 	return run;
 }
 
-export async function createDrillRun(subjectId: string, itemIds: string[], difficulty: DrillDifficulty): Promise<DrillRun> {
+export async function createDrillRun(subjectId: string, itemIds: string[], difficulty: DrillDifficulty, teachingRunId?: string): Promise<DrillRun> {
 	return q<DrillRun>(
-		supabase.from("drill_runs").insert({ subject_id: subjectId, item_ids: itemIds, difficulty }).select("*").single(),
+		supabase
+			.from("drill_runs")
+			.insert({ subject_id: subjectId, item_ids: itemIds, difficulty, ...(teachingRunId ? { teaching_run_id: teachingRunId } : {}) })
+			.select("*")
+			.single(),
 		"drill_runs",
 	);
+}
+
+/** Card counts of one level in a drill run. vet inte = whole card left unanswered ("Vet inte"). */
+export interface DrillLevelCount {
+	difficulty: DrillDifficulty | null;
+	cards: number;
+	right: number;
+	partial: number;
+	wrong: number;
+	dontknow: number;
+}
+
+/** The drill runs linked to a teaching run (oldest first), with card counts per level (MCQ + exercise). */
+export async function drillsOfTeachingRun(runId: string): Promise<{ run: DrillRun; levels: DrillLevelCount[] }[]> {
+	const runs = await q<DrillRun[]>(supabase.from("drill_runs").select("*").eq("teaching_run_id", runId).order("started_at"), "drill_runs");
+	if (runs.length === 0) return [];
+	const ids = runs.map((r) => r.id);
+	const [quiz, exercise] = await Promise.all([
+		q<{ drill_run_id: string; difficulty: DrillDifficulty | null; answer_index: number | null; correct: boolean | null }[]>(
+			supabase.from("quiz_attempts").select("drill_run_id, difficulty, answer_index, correct").in("drill_run_id", ids),
+			"quiz_attempts",
+		),
+		q<{ drill_run_id: string; answer: string | null; correct: boolean | null; parts: AttemptPart[] | null; exercises: { difficulty: DrillDifficulty | null } | null }[]>(
+			supabase.from("exercise_attempts").select("drill_run_id, answer, correct, parts, exercises(difficulty)").in("drill_run_id", ids) as any,
+			"exercise_attempts",
+		),
+	]);
+	type Outcome = "right" | "partial" | "wrong" | "dontknow" | null;
+	const cards: { run: string; difficulty: DrillDifficulty | null; outcome: Outcome }[] = [
+		...quiz.map((a) => ({
+			run: a.drill_run_id,
+			difficulty: a.difficulty,
+			outcome: (a.answer_index === null ? "dontknow" : a.correct ? "right" : "wrong") as Outcome,
+		})),
+		...exercise.map((a) => {
+			let outcome: Outcome;
+			if (a.answer === null) outcome = "dontknow";
+			else if (a.correct === null) outcome = null; // not judged yet
+			else if (a.correct) outcome = "right";
+			else outcome = (a.parts ?? []).some((p) => p.answer !== null && p.correct === true) ? "partial" : "wrong";
+			return { run: a.drill_run_id, difficulty: a.exercises?.difficulty ?? null, outcome };
+		}),
+	];
+	return runs.map((run) => {
+		const levels: DrillLevelCount[] = [];
+		for (const c of cards.filter((x) => x.run === run.id)) {
+			let l = levels.find((x) => x.difficulty === c.difficulty);
+			if (!l) levels.push((l = { difficulty: c.difficulty, cards: 0, right: 0, partial: 0, wrong: 0, dontknow: 0 }));
+			l.cards++;
+			if (c.outcome) l[c.outcome]++;
+		}
+		const order = (d: DrillDifficulty | null) => (d ? DRILL_DIFFICULTIES.indexOf(d) : 99);
+		levels.sort((a, b) => order(a.difficulty) - order(b.difficulty));
+		return { run, levels };
+	});
 }
 
 // ---------- calibration, teaching OR drill run (shared tools: ask_mcq, ask_exercise, set_mastery, difficulties) ----------

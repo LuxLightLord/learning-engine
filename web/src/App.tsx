@@ -19,19 +19,43 @@ const CALIBRATION_SUMMARY_TOOL = "finish_calibration";
 const TEACHING_SUMMARY_TOOL = "finish_teaching";
 /** A Driller chat shows the drill bar once this call ended OK. */
 const START_DRILL_TOOL = "start_drill";
+/** The Teacher's item end: shown as the item-done box (Drilla / Nästa item). */
+const COMPLETE_ITEM_TOOL = "complete_item";
 const NEXT_PROMPT = /^Nästa uppgift · nivå: (.+)$/;
 
-type DrillInfo = { id: string; items: string[]; level: DrillDifficulty };
+/** teaching: set when the drill was started from the Teacher (the bar gets "Tillbaka till Teachern"). */
+type DrillInfo = { id: string; items: string[]; level: DrillDifficulty; teaching?: { subject: string; topic: string } };
 
-/** The chat's drill (Driller chats): the start_drill call's items and the level the agent was last told. */
+/** complete_item details. next_label null = all plan items are done (Till tentan). */
+type ItemDone = {
+	run_id: string;
+	subject: string;
+	topic: string;
+	item_id: string;
+	item: string;
+	drill: boolean;
+	drill_reason: string;
+	next_label: string | null;
+};
+
+/**
+ * The chat's drill: the last start_drill call after the last divider (so it disappears when the chat
+ * goes back to the Teacher) and the level the agent was last told.
+ */
 function currentDrill(items: ChatItem[]): DrillInfo | undefined {
 	let drill: DrillInfo | undefined;
 	for (const it of items) {
-		if (it.role === "assistant") {
+		if (it.role === "divider") drill = undefined;
+		else if (it.role === "assistant") {
 			for (const p of it.parts) {
 				if (p.kind !== "tool" || p.name !== START_DRILL_TOOL || p.status !== "ok") continue;
-				const d = (p.details ?? {}) as { items?: string[]; difficulty?: DrillDifficulty };
-				drill = { id: p.id, items: d.items ?? [], level: d.difficulty ?? "medium" };
+				const d = (p.details ?? {}) as { items?: string[]; difficulty?: DrillDifficulty; subject?: string; topic?: string; teaching_run_id?: string };
+				drill = {
+					id: p.id,
+					items: d.items ?? [],
+					level: d.difficulty ?? "medium",
+					...(d.teaching_run_id && d.subject && d.topic ? { teaching: { subject: d.subject, topic: d.topic } } : {}),
+				};
 			}
 		} else if (it.role === "system" && drill) {
 			const m = NEXT_PROMPT.exec(it.text);
@@ -48,6 +72,21 @@ interface ItemHandlers {
 	requestPreview: (type: ExerciseAnswerType, text: string) => Promise<{ latex: string | null; error?: string }>;
 	/** Seeded start from a summary box ("Fortsätt med Teachern"). */
 	onSeed: (seed: SessionSeed) => void;
+	/** Role switch within the chat from the item-done box (Drilla / Nästa item). */
+	onSwitch: (seed: SessionSeed) => void;
+}
+
+/** Index of the chat item holding the latest item-done box, and that box's tool call id. */
+function latestItemDone(items: ChatItem[]): { index: number; id: string } | undefined {
+	for (let i = items.length - 1; i >= 0; i--) {
+		const it = items[i]!;
+		if (it.role !== "assistant") continue;
+		for (let j = it.parts.length - 1; j >= 0; j--) {
+			const p = it.parts[j]!;
+			if (p.kind === "tool" && p.name === COMPLETE_ITEM_TOOL && p.status === "ok" && p.details) return { index: i, id: p.id };
+		}
+	}
+	return undefined;
 }
 
 function readImage(file: File): Promise<ImageAttachment> {
@@ -97,8 +136,35 @@ function SummaryBox({ part, onSeed }: { part: Extract<Part, { kind: "tool" }>; o
 	);
 }
 
-/** Memoized: only items whose object (or handlers) changed re-render, not the whole history on each keystroke. */
-const Item = memo(function Item({ item, h }: { item: ChatItem; h: ItemHandlers }) {
+/**
+ * Item-done box of complete_item: "✓ <item> klar", the drill reason, [Drilla <item>] and [Nästa item: …] / [Till tentan].
+ * The recommended button is primary. Buttons work only on the latest box and when idle (active).
+ */
+function ItemDoneBox({ part, active, onSwitch }: { part: Extract<Part, { kind: "tool" }>; active: boolean; onSwitch: ItemHandlers["onSwitch"] }) {
+	const d = part.details as ItemDone;
+	const drill = () => onSwitch({ kind: "drill", subject: d.subject, items: [d.item_id], difficulty: "easy", teaching_run_id: d.run_id });
+	const next = () => onSwitch({ kind: "teach", subject: d.subject, topic: d.topic });
+	return (
+		<div className="msg report summary item-done">
+			<div className="report-title">✓ {d.item} klar</div>
+			<div>{d.drill_reason}</div>
+			<div className="item-done-actions">
+				<button className={d.drill ? "send" : ""} disabled={!active} onClick={drill}>
+					Drilla {d.item}
+				</button>
+				<button className={d.drill ? "" : "send"} disabled={!active} onClick={next}>
+					{d.next_label ? `Nästa item: ${d.next_label}` : "Till tentan"}
+				</button>
+			</div>
+		</div>
+	);
+}
+
+/**
+ * Memoized: only items whose object (or handlers) changed re-render, not the whole history on each keystroke.
+ * activeDone: the tool call id of the item-done box whose buttons are active (only passed to the item holding it).
+ */
+const Item = memo(function Item({ item, h, activeDone }: { item: ChatItem; h: ItemHandlers; activeDone?: string }) {
 	switch (item.role) {
 		case "user":
 			return (
@@ -139,6 +205,8 @@ const Item = memo(function Item({ item, h }: { item: ChatItem; h: ItemHandlers }
 							<ExerciseCard key={i} part={p} onAnswer={h.onExerciseAnswer} requestPreview={h.requestPreview} />
 						) : (p.name === CALIBRATION_SUMMARY_TOOL || p.name === TEACHING_SUMMARY_TOOL) && p.status === "ok" && p.result ? (
 							<SummaryBox key={i} part={p} onSeed={h.onSeed} />
+						) : p.name === COMPLETE_ITEM_TOOL && p.status === "ok" && p.details ? (
+							<ItemDoneBox key={i} part={p} active={activeDone === p.id} onSwitch={h.onSwitch} />
 						) : (
 							<ToolLine key={i} part={p} />
 						),
@@ -308,12 +376,23 @@ export function App() {
 		},
 		[running, startSeededNow],
 	);
+	/** Role switch within the chat (item-done box, drill bar); drops a running recording. */
+	const engineSwitchTo = e.switchTo;
+	const switchTo = useCallback(
+		(seed: SessionSeed) => {
+			cancel();
+			engineSwitchTo(seed);
+		},
+		[engineSwitchTo],
+	);
 	// Stable across keystrokes so the memoized Items don't re-render.
 	const { answerMcq, answerExercise, requestPreview } = e;
 	const handlers: ItemHandlers = useMemo(
-		() => ({ onMcqAnswer: answerMcq, onExerciseAnswer: answerExercise, requestPreview, onSeed: startSeeded }),
-		[answerMcq, answerExercise, requestPreview, startSeeded],
+		() => ({ onMcqAnswer: answerMcq, onExerciseAnswer: answerExercise, requestPreview, onSeed: startSeeded, onSwitch: switchTo }),
+		[answerMcq, answerExercise, requestPreview, startSeeded, switchTo],
 	);
+	const doneBox = useMemo(() => latestItemDone(items), [items]);
+	const doneActive = doneBox && !running && connected ? doneBox : undefined;
 
 	const pickerOptions = agent && !agents.includes(agent.agent) ? [agent.agent, ...agents] : agents;
 
@@ -385,7 +464,7 @@ export function App() {
 				<div className="chat">
 					<main>
 						{items.map((item, i) => (
-							<Item key={i} item={item} h={handlers} />
+							<Item key={i} item={item} h={handlers} activeDone={doneActive?.index === i ? doneActive.id : undefined} />
 						))}
 						{running && <div className="working">…</div>}
 						<div ref={bottom} />
@@ -398,6 +477,11 @@ export function App() {
 								<button className="send" disabled={running || !connected} onClick={() => e.drillNext(drillLevel)}>
 									Nästa uppgift
 								</button>
+								{drill.teaching && (
+									<button disabled={running || !connected} onClick={() => switchTo({ kind: "teach", subject: drill.teaching!.subject, topic: drill.teaching!.topic })}>
+										Tillbaka till Teachern
+									</button>
+								)}
 								<span className="muted small drill-items">{drill.items.join(", ")}</span>
 							</div>
 						)}

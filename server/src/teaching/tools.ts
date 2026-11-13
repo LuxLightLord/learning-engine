@@ -22,6 +22,7 @@ import {
 	cardDifficulty,
 	DIFFICULTY_SV,
 	DIFFICULTY_SV_VALUES,
+	drillsOfTeachingRun,
 	type Exercise,
 	getActiveTeachingRun,
 	getAnyActiveRun,
@@ -59,13 +60,29 @@ async function runLabel(run: TeachingRun): Promise<{ subject: string; topic: str
 	return { subject: s.code, topic: n.topic(run.topic_id) };
 }
 
+/** "- 2026-11-13 · Karakteristisk ekvation: Lätt 4 cards (3 right, 1 wrong); Medium 2 cards (2 right)" */
+function fmtDrill(d: Awaited<ReturnType<typeof drillsOfTeachingRun>>[number], itemName: (id: string) => string): string {
+	const levels = d.levels.map((l) => {
+		const counts = [
+			`${l.right} right`,
+			...(l.partial ? [`${l.partial} partially right`] : []),
+			`${l.wrong} wrong`,
+			...(l.dontknow ? [`${l.dontknow} vet inte`] : []),
+		];
+		const unjudged = l.cards - l.right - l.partial - l.wrong - l.dontknow;
+		if (unjudged) counts.push(`${unjudged} not judged`);
+		return `${l.difficulty ? DIFFICULTY_SV[l.difficulty] : "?"} ${l.cards} card${l.cards === 1 ? "" : "s"} (${counts.join(", ")})`;
+	});
+	return `- ${localDate(d.run.started_at)} · ${d.run.item_ids.map(itemName).join(", ")}: ${levels.length ? levels.join("; ") : "no cards answered"}`;
+}
+
 // ---------- start_teaching ----------
 
 export const startTeaching = defineTool({
 	name: "start_teaching",
 	label: "Start teaching",
 	description:
-		"Start (or resume) teaching one topic of a subject. Returns the run id; the latest finished calibration (summary + date); the previous finished teaching run's summary; the scope (the topic's items + transitive prerequisites, with levels, open difficulties and exam-part counts); the lesson plan with statuses; all item summaries; and the running notes since the last item summary.",
+		"Start (or resume) teaching one topic of a subject. Returns the run id; the latest finished calibration (summary + date); the previous finished teaching run's summary; the scope (the topic's items + transitive prerequisites, with levels, open difficulties and exam-part counts); the lesson plan with statuses; all item summaries; the running notes since the last item summary; and the drills linked to the run (items, cards per level, right/wrong).",
 	parameters: Type.Object({
 		subject: Type.String({ description: "Course code, e.g. TMA976" }),
 		topic: Type.String({ description: "Topic id or name" }),
@@ -73,11 +90,12 @@ export const startTeaching = defineTool({
 	async execute(_id, p) {
 		const sc = await topicScope(p.subject, p.topic);
 		const { run, resumed } = await activeOrNewTeachingRun(sc.subject.id, sc.topic.id);
-		const [cal, prev, notes, n] = await Promise.all([
+		const [cal, prev, notes, n, drills] = await Promise.all([
 			latestFinishedCalibration(sc.subject.id, sc.topic.id),
 			previousFinishedTeachingRun(sc.subject.id, sc.topic.id, run.id),
 			notesOfRun(run.id),
 			names(),
+			drillsOfTeachingRun(run.id),
 		]);
 		const lastSummaryIdx = notes.map((x) => x.kind).lastIndexOf("item_summary");
 		const summaries = notes.filter((x) => x.kind === "item_summary");
@@ -102,11 +120,14 @@ export const startTeaching = defineTool({
 			`## Notes since the last item summary (${recent.length})`,
 			...(recent.length ? recent.map((x) => `- ${localDate(x.created_at)}${x.item_id ? ` [${n.item(x.item_id)}]` : ""}: ${x.text}`) : ["–"]),
 			"",
+			`## Drills in this run (${drills.length})`,
+			...(drills.length ? drills.map((d) => fmtDrill(d, n.item)) : ["–"]),
+			"",
 		];
 		if (run.plan.length === 0) out.push("Next: propose a lesson plan and wait for the user's approval, then call set_lesson_plan.");
 		else {
 			const active = run.plan.find((e) => e.status === "active");
-			out.push(active ? `Next: continue with ${n.item(active.item_id)} (active).` : "Next: all plan items are done: give the final mixed check.");
+			out.push(active ? `Next: continue with ${n.item(active.item_id)} (active).` : "Next: the final exam check (get_topic_exam_problems).");
 		}
 		return ok(out.join("\n"));
 	},
@@ -178,44 +199,145 @@ export const addTeachingNoteTool = defineTool({
 
 // ---------- complete_item ----------
 
-function buildCompleteItem(ctx: ToolContext) {
-	return defineTool({
-		name: "complete_item",
-		label: "Complete item",
-		description:
-			"Mark a plan item as done and store its summary (Swedish: what was covered, how it went, levels, what to watch out for). The next item continues in a FRESH session that only sees the run (plan, item summaries, notes), so the summary must hold everything the next item needs. End your turn right after this call.",
-		parameters: Type.Object({
-			run_id: Type.String(),
-			item: Type.String({ description: "Item id or name" }),
-			summary: Type.String({ description: "Swedish Markdown" }),
-		}),
-		async execute(_id, p) {
-			const run = await getActiveTeachingRun(p.run_id);
-			const item = await resolveItem(p.item);
-			const summary = p.summary.trim();
-			if (!summary) throw new ToolError("The summary must not be empty.");
-			const inPlan = run.plan.some((e) => e.item_id === item.id);
-			const plan = normalizePlan(
-				inPlan ? run.plan.map((e) => (e.item_id === item.id ? { ...e, status: "done" as const } : e)) : [...run.plan, { item_id: item.id, status: "done" as const }],
+export const completeItem = defineTool({
+	name: "complete_item",
+	label: "Complete item",
+	description:
+		"Mark a plan item as done, store its summary (Swedish: what was covered, how it went, levels, what to watch out for) and recommend drilling it or not. The chat then shows an item-done box where the user chooses Drilla (the Driller drills the item in this chat) or Nästa item; the next item runs in a FRESH session that only sees the run (plan, item summaries, notes, drills), so the summary must hold everything the next item needs. End your turn right after this call.",
+	parameters: Type.Object({
+		run_id: Type.String(),
+		item: Type.String({ description: "Item id or name" }),
+		summary: Type.String({ description: "Swedish Markdown" }),
+		drill: Type.Boolean({ description: "Recommend drilling this item (usually yes for calculation techniques with many steps, usually no for definitions/theorems)" }),
+		drill_reason: Type.String({ description: "One Swedish sentence: why drilling is or isn't recommended (shown in the item-done box)" }),
+	}),
+	async execute(_id, p) {
+		const run = await getActiveTeachingRun(p.run_id);
+		const item = await resolveItem(p.item);
+		const summary = p.summary.trim();
+		if (!summary) throw new ToolError("The summary must not be empty.");
+		const drillReason = p.drill_reason.trim();
+		if (!drillReason) throw new ToolError("drill_reason must not be empty.");
+		const inPlan = run.plan.some((e) => e.item_id === item.id);
+		const plan = normalizePlan(
+			inPlan ? run.plan.map((e) => (e.item_id === item.id ? { ...e, status: "done" as const } : e)) : [...run.plan, { item_id: item.id, status: "done" as const }],
+		);
+		await addTeachingNote(run.id, "item_summary", summary, item.id);
+		await updateTeachingRun(run.id, { plan });
+		const n = await names();
+		const next = plan.find((e) => e.status === "active");
+		const nextLabel = next ? n.item(next.item_id) : null;
+		const { subject, topic } = await runLabel(run);
+		const done = plan.filter((e) => e.status === "done").length;
+		const total = plan.filter((e) => e.status !== "skipped").length;
+		// details: the chat shows the item-done box (Drilla <item> / Nästa item / Till tentan).
+		return ok(
+			`${item.name} done (${done}/${total}). Next: ${nextLabel ?? "the final exam check"}. End your turn now with at most one short sentence; the user chooses Drilla or Nästa item.`,
+			{ run_id: run.id, subject, topic, item_id: item.id, item: item.name, drill: p.drill, drill_reason: drillReason, next_label: nextLabel },
+		);
+	},
+});
+
+// ---------- get_topic_exam_problems ----------
+
+type TopicExamPart = {
+	id: string;
+	exam_id: string;
+	number: number;
+	part: string | null;
+	points: number | null;
+	stem_sv: string | null;
+	text_sv: string;
+	answer_sv: string | null;
+	solution_sv: string | null;
+	exams: { id: string; label: string | null; date: string | null; reserved: boolean; subject_id: string } | null;
+	problem_items: { item_id: string }[];
+};
+
+export const getTopicExamProblems = defineTool({
+	name: "get_topic_exam_problems",
+	label: "Get topic exam problems",
+	description:
+		"For the final exam check of a teaching run: the past exam problems of the run's course (non-reserved exams) with at least one part tagged with an item of the run's lesson plan (skipped items excluded). Grouped per problem: exam label, problem number, stem, total points, which plan items it covers, seen (whether any of its parts was already asked as an exercise, in any run), and all parts (exam part id, part, points, text, tagged items, answer, short solution excerpt). Unseen problems first, then by how many plan items they cover.",
+	parameters: Type.Object({ run_id: Type.String() }),
+	async execute(_id, p) {
+		const run = await getActiveTeachingRun(p.run_id);
+		const planIds = run.plan.filter((e) => e.status !== "skipped").map((e) => e.item_id);
+		if (planIds.length === 0) throw new ToolError("The run has no lesson plan yet.");
+		const tagged = await q<{ exam_problems: { exam_id: string; number: number; exams: { reserved: boolean; subject_id: string } | null } | null }[]>(
+			supabase.from("problem_items").select("exam_problems(exam_id, number, exams(reserved, subject_id))").in("item_id", planIds) as any,
+			"problem_items",
+		);
+		const keys = new Set<string>();
+		for (const r of tagged) {
+			const x = r.exam_problems;
+			if (!x?.exams || x.exams.reserved || x.exams.subject_id !== run.subject_id) continue;
+			keys.add(`${x.exam_id}#${x.number}`);
+		}
+		const { topic } = await runLabel(run);
+		if (keys.size === 0) return ok(`No exam problems are tagged with the plan items of ${topic}. Generate one exam-level problem for the check and say so.`);
+		const examIds = [...new Set([...keys].map((k) => k.split("#")[0]!))];
+		const parts = (
+			await q<TopicExamPart[]>(
+				supabase
+					.from("exam_problems")
+					.select("id, exam_id, number, part, points, stem_sv, text_sv, answer_sv, solution_sv, exams(id, label, date, reserved, subject_id), problem_items(item_id)")
+					.in("exam_id", examIds) as any,
+				"exam_problems",
+			)
+		).filter((x) => keys.has(`${x.exam_id}#${x.number}`) && x.exams && !x.exams.reserved);
+		const seenRows = await q<{ exam_problem_id: string }[]>(
+			supabase
+				.from("exercises")
+				.select("exam_problem_id, exercise_attempts!inner(id)")
+				.in(
+					"exam_problem_id",
+					parts.map((x) => x.id),
+				) as any,
+			"exercises",
+		);
+		const seenParts = new Set(seenRows.map((r) => r.exam_problem_id));
+		const n = await names();
+		const plan = new Set(planIds);
+		const problems = [...keys]
+			.map((k) => {
+				const ps = parts.filter((x) => `${x.exam_id}#${x.number}` === k).sort((a, b) => (a.part ?? "").localeCompare(b.part ?? ""));
+				const covers = [...new Set(ps.flatMap((x) => x.problem_items.map((t) => t.item_id)).filter((id) => plan.has(id)))];
+				const points = ps.reduce((s, x) => s + (x.points === null ? 0 : Number(x.points)), 0);
+				return { parts: ps, covers, points, seen: ps.some((x) => seenParts.has(x.id)), exam: ps[0]?.exams };
+			})
+			.filter((x) => x.parts.length > 0)
+			.sort(
+				(a, b) =>
+					Number(a.seen) - Number(b.seen) ||
+					b.covers.length - a.covers.length ||
+					(b.exam?.date ?? "").localeCompare(a.exam?.date ?? "") ||
+					a.parts[0]!.number - b.parts[0]!.number,
 			);
-			await addTeachingNote(run.id, "item_summary", summary, item.id);
-			await updateTeachingRun(run.id, { plan });
-			const n = await names();
-			const next = plan.find((e) => e.status === "active");
-			const label = next ? n.item(next.item_id) : "Slutkontroll";
-			const { subject, topic } = await runLabel(run);
-			const done = plan.filter((e) => e.status === "done").length;
-			const total = plan.filter((e) => e.status !== "skipped").length;
-			if (ctx.requestFreshSession) {
-				ctx.requestFreshSession({ subject, topic, label });
-				return ok(
-					`${item.name} done (${done}/${total}). Next: ${next ? n.item(next.item_id) : "the final mixed check"}. A fresh session takes over when this turn ends: end your turn now with at most one short sentence, and don't start the next item.`,
+		const unseen = problems.filter((x) => !x.seen).length;
+		const out = [`${problems.length} exam problems cover the plan items of ${topic} (${unseen} unseen).`];
+		for (const pr of problems) {
+			const first = pr.parts[0]!;
+			const stem = pr.parts.find((x) => x.stem_sv)?.stem_sv;
+			out.push(
+				"",
+				`## ${pr.exam?.label ?? "?"} · uppgift ${first.number} · ${pr.points ? `${pr.points} p` : "points unknown"} · ${pr.seen ? "SEEN" : "unseen"}`,
+				`Covers plan items: ${pr.covers.map(n.item).join(", ") || "–"}`,
+				...(stem ? [`Stem: ${stem}`] : []),
+			);
+			for (const x of pr.parts) {
+				out.push(
+					`### [${x.id}] ${x.number}${x.part ?? ""}${x.points !== null ? ` · ${x.points} p` : ""}${seenParts.has(x.id) ? " · seen" : ""}`,
+					`Items: ${x.problem_items.map((t) => n.item(t.item_id)).join(", ") || "–"}`,
+					`Text: ${x.text_sv}`,
+					`Answer: ${x.answer_sv ?? "–"}`,
+					`Solution (excerpt): ${clip(x.solution_sv, 500) || "–"}`,
 				);
 			}
-			return ok(`${item.name} done (${done}/${total}). Next: ${next ? n.item(next.item_id) : "the final mixed check"}.`);
-		},
-	});
-}
+		}
+		return ok(out.join("\n"));
+	},
+});
 
 // ---------- finish_teaching ----------
 
@@ -223,7 +345,7 @@ export const finishTeaching = defineTool({
 	name: "finish_teaching",
 	label: "Finish teaching",
 	description:
-		"Finish the teaching run. done: true only after the final mixed check went well (marks the topic done in the course graph); done: false when the user stops (the run is stored as stopped). The summary (Swedish Markdown: what was covered, levels, open difficulties, what to repeat) is shown to the user; don't repeat it.",
+		"Finish the teaching run. done: true only after the final exam check went well (marks the topic done in the course graph); done: false when the user stops (the run is stored as stopped). The summary (Swedish Markdown: what was covered, levels, open difficulties, what to repeat) is shown to the user; don't repeat it.",
 	parameters: Type.Object({
 		run_id: Type.String(),
 		done: Type.Boolean(),
@@ -305,6 +427,7 @@ const specSchema = Type.Object(
 		var: Type.Optional(Type.String({ description: 'ode: independent variable (default "x")' })),
 		order: Type.Optional(Type.Integer({ minimum: 1, description: "ode: order = number of free constants in a general solution" })),
 		particular: Type.Optional(Type.Boolean({ description: "ode: true = a particular solution (no free constants) is asked for" })),
+		conditions: Type.Optional(Type.Array(Type.String(), { description: "ode: initial conditions like y(0)=1, y'(0)=0; use with particular: true" })),
 		values: Type.Optional(Type.Array(Type.String(), { description: "tuple / set: the key's elements" })),
 		ordered: Type.Optional(Type.Boolean({ description: "tuple: default true" })),
 		key: Type.Optional(Type.String({ description: "text: the expected answer, for your own judgement" })),
@@ -322,6 +445,7 @@ type SpecInput = {
 	var?: string;
 	order?: number;
 	particular?: boolean;
+	conditions?: string[];
 	values?: string[];
 	ordered?: boolean;
 	key?: string;
@@ -340,7 +464,9 @@ function buildSpec(s: SpecInput): AnswerSpec {
 		case "ode":
 			need(s.equation, "equation");
 			need(s.order, "order");
-			return { type: "ode", equation: s.equation!, function: s.function?.trim() || "y", var: s.var?.trim() || "x", order: s.order!, ...(s.particular ? { particular: true } : {}) };
+			return { type: "ode", equation: s.equation!, function: s.function?.trim() || "y", var: s.var?.trim() || "x", order: s.order!, ...(s.particular ? { particular: true } : {}),
+				...(s.conditions?.length ? { conditions: s.conditions } : {}),
+			};
 		case "tuple":
 			need(s.values, "values");
 			return { type: "tuple", values: s.values!, ...(s.ordered === false ? { ordered: false } : {}) };
@@ -618,8 +744,5 @@ export const judgeExercise = defineTool({
 	},
 });
 
-export const TEACHING_TOOLS = [startTeaching, setLessonPlan, addTeachingNoteTool, finishTeaching, judgeExercise];
-export const TEACHING_TOOL_FACTORIES: [string, (ctx: ToolContext) => ToolDefinition<any, any>][] = [
-	["complete_item", buildCompleteItem],
-	["ask_exercise", buildAskExercise],
-];
+export const TEACHING_TOOLS = [startTeaching, setLessonPlan, addTeachingNoteTool, completeItem, finishTeaching, judgeExercise, getTopicExamProblems];
+export const TEACHING_TOOL_FACTORIES: [string, (ctx: ToolContext) => ToolDefinition<any, any>][] = [["ask_exercise", buildAskExercise]];

@@ -29,11 +29,6 @@ export interface ToolContext {
 	jobId?: string;
 	/** Set for chat sessions; headless sessions have no UI. */
 	ui?: ToolUi;
-	/**
-	 * Chat sessions: complete_item asks for a fresh session once the current turn ends (the chat
-	 * continues in a new Teacher session seeded with the run). label = what comes next.
-	 */
-	requestFreshSession?: (req: { subject: string; topic: string; label: string }) => void;
 }
 
 /** A tool, or a factory that builds it for a session's context. */

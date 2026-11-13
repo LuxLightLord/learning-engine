@@ -143,8 +143,10 @@ prerequisites) is the first, greyed column. Topic edges are derived from item pr
 
 Started from the graph (or pick **Teacher** and write "Undervisa Taylorutveckling (TMA976)"). One topic
 per teaching run: it proposes a lesson plan for you to approve, then teaches item by item from the
-items' sources and checks with MCQ cards (no confidence slider) and **exercise cards**, and ends with a final mixed check
-that marks the node done.
+items' sources (`Plans/teaching-flow.md`): an explanation first (it waits for your questions), then MCQ cards
+(no confidence slider) and stepwise **exercise cards**, and an item-done box with a drill recommendation.
+The topic ends with a tenta check on 1–2 real, unseen exam problems (`get_topic_exam_problems`) that
+marks the node done. The Teacher prompt includes a one-shot example (`examples: [_TeacherExample]`).
 
 - **Exercise card**: the problem, a calculator-style answer field (`x^2/2 + sqrt(x)`, `e^(2x)`,
   `ln x`, `pi`, `oo`, `C1`, …; write `sin(x)cos(x)` with parentheses) with a live rendered
@@ -152,9 +154,13 @@ that marks the node done.
   parses). Keys: `Enter` = Svara. Afterwards: right/wrong, the
   answer, how it was checked (SymPy/AI) and **Visa lösning**.
 - Answers are checked by the SymPy helper (`sympy/`): expressions, ODE solutions (substitution +
-  number of independent constants), tuples/sets, limits (incl. ±∞, existerar ej) and intervals.
+  number of independent constants, optional initial `conditions` like `y'(0)=0`), tuples/sets, limits
+  (incl. ±∞, existerar ej) and intervals. Tests: `python sympy/test_checker.py`.
   Undecidable answers (and `text` answers) show "Rättas…" until the Teacher judges them.
-- After each item the chat continues in a **fresh Teacher session** seeded from the run (divider
+- **Item-done box** after each item: **Drilla <item>** and **Nästa item** (or **Till tentan**), the
+  Teacher's recommendation highlighted. Drilla switches the same chat to the Driller at Lätt (the drill
+  run gets `teaching_run_id`, migration `0011_teaching_drill.sql`); the drill bar then has **Tillbaka
+  till Teachern**. Nästa item / Tillbaka start a **fresh Teacher session** seeded from the run (divider
   "Nytt sammanhang: …"); earlier messages stay visible but are no longer in its context.
 - Runs (`teaching_runs`) store the plan, per-item progress, running notes and summaries
   (`teaching_notes`): close the tab any time and press Starta to resume, on either machine. Exercises

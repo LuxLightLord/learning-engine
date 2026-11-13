@@ -13,7 +13,8 @@ Requests (each has an "id" that is echoed back):
 
 Answer spec types:
   expression {value, vars?, tolerance?}
-  ode        {equation, function, var, order, particular?}
+  ode        {equation, function, var, order, particular?, conditions?}
+             conditions: initial conditions like "y(0)=1", "y'(0)=0" (only with particular)
   tuple      {values, ordered?: true}    set {values}
   limit      {value}        value may be "oo", "-oo" or "dne" (existerar ej)
   interval   {value}        e.g. "[-1, 1)", unions with "U"
@@ -212,6 +213,22 @@ def ode_answer(spec, text):
     return parse(strip_lhs(text, {fname}), {str(var): var})
 
 
+def parse_conditions(spec):
+    """spec.conditions ["y(0)=1", "y'(0)=0", ...] -> [(label, k, point, value)]."""
+    _var, fname, _f = ode_parts(spec)
+    out = []
+    for raw in spec.get("conditions") or []:
+        t = normalize(raw)
+        m = re.match(rf"^\s*{re.escape(fname)}\s*('*)\s*\((.+?)\)\s*=(.+)$", t)
+        if not m or not m.group(2).strip() or not m.group(3).strip():
+            raise AnswerError(f"Kan inte tolka villkoret '{raw}' (skriv t.ex. {fname}(0)=1 eller {fname}'(0)=0).")
+        k = len(m.group(1))
+        point, value = parse(m.group(2)), parse(m.group(3))
+        label = f"{fname}{chr(39) * k}({m.group(2).strip()})={m.group(3).strip()}"
+        out.append((label, k, point, value))
+    return out
+
+
 # ---------- comparison ----------
 
 
@@ -344,15 +361,29 @@ def check_ode(spec, answer):
         r = sp.simplify(residual)
     except Exception:  # noqa: BLE001
         r = residual
-    if r == 0:
+    if r != 0:
+        rng = random.Random(99)
+        worst = numeric_diff(residual, free_syms(residual), rng)
+        if worst is None:
+            return "undecided", "kunde inte avgöra substitutionen"
+        if worst > 1e-7:
+            return "incorrect", "uppfyller inte ekvationen (substitution)"
+        return "undecided", "uppfyller ekvationen numeriskt men inte symboliskt bevisat"
+    conditions = parse_conditions(spec)
+    if not conditions:
         return "correct", "uppfyller ekvationen (substitution)"
-    rng = random.Random(99)
-    worst = numeric_diff(residual, free_syms(residual), rng)
-    if worst is None:
-        return "undecided", "kunde inte avgöra substitutionen"
-    if worst > 1e-7:
-        return "incorrect", "uppfyller inte ekvationen (substitution)"
-    return "undecided", "uppfyller ekvationen numeriskt men inte symboliskt bevisat"
+    # Initial conditions, checked after the substitution passed: the first failing one decides.
+    undecided = None
+    for label, k, point, value in conditions:
+        got = sp.diff(sol, var, k).subs(var, point) if k else sol.subs(var, point)
+        result, _note = compare(got, value)
+        if result == "incorrect":
+            return "incorrect", f"uppfyller ekvationen men inte {label}"
+        if result == "undecided" and undecided is None:
+            undecided = label
+    if undecided is not None:
+        return "undecided", f"uppfyller ekvationen, men villkoret {undecided} kunde inte avgöras"
+    return "correct", "uppfyller ekvationen och villkoren"
 
 
 def check_list(spec, answer, ordered):
@@ -469,6 +500,13 @@ def validate(spec):
         lhs = parse_ode(spec)
         if not spec.get("order"):
             raise AnswerError("An ode spec needs the order.")
+        if spec.get("conditions"):
+            if not spec.get("particular"):
+                raise AnswerError("conditions (initial conditions) need particular: true.")
+            try:
+                parse_conditions(spec)
+            except AnswerError as ex:
+                raise AnswerError(f"A condition doesn't parse: {ex}") from ex
         return sp.latex(sp.Eq(lhs, 0))
     if t in ("tuple", "set"):
         vals = spec.get("values")

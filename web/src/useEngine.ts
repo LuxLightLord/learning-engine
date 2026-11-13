@@ -80,7 +80,7 @@ export type ChatItem =
 	| { role: "notice"; text: string }
 	/** A prompt the server sent by itself (seeded start / fresh session). */
 	| { role: "system"; text: string }
-	/** The chat continued in a fresh session (earlier messages are no longer in context). */
+	/** The chat continued in a fresh session (role switch / next item; earlier messages are no longer in context). */
 	| { role: "divider"; label: string }
 	| { role: "report"; subject: string; text: string };
 
@@ -515,6 +515,14 @@ export function useEngine() {
 		[sendRaw, rememberChat],
 	);
 
+	/** Switch role within the current chat (Drilla / Nästa item / Tillbaka till Teachern): divider + fresh session. */
+	const switchTo = useCallback(
+		(seed: SessionSeed) => {
+			sendRaw({ type: "switch", seed });
+		},
+		[sendRaw],
+	);
+
 	/** Driller chats: "Nästa uppgift" at this level (skips an open follow-up question). */
 	const drillNext = useCallback(
 		(difficulty: DrillDifficulty) => {
@@ -560,6 +568,7 @@ export function useEngine() {
 		switchAgent,
 		openChat,
 		startSeeded,
+		switchTo,
 		drillNext,
 		graphVersion,
 		jobsStart,

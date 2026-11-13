@@ -288,3 +288,5 @@ button.mic.mic-stopping { color: var(--muted); }
 .drill-topic-head .drill-all { margin-left: auto; cursor: pointer; white-space: nowrap; }
 .drill-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .drill-bar .drill-items { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Item-done box (Teacher: Drilla / Nästa item) */
+.item-done-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

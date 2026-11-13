@@ -3,8 +3,8 @@ import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-
 import { WebSocketServer, type WebSocket } from "ws";
 import { createSessionForAgent } from "./agentSession.ts";
 import type { ChatEvent, ClientMessage, DrillDifficulty, ExerciseAnswer, ExerciseCard, McqAnswer, McqCard, ServerMessage, SessionSeed } from "./protocol.ts";
-import { loadGraph } from "./graph/store.ts";
-import { DIFFICULTY_SV, DRILL_DIFFICULTIES } from "./teaching/store.ts";
+import { findSubject, isUuid, loadGraph, resolveTopic } from "./graph/store.ts";
+import { DIFFICULTY_SV, DRILL_DIFFICULTIES, findActiveTeachingRun } from "./teaching/store.ts";
 import * as chats from "./chats/store.ts";
 import { onGraphChanged } from "./events.ts";
 import { getPauseState, onPauseChanged, setThreshold, takePause } from "./pause.ts";
@@ -24,12 +24,16 @@ const validDifficulty = (d: unknown): d is DrillDifficulty => typeof d === "stri
 
 /**
  * The first prompt of a seeded start, and the saved chat's title. Drill: "Drilla <name> [id], … (<subject>) · nivå: <level>"
- * (the ids let the Driller pass them to start_drill; the title leaves them out).
+ * (the ids let the Driller pass them to start_drill; the title leaves them out), plus " · efter undervisning [<run id>]"
+ * for a drill started from the Teacher's item-done box. label: the divider label when switching to the seed in a chat.
  */
-async function seedPrompt(s: SessionSeed): Promise<{ prompt: string; title: string }> {
+async function seedPrompt(s: SessionSeed): Promise<{ prompt: string; title: string; label: string }> {
 	if (s.kind !== "drill") {
 		const prompt = `${s.kind === "calibrate" ? "Kalibrera" : "Undervisa"} ${s.topic} (${s.subject})`;
-		return { prompt, title: prompt };
+		return { prompt, title: prompt, label: s.kind === "teach" ? await teachLabel(s.subject, s.topic) : prompt };
+	}
+	if (s.teaching_run_id !== undefined && (typeof s.teaching_run_id !== "string" || !isUuid(s.teaching_run_id))) {
+		throw new Error(`Drill: invalid teaching run id "${String(s.teaching_run_id)}".`);
 	}
 	if (!Array.isArray(s.items) || s.items.length === 0 || !s.items.every((x) => typeof x === "string")) throw new Error("Drill: pick at least one item.");
 	if (!validDifficulty(s.difficulty)) throw new Error(`Drill: unknown difficulty "${String(s.difficulty)}".`);
@@ -40,10 +44,23 @@ async function seedPrompt(s: SessionSeed): Promise<{ prompt: string; title: stri
 		return it.name;
 	});
 	const level = `(${s.subject}) · nivå: ${DIFFICULTY_SV[s.difficulty]}`;
+	const after = s.teaching_run_id ? ` · efter undervisning [${s.teaching_run_id}]` : "";
 	return {
-		prompt: `Drilla ${names.map((n, i) => `${n} [${s.items[i]}]`).join(", ")} ${level}`,
+		prompt: `Drilla ${names.map((n, i) => `${n} [${s.items[i]}]`).join(", ")} ${level}${after}`,
 		title: `Drilla ${names.join(", ")} ${level}`,
+		label: `Drill: ${names.join(", ")} · ${DIFFICULTY_SV[s.difficulty]}`,
 	};
+}
+
+/** Divider label for switching to the Teacher: the active item of the topic's teaching run, "Tenta" when all are done. */
+async function teachLabel(subject: string, topic: string): Promise<string> {
+	const [sub, top] = await Promise.all([findSubject(subject), resolveTopic(topic).catch(() => undefined)]);
+	if (!sub || !top) return topic;
+	const run = await findActiveTeachingRun(sub.id, top.id);
+	if (!run || run.plan.length === 0) return top.name;
+	const active = run.plan.find((e) => e.status === "active");
+	if (!active) return "Tenta";
+	return (await loadGraph()).items.find((i) => i.id === active.item_id)?.name ?? top.name;
 }
 
 /** Server messages that belong to the chat and are saved in its transcript. */
@@ -132,10 +149,6 @@ class Connection {
 	private agentName: string | undefined;
 	/** Saved chat of this connection (undefined until the first prompt). */
 	private chatId: string | undefined;
-	/** Set by complete_item: when the current turn ends, continue in a fresh Teacher session. */
-	private freshSession: { subject: string; topic: string; label: string } | undefined;
-	/** Whether the last turn was aborted (Stop). */
-	private lastAborted = false;
 	/** Open cards (MCQ / exercise) waiting for an answer, by card id. */
 	private readonly pending = new Map<string, { kind: "mcq" | "exercise"; resolve: (a: unknown) => void; reject: (e: Error) => void }>();
 
@@ -274,7 +287,6 @@ class Connection {
 
 	private disposeSession(): void {
 		this.rejectPending("The chat was closed before the card was answered.");
-		this.freshSession = undefined;
 		this.unsubscribe?.();
 		this.unsubscribe = undefined;
 		this.session?.dispose();
@@ -296,6 +308,9 @@ class Connection {
 						const { prompt, title } = await seedPrompt(msg.seed);
 						await this.start(SEED_AGENT[msg.seed.kind], prompt, { title });
 					} else await this.start(msg.agent);
+					break;
+				case "switch":
+					await this.switchTo(msg.seed);
 					break;
 				case "drill_next":
 					this.drillNext(msg.difficulty);
@@ -365,8 +380,8 @@ class Connection {
 
 	/**
 	 * Start a new chat: re-reads the agent note from the vault each time. With autoPrompt (seeded start,
-	 * fresh session) the server sends that first prompt itself. keepChat: the Teacher fresh-session
-	 * handoff continues the same saved chat in a new pi session.
+	 * switch) the server sends that first prompt itself. keepChat: a switch (Drilla / Nästa item /
+	 * Tillbaka till Teachern) continues the same saved chat in a new pi session.
 	 */
 	private async start(agentName: string, autoPrompt?: string, opts: { keepChat?: boolean; title?: string } = {}): Promise<void> {
 		if (!opts.keepChat) this.detachChat();
@@ -401,13 +416,12 @@ class Connection {
 	/** Create the pi session for an agent (or reopen sessionFile) and forward its events. */
 	private async openSession(def: AgentDefinition, sessionFile?: string): Promise<AgentSession> {
 		const session = await createSessionForAgent(def, {
-			toolContext: { ui: this.ui, requestFreshSession: (req) => (this.freshSession = req) },
+			toolContext: { ui: this.ui },
 			sessionFile,
 		});
 		this.session = session;
 		this.agentName = def.name;
 		this.unsubscribe = session.subscribe((event) => {
-			if (event.type === "agent_settled") this.lastAborted = event.aborted;
 			const out = translate(event);
 			if (out) this.send(out);
 		});
@@ -477,24 +491,25 @@ class Connection {
 	}
 
 	/**
-	 * One turn. If complete_item asked for a fresh session during it (and the user didn't press Stop),
-	 * the chat continues in a new Teacher session seeded with the run (plan D3).
+	 * Switch role within the current chat (Plans/teaching-flow.md): Drilla (drill seed), Nästa item and
+	 * Tillbaka till Teachern (teach seed). A divider, then a fresh session of the seed's role.
 	 */
+	private async switchTo(seed: SessionSeed): Promise<void> {
+		if (seed?.kind !== "drill" && seed?.kind !== "teach") throw new Error("Switch: only to the Teacher or the Driller.");
+		if (this.session?.isStreaming) throw new Error("The agent is still answering. Stop it or wait.");
+		const { prompt, title, label } = await seedPrompt(seed);
+		this.send({ type: "context_reset", label });
+		await this.start(SEED_AGENT[seed.kind], prompt, { keepChat: true, title });
+	}
+
+	/** One turn. */
 	private async run(text: string, images: { data: string; mimeType: string }[]): Promise<void> {
 		const session = this.session;
 		if (!session) throw new Error("No active chat. Start one first.");
-		this.freshSession = undefined;
 		await session.prompt(text, {
 			images: images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType })),
 			expandPromptTemplates: false,
 		});
-		// Set by complete_item during the turn (TS can't see that through the callback).
-		const fresh = this.freshSession as Connection["freshSession"];
-		this.freshSession = undefined;
-		if (!fresh || this.session !== session || this.lastAborted) return;
-		this.send({ type: "context_reset", label: fresh.label });
-		const { prompt } = await seedPrompt({ kind: "teach", subject: fresh.subject, topic: fresh.topic });
-		await this.start(SEED_AGENT.teach, prompt, { keepChat: true });
 	}
 }
 

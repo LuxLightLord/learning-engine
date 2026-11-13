@@ -15,11 +15,16 @@ export type DrillDifficulty = "easy" | "medium" | "hard" | "exam";
  */
 export type SessionSeed =
 	| { kind: "calibrate" | "teach"; subject: string; topic: string }
-	/** items: item ids. */
-	| { kind: "drill"; subject: string; items: string[]; difficulty: DrillDifficulty };
+	/** items: item ids. teaching_run_id: started from the Teacher's item-done box (the drill run is linked to it). */
+	| { kind: "drill"; subject: string; items: string[]; difficulty: DrillDifficulty; teaching_run_id?: string };
 
 export type ClientMessage =
 	| { type: "start"; agent: string; seed?: SessionSeed }
+	/**
+	 * Switch role within the current chat (Teacher ⇄ Driller): a divider (context_reset), then a fresh session of
+	 * the seed's role with its first prompt. Drilla (kind drill), Nästa item / Tillbaka till Teachern (kind teach). Only when idle.
+	 */
+	| { type: "switch"; seed: SessionSeed }
 	/** Reopen a saved chat; agent = fallback role for a new chat if the saved chat no longer exists. */
 	| { type: "resume"; chat: string; agent: string }
 	/**
@@ -239,7 +244,7 @@ export type ServerMessage =
 	| ({ type: "exercise_result"; id: string } & ExerciseResult)
 	/** Answer preview: LaTeX (null for type text) or a parse error. */
 	| { type: "preview"; id: string; latex: string | null; error?: string }
-	/** The chat continues in a fresh session (after complete_item); earlier messages are no longer in context. */
+	/** The chat continues in a fresh session (switch: next item, drill, back to the Teacher); earlier messages are no longer in context. */
 	| { type: "context_reset"; label: string }
 	/** Mastery/progress/difficulties/graph changed: refetch the course graph (subject omitted = any). */
 	| { type: "graph_changed"; subject?: string }

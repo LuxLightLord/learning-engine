@@ -14,7 +14,7 @@ export const ANSWER_TYPES: readonly AnswerType[] = ["expression", "ode", "tuple"
 /** Answer spec (stored per part in exercises.answer_parts[].spec). */
 export type AnswerSpec =
 	| { type: "expression"; value: string; vars?: string[]; tolerance?: number }
-	| { type: "ode"; equation: string; function: string; var: string; order: number; particular?: boolean }
+	| { type: "ode"; equation: string; function: string; var: string; order: number; particular?: boolean; conditions?: string[] }
 	| { type: "tuple"; values: string[]; ordered?: boolean }
 	| { type: "set"; values: string[] }
 	| { type: "limit"; value: string; tolerance?: number }

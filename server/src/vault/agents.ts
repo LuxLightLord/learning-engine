@@ -22,8 +22,8 @@ export interface AgentDefinition {
 	/** "material": chat attachments are saved to Material/_inbox/. */
 	uploads: "material" | undefined;
 	/**
-	 * Full system prompt: the `# Prompt` parts of _System, the role note and the included notes, plus
-	 * USER.md (whole). Replaces pi's default prompt.
+	 * Full system prompt: the `# Prompt` parts of _System, the role note, the included notes and the
+	 * example notes, plus USER.md (whole). Replaces pi's default prompt.
 	 */
 	systemPrompt: string;
 }
@@ -109,19 +109,25 @@ export function loadAgent(name: string): AgentDefinition {
 		problems.push(`Agent/${name}.md: frontmatter "uploads" must be "material" or absent`);
 	}
 
-	// include: shared rule notes Agent/<name>.md, inserted after the role body.
-	const includes: string[] = [];
-	for (const inc of asStringList(fm.include, "include", problems)) {
-		if (!/^[A-Za-z0-9_-]+$/.test(inc)) {
-			problems.push(`Agent/${name}.md: invalid include name "${inc}"`);
-			continue;
+	// include: shared rule notes, examples: one-shot example notes (Agent/<name>.md, only their # Prompt part),
+	// inserted after the role body (includes first, then examples).
+	const embedNotes = (field: "include" | "examples", tag: "shared_rules" | "example"): string[] => {
+		const out: string[] = [];
+		for (const inc of asStringList(fm[field], field, problems)) {
+			if (!/^[A-Za-z0-9_-]+$/.test(inc)) {
+				problems.push(`Agent/${name}.md: invalid ${field} name "${inc}"`);
+				continue;
+			}
+			const raw = readVaultNote(`Agent/${inc}.md`, problems);
+			if (raw !== undefined) {
+				const text = promptPart(`Agent/${inc}.md`, matter(raw).content, problems);
+				out.push(`<${tag} name="${inc}">\n${text}\n</${tag}>`);
+			}
 		}
-		const raw = readVaultNote(`Agent/${inc}.md`, problems);
-		if (raw !== undefined) {
-			const text = promptPart(`Agent/${inc}.md`, matter(raw).content, problems);
-			includes.push(`<shared_rules name="${inc}">\n${text}\n</shared_rules>`);
-		}
-	}
+		return out;
+	};
+	const includes = embedNotes("include", "shared_rules");
+	const examples = embedNotes("examples", "example");
 
 	// Strip frontmatter from _System.md / USER.md too, in case they get some later.
 	const systemText = promptPart("Agent/_System.md", matter(systemRaw).content, problems);
@@ -133,6 +139,7 @@ export function loadAgent(name: string): AgentDefinition {
 		`<system_overview>\n${systemText}\n</system_overview>`,
 		`<role name="${name}">\n${roleText}\n</role>`,
 		...includes,
+		...examples,
 		`<user_profile>\n${matter(userRaw).content.trim()}\n</user_profile>`,
 	].join("\n\n");
 
