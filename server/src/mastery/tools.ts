@@ -21,10 +21,10 @@ import {
 } from "../graph/store.ts";
 import { emitGraphChanged } from "../events.ts";
 import { emitPauseChanged } from "../pause.ts";
-import { getAnyActiveRun, getAnyRun, runColumns } from "../teaching/store.ts";
+import { cardDifficulty, DIFFICULTY_SV, DIFFICULTY_SV_VALUES, getAnyActiveRun, getAnyRun, runColumns } from "../teaching/store.ts";
 import { supabase } from "../supabase.ts";
 import type { ToolContext } from "../tools/registry.ts";
-import { ok, ToolError } from "../tools/util.ts";
+import { ok, stringEnum, ToolError } from "../tools/util.ts";
 import { KIND_SV, renderNotes } from "../vault/knowledge.ts";
 import {
 	activeOrNewRun,
@@ -58,10 +58,10 @@ export const COMMENT_REMINDER =
 	" If the answer or the thoughts show something beyond the card (a misconception, a lucky guess, a gap or a good insight), write your comment now as visible chat text: the user doesn't see your thinking.";
 
 export const normalizeThoughts = (t: unknown): string | null => (typeof t === "string" && t.trim() ? t.trim() : null);
-const levelLabel = (l: number) => `${l} (${LEVEL_SV[l as Level] ?? "?"})`;
+export const levelLabel = (l: number) => `${l} (${LEVEL_SV[l as Level] ?? "?"})`;
 const letter = (i: number) => String.fromCharCode(65 + i);
 
-function fmtLevel(row: MasteryRow | undefined): string {
+export function fmtLevel(row: MasteryRow | undefined): string {
 	if (!row) return "untested";
 	const v = levelValue(row);
 	return `${v} (${row.basis} ${localDate(row.assessed_at)}${row.note ? `: ${row.note}` : ""})`;
@@ -235,8 +235,11 @@ function buildAskMcq(ctx: ToolContext) {
 		description:
 			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and, in calibration runs, a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns the choice (or "vet inte"), the confidence (calibration runs only) and right/wrong. The attempt is stored. The card shows the points. The options are shuffled before they are shown; the result names the options by text and by their shown letter.',
 		parameters: Type.Object({
-			run_id: Type.String({ description: "The calibration or teaching run (from start_calibration / start_teaching)" }),
+			run_id: Type.String({ description: "The calibration, teaching or drill run (from start_calibration / start_teaching / start_drill)" }),
 			item: Type.String({ description: "Item id or name that the question tests" }),
+			difficulty: Type.Optional(
+				stringEnum(DIFFICULTY_SV_VALUES, { description: "Drill runs only (required there): the card's level Lätt / Medium / Svår / Tenta" }),
+			),
 			level: Type.Integer({ minimum: 1, maximum: 3, description: "1 känner till, 2 förstår, 3 kan tillämpa" }),
 			question: Type.String({ description: "Swedish, Markdown + LaTeX math; no hints" }),
 			options: Type.Array(Type.String(), { minItems: 3, maxItems: 5, description: "3–5 options, exactly one correct" }),
@@ -250,6 +253,7 @@ function buildAskMcq(ctx: ToolContext) {
 		async execute(toolCallId, p, signal) {
 			if (!ctx.ui) throw new ToolError("ask_mcq needs the web chat (no UI in this session).");
 			const run = await getAnyActiveRun(p.run_id);
+			const difficulty = cardDifficulty(run, p.difficulty);
 			const item = await resolveItem(p.item);
 			const level = p.level as Level;
 			if (!LEVELS.includes(level)) throw new ToolError("level must be 1, 2 or 3.");
@@ -304,6 +308,7 @@ function buildAskMcq(ctx: ToolContext) {
 							correct,
 							thoughts,
 							points: p.points,
+							...(difficulty ? { difficulty } : {}),
 							asked_at: askedAt.toISOString(),
 							answered_at: answeredAt.toISOString(),
 							answer_ms: answeredAt.getTime() - askedAt.getTime(),
@@ -318,9 +323,9 @@ function buildAskMcq(ctx: ToolContext) {
 				ctx.ui.showResult(toolCallId, { correct_index: shownKey, explanation: p.explanation, item: item.name, level });
 			}
 
-			const head = `Attempt [${attemptId}] · ${item.name} · level ${levelLabel(level)}: `;
+			const head = `Attempt [${attemptId}] · ${item.name} · level ${levelLabel(level)}${difficulty ? ` · ${DIFFICULTY_SV[difficulty]}` : ""}: `;
 			const th = thoughts ? ` · thoughts: "${clip(thoughts, 4000)}"` : " · no thoughts";
-			const reminder = run.kind === "teaching" ? COMMENT_REMINDER : "";
+			const reminder = run.kind === "calibration" ? "" : COMMENT_REMINDER;
 			const key = `key "${clip(shown[shownKey], 120)}", shown as ${letter(shownKey)}`;
 			if (idx === null) return ok(`${head}VET INTE (the user doesn't know; ${key})${th}.${reminder}`);
 			return ok(`${head}chose "${clip(shown[idx], 120)}" (shown as ${letter(idx)})${slider ? ` · confidence ${conf ?? "?"} %` : ""} · ${correct ? "RIGHT" : `WRONG (${key})`}${th}.${reminder}`);
@@ -459,14 +464,14 @@ export const addDifficulty = defineTool({
 	parameters: Type.Object({
 		item: Type.String({ description: "Item id or name" }),
 		text: Type.String({ description: "Swedish, one sentence" }),
-		run_id: Type.Optional(Type.String({ description: "The calibration or teaching run it was found in" })),
+		run_id: Type.Optional(Type.String({ description: "The calibration, teaching or drill run it was found in" })),
 	}),
 	async execute(_id, p) {
 		const item = await resolveItem(p.item);
 		const text = p.text.replace(/\s+/g, " ").trim();
 		if (!text) throw new ToolError("The text must not be empty.");
 		const run = p.run_id ? await getAnyRun(p.run_id) : undefined;
-		const cols = run ? runColumns(run) : { run_id: null, teaching_run_id: null };
+		const cols = run ? runColumns(run) : { run_id: null, teaching_run_id: null, drill_run_id: null };
 		const row = await q<{ id: string }>(
 			supabase.from("item_difficulties").insert({ item_id: item.id, text, ...cols }).select("id").single(),
 			"item_difficulties",

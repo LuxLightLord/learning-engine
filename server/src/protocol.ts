@@ -6,13 +6,17 @@ export interface ImageAttachment {
 	mimeType: string;
 }
 
-/** Seeded start from the course graph: the server picks the role and sends the first prompt itself. */
-export interface SessionSeed {
-	/** calibrate → Quizzer ("Kalibrera …"), teach → Teacher ("Undervisa …"). */
-	kind: "calibrate" | "teach";
-	subject: string;
-	topic: string;
-}
+/** Drill difficulty (DB key); shown as Lätt / Medium / Svår / Tenta. */
+export type DrillDifficulty = "easy" | "medium" | "hard" | "exam";
+
+/**
+ * Seeded start from the course graph: the server picks the role and sends the first prompt itself.
+ * calibrate → Quizzer ("Kalibrera …"), teach → Teacher ("Undervisa …"), drill → Driller ("Drilla …").
+ */
+export type SessionSeed =
+	| { kind: "calibrate" | "teach"; subject: string; topic: string }
+	/** items: item ids. */
+	| { kind: "drill"; subject: string; items: string[]; difficulty: DrillDifficulty };
 
 export type ClientMessage =
 	| { type: "start"; agent: string; seed?: SessionSeed }
@@ -24,6 +28,8 @@ export type ClientMessage =
 	 */
 	| { type: "prompt"; text: string; images: ImageAttachment[]; files?: string[]; display_files?: string[] }
 	| { type: "abort" }
+	/** Driller chats: "Nästa uppgift" at this level (the server composes the prompt). */
+	| { type: "drill_next"; difficulty: DrillDifficulty }
 	| { type: "jobs_start" }
 	| { type: "jobs_pause" }
 	| { type: "job_retry"; id: string }
@@ -200,6 +206,8 @@ export type ServerMessage =
 	 * chat_id: the saved chat (null until it has its first prompt). resumed: a saved chat was reopened (history follows).
 	 */
 	| { type: "started"; agent: string; model: string; thinking: string; tools: string[]; uploads?: "material"; auto_prompt?: string; chat_id: string | null; resumed?: boolean }
+	/** A prompt the server sent by itself in a running chat (drill_next); shown as a small system line. */
+	| { type: "auto_prompt"; text: string }
 	/** Replay of a resumed chat's transcript. interrupted: the last turn never finished. */
 	| { type: "history"; events: ChatEvent[]; interrupted: boolean }
 	/** The chat got its files (first prompt): the client remembers the id for auto-resume. */

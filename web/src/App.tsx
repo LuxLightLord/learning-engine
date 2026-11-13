@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
-import type { ExerciseAnswer, ExerciseAnswerType, ImageAttachment, McqAnswer, SessionSeed } from "../../server/src/protocol.ts";
+import type { DrillDifficulty, ExerciseAnswer, ExerciseAnswerType, ImageAttachment, McqAnswer, SessionSeed } from "../../server/src/protocol.ts";
 import { cancel, currentTarget, getDictationState, openCardTarget, setDictationNotifier, start, stop, useDictation } from "./dictation.ts";
 import { ChatsPanel } from "./ChatsPanel.tsx";
+import { DifficultySelect, difficultyFromSv } from "./DrillPicker.tsx";
 import { ExerciseCard } from "./ExerciseCard.tsx";
 import { GraphPane } from "./GraphPane.tsx";
 import { JobsPanel, jobsBadge } from "./JobsPanel.tsx";
@@ -11,11 +12,35 @@ import { MicButton } from "./MicButton.tsx";
 import { PauseBadge, PauseModal } from "./PauseModal.tsx";
 import { useTextTarget } from "./useTextTarget.ts";
 import { SpellField } from "./SpellField.tsx";
-import { useEngine, type Attachment, type ChatItem, type Part } from "./useEngine.ts";
+import { DRILL_AGENT, useEngine, type Attachment, type ChatItem, type Part } from "./useEngine.ts";
 
 /** Tools whose successful result is shown as a visible summary box (end of a calibration / lesson). */
 const CALIBRATION_SUMMARY_TOOL = "finish_calibration";
 const TEACHING_SUMMARY_TOOL = "finish_teaching";
+/** A Driller chat shows the drill bar once this call ended OK. */
+const START_DRILL_TOOL = "start_drill";
+const NEXT_PROMPT = /^Nästa uppgift · nivå: (.+)$/;
+
+type DrillInfo = { id: string; items: string[]; level: DrillDifficulty };
+
+/** The chat's drill (Driller chats): the start_drill call's items and the level the agent was last told. */
+function currentDrill(items: ChatItem[]): DrillInfo | undefined {
+	let drill: DrillInfo | undefined;
+	for (const it of items) {
+		if (it.role === "assistant") {
+			for (const p of it.parts) {
+				if (p.kind !== "tool" || p.name !== START_DRILL_TOOL || p.status !== "ok") continue;
+				const d = (p.details ?? {}) as { items?: string[]; difficulty?: DrillDifficulty };
+				drill = { id: p.id, items: d.items ?? [], level: d.difficulty ?? "medium" };
+			}
+		} else if (it.role === "system" && drill) {
+			const m = NEXT_PROMPT.exec(it.text);
+			const level = m ? difficultyFromSv(m[1]!) : undefined;
+			if (level) drill = { ...drill, level };
+		}
+	}
+	return drill;
+}
 
 interface ItemHandlers {
 	onMcqAnswer: (id: string, answer: McqAnswer) => void;
@@ -167,6 +192,10 @@ export function App() {
 	const [dragging, setDragging] = useState(false);
 	const [jobsOpen, setJobsOpen] = useState(false);
 	const [chatsOpen, setChatsOpen] = useState(false);
+	/** Bumped by the agent picker's "Driller": the graph pane opens the drill panel. */
+	const [drillRequest, setDrillRequest] = useState(0);
+	/** The drill bar's level choice, for the drill (start_drill call id) it was made in. */
+	const [barLevel, setBarLevel] = useState<{ id: string; level: DrillDifficulty } | undefined>();
 	/** "Senare" was pressed for the current threshold crossing (client memory; reset when no longer over). */
 	const [pauseDismissed, setPauseDismissed] = useState(false);
 	const fileInput = useRef<HTMLInputElement>(null);
@@ -210,6 +239,11 @@ export function App() {
 		e.newChat();
 	};
 	const switchAgent = (name: string) => {
+		// Driller doesn't start a chat: it opens the drill panel (the picker keeps showing the current agent).
+		if (name === DRILL_AGENT) {
+			setDrillRequest((n) => n + 1);
+			return;
+		}
 		cancel();
 		e.switchAgent(name);
 	};
@@ -283,6 +317,9 @@ export function App() {
 
 	const pickerOptions = agent && !agents.includes(agent.agent) ? [agent.agent, ...agents] : agents;
 
+	const drill = useMemo(() => (agent?.agent === DRILL_AGENT ? currentDrill(items) : undefined), [agent, items]);
+	const drillLevel = drill ? (barLevel?.id === drill.id ? barLevel.level : drill.level) : undefined;
+
 	return (
 		<div
 			className={`app ${dragging ? "dragging" : ""}`}
@@ -344,7 +381,7 @@ export function App() {
 			{sync.state === "warning" && sync.message && <div className="banner">⚠ {sync.message}</div>}
 
 			<div className="workspace">
-				<GraphPane version={e.graphVersion} connected={connected} running={running} onStart={startSeededNow} />
+				<GraphPane version={e.graphVersion} connected={connected} running={running} onStart={startSeededNow} drillRequest={drillRequest} />
 				<div className="chat">
 					<main>
 						{items.map((item, i) => (
@@ -355,6 +392,15 @@ export function App() {
 					</main>
 
 					<footer>
+						{drill && drillLevel && (
+							<div className="drill-bar">
+								<DifficultySelect value={drillLevel} onChange={(level) => setBarLevel({ id: drill.id, level })} />
+								<button className="send" disabled={running || !connected} onClick={() => e.drillNext(drillLevel)}>
+									Nästa uppgift
+								</button>
+								<span className="muted small drill-items">{drill.items.join(", ")}</span>
+							</div>
+						)}
 						{attachments.length > 0 && (
 							<div className="thumbs pending">
 								{attachments.map((a, i) => (

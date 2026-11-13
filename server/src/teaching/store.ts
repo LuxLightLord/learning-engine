@@ -8,6 +8,7 @@ import { emitGraphChanged } from "../events.ts";
 import { supabase } from "../supabase.ts";
 import { ToolError } from "../tools/util.ts";
 import type { AnswerSpec } from "../sympy/checker.ts";
+import type { DrillDifficulty } from "../protocol.ts";
 
 export type PlanStatus = "pending" | "active" | "done" | "skipped";
 export interface PlanEntry {
@@ -41,7 +42,9 @@ export interface Exercise {
 	id: string;
 	item_id: string;
 	teaching_run_id: string | null;
+	drill_run_id: string | null;
 	exam_problem_id: string | null;
+	difficulty: DrillDifficulty | null;
 	problem: string;
 	/** 1+ answer parts (migration 0009). */
 	answer_parts: AnswerPartKey[];
@@ -68,6 +71,7 @@ export interface ExerciseAttempt {
 	id: string;
 	exercise_id: string;
 	teaching_run_id: string | null;
+	drill_run_id: string | null;
 	answer: string | null;
 	confidence: number | null;
 	correct: boolean | null;
@@ -201,20 +205,77 @@ export async function setTopicDone(subjectId: string, topicId: string, done: boo
 	emitGraphChanged();
 }
 
-// ---------- calibration OR teaching run (shared tools: ask_mcq, set_mastery, difficulties) ----------
+// ---------- drill runs (migration 0010; Plans/drill-mode.md) ----------
 
-export type AnyRun = { kind: "calibration"; run: CalibrationRun } | { kind: "teaching"; run: TeachingRun };
+/** A light drill run: the drilled items, the start level and the time. Always "active" (no status). */
+export interface DrillRun {
+	id: string;
+	subject_id: string;
+	item_ids: string[];
+	/** Start level; the level per card is stored on the card. */
+	difficulty: DrillDifficulty;
+	started_at: string;
+}
 
-/** Look up a run id among calibration and teaching runs. */
+export const DRILL_DIFFICULTIES: DrillDifficulty[] = ["easy", "medium", "hard", "exam"];
+/** Swedish level names (UI, prompts, tool parameters). */
+export const DIFFICULTY_SV: Record<DrillDifficulty, string> = { easy: "Lätt", medium: "Medium", hard: "Svår", exam: "Tenta" };
+export const DIFFICULTY_SV_VALUES = DRILL_DIFFICULTIES.map((d) => DIFFICULTY_SV[d]);
+
+export function difficultyFromSv(sv: string): DrillDifficulty {
+	const d = DRILL_DIFFICULTIES.find((x) => DIFFICULTY_SV[x].toLowerCase() === sv.trim().toLowerCase());
+	if (!d) throw new ToolError(`Unknown difficulty "${sv}" (use ${DIFFICULTY_SV_VALUES.join(", ")}).`);
+	return d;
+}
+
+/** A card's difficulty: required for drill runs, rejected for the other runs. */
+export function cardDifficulty(r: AnyRun, sv: string | undefined): DrillDifficulty | null {
+	if (r.kind === "drill") {
+		if (!sv) throw new ToolError(`difficulty is required in a drill run (${DIFFICULTY_SV_VALUES.join(", ")}): the level in the latest "Nästa uppgift · nivå: …" line, else the start level.`);
+		return difficultyFromSv(sv);
+	}
+	if (sv) throw new ToolError("difficulty is only for drill runs; leave it out.");
+	return null;
+}
+
+export async function findDrillRun(id: string): Promise<DrillRun | undefined> {
+	if (!isUuid(id)) return undefined;
+	const rows = await q<DrillRun[]>(supabase.from("drill_runs").select("*").eq("id", id.trim()), "drill_runs");
+	return rows[0];
+}
+
+export async function getDrillRun(id: string): Promise<DrillRun> {
+	if (!isUuid(id)) throw new ToolError(`Invalid run id "${id}".`);
+	const run = await findDrillRun(id);
+	if (!run) throw new ToolError(`Unknown drill run ${id}.`);
+	return run;
+}
+
+export async function createDrillRun(subjectId: string, itemIds: string[], difficulty: DrillDifficulty): Promise<DrillRun> {
+	return q<DrillRun>(
+		supabase.from("drill_runs").insert({ subject_id: subjectId, item_ids: itemIds, difficulty }).select("*").single(),
+		"drill_runs",
+	);
+}
+
+// ---------- calibration, teaching OR drill run (shared tools: ask_mcq, ask_exercise, set_mastery, difficulties) ----------
+
+export type AnyRun = { kind: "calibration"; run: CalibrationRun } | { kind: "teaching"; run: TeachingRun } | { kind: "drill"; run: DrillRun };
+
+/** Look up a run id among calibration, teaching and drill runs. */
 export async function getAnyRun(id: string): Promise<AnyRun> {
 	if (!isUuid(id)) throw new ToolError(`Invalid run id "${id}".`);
 	const t = await findTeachingRun(id);
 	if (t) return { kind: "teaching", run: t };
+	const d = await findDrillRun(id);
+	if (d) return { kind: "drill", run: d };
 	return { kind: "calibration", run: await getCalibrationRun(id) };
 }
 
+/** A drill run is always active (it has no status). */
 export async function getAnyActiveRun(id: string): Promise<AnyRun> {
 	const r = await getAnyRun(id);
+	if (r.kind === "drill") return r;
 	if (r.run.status !== "active") {
 		const how = r.kind === "teaching" ? "start_teaching" : "start_calibration";
 		throw new ToolError(`${r.kind === "teaching" ? "Teaching" : "Calibration"} run ${r.run.id} is already finished. Start a new one with ${how}.`);
@@ -223,8 +284,12 @@ export async function getAnyActiveRun(id: string): Promise<AnyRun> {
 }
 
 /** Column values linking a row (quiz attempt, mastery, difficulty) to its run. */
-export function runColumns(r: AnyRun): { run_id: string | null; teaching_run_id: string | null } {
-	return r.kind === "teaching" ? { run_id: null, teaching_run_id: r.run.id } : { run_id: r.run.id, teaching_run_id: null };
+export function runColumns(r: AnyRun): { run_id: string | null; teaching_run_id: string | null; drill_run_id: string | null } {
+	return {
+		run_id: r.kind === "calibration" ? r.run.id : null,
+		teaching_run_id: r.kind === "teaching" ? r.run.id : null,
+		drill_run_id: r.kind === "drill" ? r.run.id : null,
+	};
 }
 
 // ---------- exercises ----------

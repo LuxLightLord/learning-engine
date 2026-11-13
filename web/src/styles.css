@@ -273,3 +273,18 @@ button.mic.mic-stopping { color: var(--muted); }
 .mcq { position: relative; }
 .card-points { position: absolute; top: 8px; right: 12px; font-size: 0.8em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .card-points + .mcq-question, .card-points + .exercise-label { padding-right: 3.5em; }
+
+/* Drill mode: difficulty selector, item checkboxes, drill panel, drill bar */
+.segmented { display: inline-flex; }
+.segmented button { border-radius: 0; padding: 4px 10px; margin-left: -1px; }
+.segmented button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.segmented button:last-child { border-radius: 0 6px 6px 0; }
+.segmented button.on { background: var(--accent); color: #111; border-color: var(--accent); }
+.drill-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.drill-item { display: flex; align-items: baseline; gap: 6px; cursor: pointer; }
+.drill-item input { margin: 0; align-self: center; }
+.drill-topic { margin-top: 10px; }
+.drill-topic-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 2px; }
+.drill-topic-head .drill-all { margin-left: auto; cursor: pointer; white-space: nowrap; }
+.drill-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.drill-bar .drill-items { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

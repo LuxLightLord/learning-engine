@@ -7,6 +7,7 @@ import { JOB_TOOL_FACTORIES, JOB_TOOLS } from "../jobs/tools.ts";
 import { registerUpload } from "../uploads.ts";
 import { MASTERY_TOOL_FACTORIES, MASTERY_TOOLS } from "../mastery/tools.ts";
 import { TEACHING_TOOL_FACTORIES, TEACHING_TOOLS } from "../teaching/tools.ts";
+import { DRILL_TOOLS } from "../teaching/drill.ts";
 import { REVIEW_TOOL_FACTORIES, REVIEW_TOOLS } from "../graph/review.ts";
 import type { ExerciseAnswer, ExerciseCard, ExerciseResult, McqAnswer, McqCard, McqResult } from "../protocol.ts";
 
@@ -62,6 +63,7 @@ registerTools([
 	registerUpload,
 	...MASTERY_TOOLS,
 	...TEACHING_TOOLS,
+	...DRILL_TOOLS,
 	...REVIEW_TOOLS,
 ]);
 for (const [name, build] of [

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
 	ChatEvent,
 	ClientMessage,
+	DrillDifficulty,
 	ExerciseAnswer,
 	ExerciseAnswerType,
 	ExerciseResult,
@@ -124,7 +125,9 @@ function pausePoints(p: PauseInfo, now: number): number {
 
 const FALLBACK_AGENT = "Extractor";
 /** Role of a seeded start (mirrors the server). */
-const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher" };
+const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher", drill: "Driller" };
+/** The drill role: never remembered as the wanted agent (a new chat with it would have no items). */
+export const DRILL_AGENT = SEED_AGENT.drill;
 const AGENT_KEY = "engine.agent";
 /** Open saved chat (auto-resume after reconnect / reload). */
 const CHAT_KEY = "engine.chat";
@@ -161,6 +164,8 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 	switch (msg.type) {
 		case "started":
 			return msg.auto_prompt ? [...items, { role: "system", text: msg.auto_prompt }] : items;
+		case "auto_prompt":
+			return [...items, { role: "system", text: msg.text }];
 		case "text_delta":
 			return appendDelta(items, "text", msg.delta);
 		case "thinking_delta":
@@ -308,11 +313,14 @@ export function useEngine() {
 					setAgent({ agent: msg.agent, model: msg.model, thinking: msg.thinking, tools: msg.tools, uploads: msg.uploads });
 					if (msg.auto_prompt) setRunning(true);
 					if (msg.chat_id) rememberChat(msg.chat_id);
-					if (msg.resumed) {
-						// The picker / New chat follow the reopened chat's role.
+					if (msg.resumed && msg.agent !== DRILL_AGENT) {
+						// The picker / New chat follow the reopened chat's role (not the Driller: it needs a seeded start).
 						wantedAgent.current = msg.agent;
 						storeSet(AGENT_KEY, msg.agent);
 					}
+					break;
+				case "auto_prompt":
+					setRunning(true);
 					break;
 				case "history":
 					setItems(replayHistory(msg.events, msg.interrupted));
@@ -495,14 +503,25 @@ export function useEngine() {
 	const startSeeded = useCallback(
 		(seed: SessionSeed) => {
 			const name = SEED_AGENT[seed.kind];
-			wantedAgent.current = name;
-			storeSet(AGENT_KEY, name);
+			if (name !== DRILL_AGENT) {
+				wantedAgent.current = name;
+				storeSet(AGENT_KEY, name);
+			}
 			rememberChat(null);
 			setItems([]);
 			setRunning(false);
 			sendRaw({ type: "start", agent: name, seed });
 		},
 		[sendRaw, rememberChat],
+	);
+
+	/** Driller chats: "Nästa uppgift" at this level (skips an open follow-up question). */
+	const drillNext = useCallback(
+		(difficulty: DrillDifficulty) => {
+			setRunning(true);
+			sendRaw({ type: "drill_next", difficulty });
+		},
+		[sendRaw],
 	);
 
 	const jobsStart = useCallback(() => sendRaw({ type: "jobs_start" }), [sendRaw]);
@@ -541,6 +560,7 @@ export function useEngine() {
 		switchAgent,
 		openChat,
 		startSeeded,
+		drillNext,
 		graphVersion,
 		jobsStart,
 		jobsPause,

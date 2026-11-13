@@ -1,15 +1,18 @@
-import type { CourseGraphNode, LevelValue, SessionSeed } from "../../server/src/protocol.ts";
-import { fmtPoints, fmtWeeks, LEVEL_NAMES, MasteryBar, STATUS_SV } from "./CourseGraph.tsx";
+import { useEffect, useState } from "react";
+import type { CourseGraphNode, DrillDifficulty } from "../../server/src/protocol.ts";
+import { fmtPoints, fmtWeeks, MasteryBar, STATUS_SV } from "./CourseGraph.tsx";
+import { DifficultySelect, LevelDots, storedDifficulty } from "./DrillPicker.tsx";
 import { Markdown } from "./Markdown.tsx";
 
-const LEVEL_VALUE_SV: Record<LevelValue, string> = { yes: "ja (testad)", inferred: "härledd", no: "nej", untested: "ej testad" };
+/** Kinds of a calibrate/teach start. */
+export type TopicSeedKind = "calibrate" | "teach";
 const KIND_SV: Record<string, string> = { definition: "definition", theorem: "sats", method: "metod" };
 
 /**
  * Starta: resume an active teaching run; otherwise calibrate when there is no finished calibration
  * (this also resumes an unfinished one), else teach (D40).
  */
-export function startKind(n: CourseGraphNode): SessionSeed["kind"] {
+export function startKind(n: CourseGraphNode): TopicSeedKind {
 	if (n.teaching?.status === "active") return "teach";
 	return n.calibration ? "teach" : "calibrate";
 }
@@ -19,12 +22,26 @@ interface Props {
 	subject: string;
 	vault: string;
 	busy: boolean;
-	onStart: (kind: SessionSeed["kind"]) => void;
+	onStart: (kind: TopicSeedKind) => void;
+	/** Drilla: the checked items (item ids) at a level. */
+	onDrill: (items: string[], difficulty: DrillDifficulty) => void;
 	onUndone: () => void;
 	onClose: () => void;
 }
 
-export function NodePanel({ node: n, subject, vault, busy, onStart, onUndone, onClose }: Props) {
+export function NodePanel({ node: n, subject, vault, busy, onStart, onDrill, onUndone, onClose }: Props) {
+	// No item is checked when the panel opens or the node changes.
+	const [checked, setChecked] = useState<Set<string>>(() => new Set());
+	const [difficulty, setDifficulty] = useState<DrillDifficulty>(storedDifficulty);
+	useEffect(() => setChecked(new Set()), [n.id]);
+	const toggle = (id: string, on: boolean) =>
+		setChecked((cur) => {
+			const next = new Set(cur);
+			if (on) next.add(id);
+			else next.delete(id);
+			return next;
+		});
+	const picked = n.items.map((i) => i.id).filter((id) => checked.has(id));
 	const obsidian = n.notePath ? `obsidian://open?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(n.notePath.replace(/\.md$/, ""))}` : undefined;
 	const kind = startKind(n);
 	const meta = [fmtWeeks(n.weeks), n.parts ? `${fmtPoints(n.points)} (${n.parts} deluppg.)` : "", n.openDifficulties ? `⚠ ${n.openDifficulties} svårigheter` : ""].filter(Boolean);
@@ -70,14 +87,13 @@ export function NodePanel({ node: n, subject, vault, busy, onStart, onUndone, on
 			<ul className="node-items">
 				{n.items.map((it) => (
 					<li key={it.id}>
-						<span className="level-dots">
-							{it.levels.map((l, i) => (
-								<span key={i} className={`dot dot-${l}`} title={`${LEVEL_NAMES[i]}: ${LEVEL_VALUE_SV[l]}`} />
-							))}
-						</span>
-						<span>
-							{it.name} <span className="muted small">· {KIND_SV[it.kind] ?? it.kind}</span>
-						</span>
+						<label className="drill-item">
+							<input type="checkbox" checked={checked.has(it.id)} onChange={(ev) => toggle(it.id, ev.target.checked)} />
+							<LevelDots levels={it.levels} />
+							<span>
+								{it.name} <span className="muted small">· {KIND_SV[it.kind] ?? it.kind}</span>
+							</span>
+						</label>
 						{it.difficulties.length > 0 && (
 							<ul className="node-diffs">
 								{it.difficulties.map((d) => (
@@ -90,6 +106,12 @@ export function NodePanel({ node: n, subject, vault, busy, onStart, onUndone, on
 					</li>
 				))}
 			</ul>
+			<div className="drill-controls">
+				<DifficultySelect value={difficulty} onChange={setDifficulty} />
+				<button className="send" disabled={busy || picked.length === 0} onClick={() => onDrill(picked, difficulty)}>
+					Drilla
+				</button>
+			</div>
 
 			<details className="node-summary">
 				<summary>

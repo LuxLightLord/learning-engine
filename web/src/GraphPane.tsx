@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CourseGraph as Graph, SessionSeed } from "../../server/src/protocol.ts";
+import type { DrillDifficulty, CourseGraph as Graph, SessionSeed } from "../../server/src/protocol.ts";
 import { CourseGraph } from "./CourseGraph.tsx";
-import { NodePanel } from "./NodePanel.tsx";
+import { DrillPanel } from "./DrillPicker.tsx";
+import { NodePanel, type TopicSeedKind } from "./NodePanel.tsx";
 
 const SUBJECT_KEY = "engine.subject";
 const WIDTH_KEY = "engine.graphWidth";
@@ -30,10 +31,12 @@ interface Props {
 	/** A turn is running in the chat (starting asks for confirmation). */
 	running: boolean;
 	onStart: (seed: SessionSeed) => void;
+	/** Bumped to open the drill panel (agent picker → Driller); expands a collapsed pane. */
+	drillRequest: number;
 }
 
 /** Left pane: subject selector, course graph and the node side panel. Resizable and collapsible. */
-export function GraphPane({ version, connected, running, onStart }: Props) {
+export function GraphPane({ version, connected, running, onStart, drillRequest }: Props) {
 	const [subjects, setSubjects] = useState<{ code: string; name: string | null }[]>([]);
 	const [subject, setSubject] = useState<string | undefined>(stored(SUBJECT_KEY));
 	const [graph, setGraph] = useState<Graph | undefined>();
@@ -42,6 +45,8 @@ export function GraphPane({ version, connected, running, onStart }: Props) {
 	const [width, setWidth] = useState(() => Number(stored(WIDTH_KEY)) || Math.round(window.innerWidth * 0.45));
 	const [collapsed, setCollapsed] = useState(stored(COLLAPSED_KEY) === "1");
 	const [reload, setReload] = useState(0);
+	/** The drill panel replaces the node panel while open; selecting a node closes it. */
+	const [drillOpen, setDrillOpen] = useState(false);
 	const dragging = useRef(false);
 
 	useEffect(() => {
@@ -101,11 +106,34 @@ export function GraphPane({ version, connected, running, onStart }: Props) {
 		store(COLLAPSED_KEY, c ? "1" : "0");
 	};
 
+	// Agent picker → Driller: open the drill panel (expanding the pane if collapsed).
+	useEffect(() => {
+		if (drillRequest === 0) return;
+		setCollapsed(false);
+		store(COLLAPSED_KEY, "0");
+		setSelected(undefined);
+		setDrillOpen(true);
+	}, [drillRequest]);
+
+	const select = (id: string | undefined) => {
+		setSelected(id);
+		if (id) setDrillOpen(false);
+	};
+
 	const start = useCallback(
-		(kind: SessionSeed["kind"], topic: string) => {
+		(kind: TopicSeedKind, topic: string) => {
 			if (!subject) return;
 			if (running && !window.confirm("En tur pågår i chatten. Avbryta den och starta en ny chatt?")) return;
 			onStart({ kind, subject, topic });
+		},
+		[subject, running, onStart],
+	);
+
+	const drill = useCallback(
+		(items: string[], difficulty: DrillDifficulty) => {
+			if (!subject || items.length === 0) return;
+			if (running && !window.confirm("En tur pågår i chatten. Avbryta den och starta en ny chatt?")) return;
+			onStart({ kind: "drill", subject, items, difficulty });
 		},
 		[subject, running, onStart],
 	);
@@ -136,7 +164,7 @@ export function GraphPane({ version, connected, running, onStart }: Props) {
 		<>
 			<div className="graph-pane" style={{ width }}>
 				<div className="graph-head">
-					<select value={subject ?? ""} onChange={(ev) => (store(SUBJECT_KEY, ev.target.value), setSubject(ev.target.value), setSelected(undefined))}>
+					<select value={subject ?? ""} onChange={(ev) => (store(SUBJECT_KEY, ev.target.value), setSubject(ev.target.value), setSelected(undefined), setDrillOpen(false))}>
 						{!subject && <option value="">…</option>}
 						{subjects.map((s) => (
 							<option key={s.code} value={s.code}>
@@ -150,20 +178,33 @@ export function GraphPane({ version, connected, running, onStart }: Props) {
 							{graph.nodes.filter((n) => n.done).length}/{graph.nodes.length} klara
 						</span>
 					)}
+					<button
+						disabled={!graph}
+						onClick={() => {
+							setSelected(undefined);
+							setDrillOpen(true);
+						}}
+					>
+						Drilla
+					</button>
 					<button className="icon" onClick={() => toggle(true)} title="Dölj kursgrafen">
 						«
 					</button>
 				</div>
 				{error && <div className="graph-error">⚠ {error}</div>}
 				<div className="graph-body">
-					{graph && <CourseGraph graph={graph} selected={selected} onSelect={setSelected} />}
-					{graph && node && (
+					{graph && <CourseGraph graph={graph} selected={selected} onSelect={select} />}
+					{graph && drillOpen && (
+						<DrillPanel key={graph.subject} subject={graph.subject} nodes={graph.nodes} busy={!connected} onStart={drill} onClose={() => setDrillOpen(false)} />
+					)}
+					{graph && node && !drillOpen && (
 						<NodePanel
 							node={node}
 							subject={graph.subject}
 							vault={graph.vault}
 							busy={!connected}
 							onStart={(kind) => start(kind, node.name)}
+							onDrill={drill}
 							onUndone={() => void markUndone(node.id)}
 							onClose={() => setSelected(undefined)}
 						/>

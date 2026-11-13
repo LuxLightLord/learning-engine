@@ -19,8 +19,12 @@ import {
 	addTeachingNote,
 	type AnswerPartKey,
 	type AttemptPart,
+	cardDifficulty,
+	DIFFICULTY_SV,
+	DIFFICULTY_SV_VALUES,
 	type Exercise,
 	getActiveTeachingRun,
+	getAnyActiveRun,
 	getExerciseAttempt,
 	latestFinishedCalibration,
 	normalizePlan,
@@ -363,8 +367,11 @@ function buildAskExercise(ctx: ToolContext) {
 		description:
 			'Show an exercise card and wait for the answer. The card has the problem, 1–6 answer parts (answers), each with its own type and key and a calculator-style field with a live preview, and "Vet inte". Each part is checked separately by SymPy against its answer_spec; a label is required for every part when there are 2+ parts; a part left empty counts as "vet inte" for that part. The result (Rätt / Delvis rätt / Fel), the answers, each part\'s key and (on "Visa lösning") your solution are shown on the card. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns right/wrong per part, and needs_judgement with an attempt id for the parts SymPy can\'t decide (always for type text): then judge them with judge_exercise. The exercise and attempt are stored. The card shows the points.',
 		parameters: Type.Object({
-			run_id: Type.String({ description: "The teaching run" }),
+			run_id: Type.String({ description: "The teaching or drill run" }),
 			item: Type.String({ description: "Item id or name the exercise practises" }),
+			difficulty: Type.Optional(
+				stringEnum(DIFFICULTY_SV_VALUES, { description: "Drill runs only (required there): the card's level Lätt / Medium / Svår / Tenta" }),
+			),
 			problem: Type.String({ description: "Swedish, Markdown + LaTeX; say what form the answer should have" }),
 			answers: Type.Array(
 				Type.Object({
@@ -381,11 +388,17 @@ function buildAskExercise(ctx: ToolContext) {
 					description: "What this exercise would be worth on the course exam; required unless exam_problem_id is a part with stored points (then those are used)",
 				}),
 			),
-			exam_problem_id: Type.Optional(Type.String({ description: "The exam part (from get_item_exam_parts) when this IS a real exam part" })),
+			exam_problem_id: Type.Optional(
+				Type.String({ description: "The exam part (from get_item_exam_parts) when this IS a real exam part; not allowed in drill runs" }),
+			),
 		}),
 		async execute(toolCallId, p, signal) {
 			if (!ctx.ui) throw new ToolError("ask_exercise needs the web chat (no UI in this session).");
-			const run = await getActiveTeachingRun(p.run_id);
+			const run = await getAnyActiveRun(p.run_id);
+			if (run.kind === "calibration") throw new ToolError("ask_exercise is not available in calibration runs (use a teaching or drill run).");
+			const difficulty = cardDifficulty(run, p.difficulty);
+			if (run.kind === "drill" && p.exam_problem_id) throw new ToolError("Drills never use real exam parts: write a new exercise (modelled on the exam parts) and leave out exam_problem_id.");
+			const runCols = run.kind === "drill" ? { drill_run_id: run.run.id } : { teaching_run_id: run.run.id };
 			const item = await resolveItem(p.item);
 			if (!p.problem.trim()) throw new ToolError("The problem must not be empty.");
 			if (!p.solution.trim()) throw new ToolError("The solution must not be empty.");
@@ -440,7 +453,8 @@ function buildAskExercise(ctx: ToolContext) {
 					.from("exercises")
 					.insert({
 						item_id: item.id,
-						teaching_run_id: run.id,
+						...runCols,
+						...(difficulty ? { difficulty } : {}),
 						exam_problem_id: examProblemId,
 						problem: p.problem,
 						answer_parts: keys,
@@ -492,7 +506,7 @@ function buildAskExercise(ctx: ToolContext) {
 						.from("exercise_attempts")
 						.insert({
 							exercise_id: exercise.id,
-							teaching_run_id: run.id,
+							...runCols,
 							answer: summary.answer,
 							confidence: null,
 							correct: summary.correct,
@@ -514,7 +528,7 @@ function buildAskExercise(ctx: ToolContext) {
 				ctx.ui.showExerciseResult(toolCallId, cardResult(base, parts));
 			}
 
-			const head = `Attempt [${attemptId}] · exercise [${exercise.id}] · ${item.name}: `;
+			const head = `Attempt [${attemptId}] · exercise [${exercise.id}] · ${item.name}${difficulty ? ` · ${DIFFICULTY_SV[difficulty]}` : ""}: `;
 			const thoughtsText = thoughts ? `thoughts: "${clip(thoughts, 4000)}"` : "no thoughts";
 			if (parts === null) return ok(`${head}VET INTE (the user doesn't know) · ${thoughtsText}.${COMMENT_REMINDER}`);
 			const keyText = (i: number) => {

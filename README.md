@@ -53,6 +53,9 @@ public policies.
   for the pause reminder.
 - `0009_exercise_parts.sql`: exercise cards with 1+ answer parts (`exercises.answer_parts` replaces
   `answer_spec` / `answer_display`; `exercise_attempts.parts` holds the per-part answers and results).
+- `0010_drill.sql`: drill mode: `drill_runs` (items, start level, time) and `drill_run_id` links on
+  exercises, exercise/quiz attempts, mastery and difficulties, plus the level per card
+  (`exercises.difficulty`, `quiz_attempts.difficulty`).
 
 ## What happens on start
 
@@ -191,6 +194,31 @@ you see underlines and pick a fix yourself.
 - **Privacy:** everything runs locally. Nothing leaves the machine; it's free and has no rate limits.
   Swedish grammar coverage in LanguageTool is modest; spelling is the strong part.
 
+## Drill (Driller)
+
+Drill the items you choose at a level you choose (design: `Plans/drill-mode.md` in the vault). Needs
+migration `0010_drill.sql`.
+
+- **Start a drill** (three ways): in a node's side panel, check one or more items, pick the level and press
+  **Drilla**; or press **Drilla** in the graph header to open the drill panel (all the course's items by
+  topic, start layer first, with "markera alla" per topic and level dots), pick items from any topics and
+  press **Starta drill**; or pick **Driller** in the agent picker, which opens that panel (and expands
+  the graph) without starting a chat. The server sends the first prompt ("Drilla … · nivå: Medium").
+- **Levels:** **Lätt** (one or two steps, simple numbers), **Medium** (a standard textbook exercise),
+  **Svår** (several steps or a non-routine twist, may combine prerequisites), **Tenta** (exam level,
+  modelled on the item's past exam parts). The selector remembers the last level (`engine.drillDifficulty`,
+  Medium the first time).
+- **Cards:** mostly exercise cards, MCQ cards for conceptual checks. Every card is newly generated; real
+  exam parts are never asked in a drill (only used as models). After a small mistake the Driller asks one
+  short follow-up question; after a clear miss it explains the key idea briefly.
+- **Drill bar** (above the composer in a Driller chat): the level selector and **Nästa uppgift** (whenever
+  the agent is idle; it skips an open follow-up question). A level change applies from the next card. The
+  items stay fixed: start a new drill to change them.
+- The Driller sets mastery and difficulties like the Teacher; attempts count for the pause reminder. A drill
+  run (`drill_runs`) has no summary; a new drill always starts a new run. A saved drill chat can be
+  reopened (Chattar / reload) and continued with Nästa uppgift. The picker never remembers Driller as the
+  agent for **New chat**.
+
 ## Pauspåminnelse
 
 A break reminder (from Lin_Alg): after enough points in the last hour, take a short pause and drink water.
@@ -255,7 +283,8 @@ server/   Node + TypeScript (Express + ws, pi SDK)
   src/graph/             subjects, knowledge graph, documents, exams (store + tools)
   src/jobs/              job runner, queue_import / job_status / finish_job
   src/mastery/           calibration runs, ask_mcq, set_mastery (+ inference), difficulties, topic scope
-  src/teaching/          teaching runs/notes/progress, exercise cards (ask_exercise, judge_exercise)
+  src/teaching/          teaching runs/notes/progress, exercise cards (ask_exercise, judge_exercise),
+                         drill runs (drill.ts: start_drill)
   src/graph/course.ts    course graph (nodes, derived edges, cycle-breaking, status) for /api/course-graph
   src/graph/review.ts    analyze_graph, queue_graph_review, list_exams, set_exam_reserved
   src/sympy/checker.ts   client for the SymPy helper (lazy long-lived Python process)

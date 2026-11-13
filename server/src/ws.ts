@@ -2,7 +2,9 @@ import type { Server } from "node:http";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createSessionForAgent } from "./agentSession.ts";
-import type { ChatEvent, ClientMessage, ExerciseAnswer, ExerciseCard, McqAnswer, McqCard, ServerMessage, SessionSeed } from "./protocol.ts";
+import type { ChatEvent, ClientMessage, DrillDifficulty, ExerciseAnswer, ExerciseCard, McqAnswer, McqCard, ServerMessage, SessionSeed } from "./protocol.ts";
+import { loadGraph } from "./graph/store.ts";
+import { DIFFICULTY_SV, DRILL_DIFFICULTIES } from "./teaching/store.ts";
 import * as chats from "./chats/store.ts";
 import { onGraphChanged } from "./events.ts";
 import { getPauseState, onPauseChanged, setThreshold, takePause } from "./pause.ts";
@@ -15,9 +17,34 @@ import { attachStt } from "./stt.ts";
 
 /** Role that receives final import reports in its open chats. */
 const REPORT_AGENT = "Extractor";
-/** Roles of a seeded start (course graph: Starta / Kalibrera om / Undervisa / Fortsätt med Teachern). */
-const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher" };
-const seedPrompt = (s: SessionSeed) => `${s.kind === "calibrate" ? "Kalibrera" : "Undervisa"} ${s.topic} (${s.subject})`;
+/** Roles of a seeded start (course graph: Starta / Kalibrera om / Undervisa / Fortsätt med Teachern / Drilla). */
+const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher", drill: "Driller" };
+
+const validDifficulty = (d: unknown): d is DrillDifficulty => typeof d === "string" && (DRILL_DIFFICULTIES as string[]).includes(d);
+
+/**
+ * The first prompt of a seeded start, and the saved chat's title. Drill: "Drilla <name> [id], … (<subject>) · nivå: <level>"
+ * (the ids let the Driller pass them to start_drill; the title leaves them out).
+ */
+async function seedPrompt(s: SessionSeed): Promise<{ prompt: string; title: string }> {
+	if (s.kind !== "drill") {
+		const prompt = `${s.kind === "calibrate" ? "Kalibrera" : "Undervisa"} ${s.topic} (${s.subject})`;
+		return { prompt, title: prompt };
+	}
+	if (!Array.isArray(s.items) || s.items.length === 0 || !s.items.every((x) => typeof x === "string")) throw new Error("Drill: pick at least one item.");
+	if (!validDifficulty(s.difficulty)) throw new Error(`Drill: unknown difficulty "${String(s.difficulty)}".`);
+	const { items } = await loadGraph();
+	const names = s.items.map((id) => {
+		const it = items.find((x) => x.id === id);
+		if (!it) throw new Error(`Drill: unknown item ${id}.`);
+		return it.name;
+	});
+	const level = `(${s.subject}) · nivå: ${DIFFICULTY_SV[s.difficulty]}`;
+	return {
+		prompt: `Drilla ${names.map((n, i) => `${n} [${s.items[i]}]`).join(", ")} ${level}`,
+		title: `Drilla ${names.join(", ")} ${level}`,
+	};
+}
 
 /** Server messages that belong to the chat and are saved in its transcript. */
 const LOGGED: ReadonlySet<ServerMessage["type"]> = new Set<ServerMessage["type"]>([
@@ -33,6 +60,7 @@ const LOGGED: ReadonlySet<ServerMessage["type"]> = new Set<ServerMessage["type"]
 	"exercise",
 	"exercise_result",
 	"context_reset",
+	"auto_prompt",
 ]);
 
 /** The connection that has each saved chat open (a newer tab takes over). */
@@ -43,7 +71,7 @@ function isInterrupted(events: ChatEvent[]): boolean {
 	let lastPrompt = -1;
 	let lastDone = -1;
 	events.forEach((ev, i) => {
-		if (ev.kind === "user" || (ev.kind === "server" && ev.msg.type === "started" && ev.msg.auto_prompt)) lastPrompt = i;
+		if (ev.kind === "user" || (ev.kind === "server" && ((ev.msg.type === "started" && ev.msg.auto_prompt) || ev.msg.type === "auto_prompt"))) lastPrompt = i;
 		else if (ev.kind === "server" && ev.msg.type === "done") lastDone = i;
 	});
 	return lastPrompt > lastDone;
@@ -264,7 +292,13 @@ class Connection {
 		try {
 			switch (msg.type) {
 				case "start":
-					await this.start(msg.seed ? SEED_AGENT[msg.seed.kind] : msg.agent, msg.seed ? seedPrompt(msg.seed) : undefined);
+					if (msg.seed) {
+						const { prompt, title } = await seedPrompt(msg.seed);
+						await this.start(SEED_AGENT[msg.seed.kind], prompt, { title });
+					} else await this.start(msg.agent);
+					break;
+				case "drill_next":
+					this.drillNext(msg.difficulty);
 					break;
 				case "resume":
 					await this.resume(msg.chat, msg.agent);
@@ -325,7 +359,7 @@ class Connection {
 				this.send({ type: "error", message: (err as Error).message ?? String(err) });
 			}
 			// Let the UI leave the "running" state if the prompt never started a run.
-			if (msg.type === "prompt" && !this.session?.isStreaming) this.send({ type: "done", aborted: false });
+			if ((msg.type === "prompt" || msg.type === "drill_next") && !this.session?.isStreaming) this.send({ type: "done", aborted: false });
 		}
 	}
 
@@ -334,7 +368,7 @@ class Connection {
 	 * fresh session) the server sends that first prompt itself. keepChat: the Teacher fresh-session
 	 * handoff continues the same saved chat in a new pi session.
 	 */
-	private async start(agentName: string, autoPrompt?: string, opts: { keepChat?: boolean } = {}): Promise<void> {
+	private async start(agentName: string, autoPrompt?: string, opts: { keepChat?: boolean; title?: string } = {}): Promise<void> {
 		if (!opts.keepChat) this.detachChat();
 		this.disposeSession();
 		const def = loadAgent(agentName);
@@ -344,7 +378,7 @@ class Connection {
 			const file = session.sessionManager.getSessionFile();
 			if (file) chats.addSession(this.chatId, file);
 		}
-		if (autoPrompt) this.ensureChat(autoPrompt);
+		if (autoPrompt) this.ensureChat(opts.title ?? autoPrompt);
 		this.send({
 			type: "started",
 			agent: def.name,
@@ -427,6 +461,21 @@ class Connection {
 		await this.run(text, images);
 	}
 
+	/** Driller chats: "Nästa uppgift" (also skips an open follow-up question). The server composes the prompt. */
+	private drillNext(difficulty: DrillDifficulty): void {
+		if (!this.session || this.agentName !== SEED_AGENT.drill) throw new Error("Nästa uppgift only works in a Driller chat.");
+		if (this.session.isStreaming) throw new Error("The agent is still answering. Stop it or wait.");
+		if (!validDifficulty(difficulty)) throw new Error(`Unknown difficulty "${String(difficulty)}".`);
+		const text = `Nästa uppgift · nivå: ${DIFFICULTY_SV[difficulty]}`;
+		this.ensureChat(text);
+		this.send({ type: "auto_prompt", text });
+		// Not awaited: card answers must keep flowing while the turn runs.
+		void this.run(text, []).catch((err) => {
+			this.send({ type: "error", message: (err as Error).message ?? String(err) });
+			this.send({ type: "done", aborted: false });
+		});
+	}
+
 	/**
 	 * One turn. If complete_item asked for a fresh session during it (and the user didn't press Stop),
 	 * the chat continues in a new Teacher session seeded with the run (plan D3).
@@ -444,7 +493,8 @@ class Connection {
 		this.freshSession = undefined;
 		if (!fresh || this.session !== session || this.lastAborted) return;
 		this.send({ type: "context_reset", label: fresh.label });
-		await this.start(SEED_AGENT.teach, seedPrompt({ kind: "teach", subject: fresh.subject, topic: fresh.topic }), { keepChat: true });
+		const { prompt } = await seedPrompt({ kind: "teach", subject: fresh.subject, topic: fresh.topic });
+		await this.start(SEED_AGENT.teach, prompt, { keepChat: true });
 	}
 }
 
