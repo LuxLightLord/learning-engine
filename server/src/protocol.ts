@@ -11,12 +11,20 @@ export type DrillDifficulty = "easy" | "medium" | "hard" | "exam";
 
 /**
  * Seeded start from the course graph: the server picks the role and sends the first prompt itself.
- * calibrate → Quizzer ("Kalibrera …"), teach → Teacher ("Undervisa …"), drill → Driller ("Drilla …").
+ * calibrate → Quizzer ("Kalibrera …"), teach → Teacher ("Undervisa …"), drill → Driller ("Drilla …"),
+ * tenta → Grader ("Tenta: …", the Teacher's tenta check), mock → Grader ("Provtenta [<run id>]").
  */
 export type SessionSeed =
 	| { kind: "calibrate" | "teach"; subject: string; topic: string }
 	/** items: item ids. teaching_run_id: started from the Teacher's item-done box (the drill run is linked to it). */
-	| { kind: "drill"; subject: string; items: string[]; difficulty: DrillDifficulty; teaching_run_id?: string };
+	| { kind: "drill"; subject: string; items: string[]; difficulty: DrillDifficulty; teaching_run_id?: string }
+	/** Till tentan: the Grader's tenta check after the topic's last item (Plans/grader.md §2.1). */
+	| { kind: "tenta"; subject: string; topic: string; teaching_run_id: string }
+	/** Provtenta: a mock exam run created by POST /api/mock (Plans/grader.md §2.2). */
+	| { kind: "mock"; grading_run_id: string };
+
+/** What a phone upload token (QR) feeds: the composer, one problem of a tenta card, or a mock (the phone page picks the problem). */
+export type PhoneTarget = { kind: "composer" } | { kind: "card"; id: string; problem: number } | { kind: "mock"; run_id: string };
 
 export type ClientMessage =
 	| { type: "start"; agent: string; seed?: SessionSeed }
@@ -25,6 +33,12 @@ export type ClientMessage =
 	 * the seed's role with its first prompt. Drilla (kind drill), Nästa item / Tillbaka till Teachern (kind teach). Only when idle.
 	 */
 	| { type: "switch"; seed: SessionSeed }
+	/** Answer to an open tenta card (ask_written): per problem the photos, or null = "Vet inte". */
+	| ({ type: "written_answer"; id: string } & WrittenAnswer)
+	/** Provtenta "Lämna in": the photos per problem (exam problem number). */
+	| { type: "mock_submit"; run_id: string; problems: { number: number; images: ImageAttachment[] }[] }
+	/** QR for the phone upload page (answered with phone_token). */
+	| { type: "phone_token_request"; target: PhoneTarget }
 	/** Reopen a saved chat; agent = fallback role for a new chat if the saved chat no longer exists. */
 	| { type: "resume"; chat: string; agent: string }
 	/**
@@ -115,6 +129,123 @@ export interface ExerciseResult {
 	item: string;
 }
 
+// ---------- Grader (Plans/grader.md) ----------
+
+/** One problem on a tenta card or a mock card. */
+export interface WrittenProblem {
+	/** Real exam problem: exam id + number; null for a generated problem. */
+	exam_id: string | null;
+	number: number | null;
+	/** e.g. "Tenta 2017-04-11 · uppgift 3" or "Genererad uppgift". */
+	label: string;
+	stem: string | null;
+	parts: { part: string | null; points: number | null; text: string; text_original: string | null }[];
+	points: number;
+	generated: boolean;
+	/** Figure page of the exam document (GET /api/exam-page), when the problem has a figure. */
+	figure: { exam_id: string; page: number } | null;
+}
+
+/** Tenta card (ask_written): the server waits for written_answer. */
+export interface WrittenCard {
+	id: string;
+	run_id: string;
+	problems: WrittenProblem[];
+}
+
+export interface WrittenAnswer {
+	/** Per problem (card order): the photos, or null = "Vet inte". */
+	problems: { images: ImageAttachment[] | null }[];
+}
+
+/** grade_problem details: the result card. */
+export interface GradingResultData {
+	graded_id: string;
+	run_id: string;
+	kind: "tenta_check" | "mock" | "free";
+	title: string;
+	points: number;
+	max_points: number;
+	parts: { part: string | null; points: number; max_points: number; comment: string }[];
+	feedback: string | null;
+	unclear: string[];
+	/** null = nothing handed in ("Vet inte"). */
+	transcription: string | null;
+	/** Official solution (real problems) or the generated key; null when there is none. */
+	solution: string | null;
+	generated: boolean;
+	items: string[];
+	regraded: boolean;
+}
+
+/** finish_grading details: the grading summary box. */
+export interface GradingSummaryData {
+	run_id: string;
+	kind: "tenta_check" | "mock" | "free";
+	subject: string;
+	/** tenta_check: the topic (Tillbaka till Teachern). */
+	topic: string | null;
+	score: number;
+	max_points: number;
+	grade_estimate: string | null;
+	/** mock: time used and the allowed time (seconds). */
+	elapsed_s: number | null;
+	duration_s: number | null;
+}
+
+/** show_mock details: the mock card (live state from GET /api/mock/:id). */
+export interface MockCardData {
+	run_id: string;
+	subject: string;
+	exam_label: string;
+	aids: string | null;
+	problems: WrittenProblem[];
+}
+
+/** GET /api/mock/:id: the mock's live state. now = server time (clock skew). */
+export interface MockState {
+	id: string;
+	status: "active" | "writing" | "submitted" | "finished";
+	duration_s: number;
+	elapsed_s: number;
+	timer_started_at: string | null;
+	writing_ended_at: string | null;
+	now: string;
+}
+
+/** GET /api/mock?subject=: the Provtenta panel. */
+export interface MockPanelData {
+	subject: string;
+	/** Exam length from exam_info.format ("N timmar"); null = couldn't parse it (the panel asks). */
+	exam_length_s: number | null;
+	exams: {
+		id: string;
+		label: string;
+		date: string | null;
+		total_points: number;
+		problems: {
+			number: number;
+			points: number;
+			items: string[];
+			/** No tagged item of the course: "ingår ej?" (unchecked by default). */
+			outside: boolean;
+			/** Earlier mock gradings of this problem. */
+			done: { points: number; max_points: number; date: string }[];
+		}[];
+	}[];
+	mocks: {
+		id: string;
+		exam_label: string;
+		status: "active" | "writing" | "submitted" | "finished";
+		problem_numbers: number[] | null;
+		started_at: string;
+		finished_at: string | null;
+		score: number | null;
+		max_points: number | null;
+		grade_estimate: string | null;
+	}[];
+}
+
 // ---------- speech-to-text (WebSocket /ws/stt, one socket = one recording) ----------
 
 /** Browser → server: binary audio chunks (WebM/Opus), plus this text message to finish. */
@@ -193,7 +324,8 @@ export type ChatEvent =
 	| { kind: "server"; msg: ServerMessage }
 	| { kind: "user"; text: string; images: ImageAttachment[]; files: string[] }
 	| { kind: "mcq_answer"; id: string; answer: McqAnswer }
-	| { kind: "exercise_answer"; id: string; answer: ExerciseAnswer };
+	| { kind: "exercise_answer"; id: string; answer: ExerciseAnswer }
+	| { kind: "written_answer"; id: string; answer: WrittenAnswer };
 
 /** GET /api/chats entry. */
 export interface ChatSummary {
@@ -242,6 +374,12 @@ export type ServerMessage =
 	/** Teacher exercise card: the server waits for exercise_answer. */
 	| ({ type: "exercise" } & ExerciseCard)
 	| ({ type: "exercise_result"; id: string } & ExerciseResult)
+	/** Tenta card (Grader): the server waits for written_answer. */
+	| ({ type: "written" } & WrittenCard)
+	/** QR for the phone upload page; url/qr_svg null with error when there is no LAN address. */
+	| { type: "phone_token"; target: PhoneTarget; url: string | null; qr_svg: string | null; error?: string }
+	/** Photos sent from the phone page (downscaled), for the token's target. */
+	| { type: "phone_upload"; target: PhoneTarget; problem?: number; images: ImageAttachment[] }
 	/** Answer preview: LaTeX (null for type text) or a parse error. */
 	| { type: "preview"; id: string; latex: string | null; error?: string }
 	/** The chat continues in a fresh session (switch: next item, drill, back to the Teacher); earlier messages are no longer in context. */

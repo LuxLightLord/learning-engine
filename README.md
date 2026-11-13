@@ -69,6 +69,10 @@ Applied files are recorded in `public.schema_migrations`.
 - `0010_drill.sql`: drill mode: `drill_runs` (items, start level, time) and `drill_run_id` links on
   exercises, exercise/quiz attempts, mastery and difficulties, plus the level per card
   (`exercises.difficulty`, `quiz_attempts.difficulty`).
+- `0011_teaching_drill.sql`: `drill_runs.teaching_run_id` (a drill started from the Teacher's item-done box).
+- `0012_grader.sql`: the Grader: `grading_runs` (tenta check / mock / free; mock timer and phase) and
+  `graded_problems` (transcription, points per part, feedback, unclear readings), plus `grading_run_id`
+  links on mastery and difficulties.
 
 ## What happens on start
 
@@ -145,8 +149,8 @@ Started from the graph (or pick **Teacher** and write "Undervisa Taylorutvecklin
 per teaching run: it proposes a lesson plan for you to approve, then teaches item by item from the
 items' sources (`Plans/teaching-flow.md`): an explanation first (it waits for your questions), then MCQ cards
 (no confidence slider) and stepwise **exercise cards**, and an item-done box with a drill recommendation.
-The topic ends with a tenta check on 1–2 real, unseen exam problems (`get_topic_exam_problems`) that
-marks the node done. The Teacher prompt includes a one-shot example (`examples: [_TeacherExample]`).
+The topic ends with a tenta check graded by the Grader (**Till tentan**, see below); back in the Teacher
+(**Tillbaka till Teachern**) it marks the node done or reopens weak items. The Teacher prompt includes a one-shot example (`examples: [_TeacherExample]`).
 
 - **Exercise card**: the problem, a calculator-style answer field (`x^2/2 + sqrt(x)`, `e^(2x)`,
   `ln x`, `pi`, `oo`, `C1`, …; write `sin(x)cos(x)` with parentheses) with a live rendered
@@ -238,6 +242,42 @@ migration `0010_drill.sql`.
   reopened (Chattar / reload) and continued with Nästa uppgift. The picker never remembers Driller as the
   agent for **New chat**.
 
+## Grader (tentakontroll, provtenta, fri rättning)
+
+Grades handwritten work from photos like a strict examiner (design: `Plans/grader.md` in the vault;
+migration `0012_grader.sql`). Opus, thinking high.
+
+- **Tentakontroll:** after the topic's last item, **Till tentan** (item-done box, or the box shown when a
+  finished run is resumed) switches the same chat to the Grader. It picks 1–2 unseen, non-reserved exam
+  problems (or generates one, marked as generated) and shows a **tenta card**: solve on paper, add photos
+  per problem (Välj bilder, drag-drop, paste after clicking the area, or 📱 QR) or tick **Vet inte**, then
+  **Lämna in**. Each problem gets a **result card** (points per part, comments, feedback, unclear readings,
+  Visa transkription / Visa lösning). The summary box has **Tillbaka till Teachern**: `start_teaching`
+  shows the graded check and the Teacher decides done or reopen.
+- **Provtenta:** **Provtenta** in the graph header opens the panel: the course's reserved exams (problems
+  with points, tagged items, "ingår ej?" when no item of the course is tagged, earlier mock results),
+  **Hela tentan** or a subset, and the time (exam length from the course's exam format, scaled to the
+  chosen points). **Starta** opens a Grader chat with the **mock card**: Start/Paus (the problems are only
+  shown while the timer runs; red counter in overtime), **Avsluta skrivningen** → photos per problem (one
+  QR, the phone page picks the problem) → **Lämna in** → graded problem by problem, then a total and a
+  grade estimate. The timer and phase are stored in Supabase: **Fortsätt** in the panel resumes on either
+  machine (photos not yet handed in stay in the browser, so upload them again after a switch).
+- **Free chat:** pick **Grader**, attach photos (📎, paste, drop, 📱) and say what it is (a problem, a proof
+  of sats X, the course). It tags the items and grades; proofs are graded against the course's proof.
+- **Objections:** say in the chat that something was misread or misgraded: a regrade overwrites the stored
+  grading and the old card collapses to "omrättad nedan".
+- Stored: the transcription and the grading (`graded_problems`), never the photos (they stay only in the
+  local saved chat). The Grader sets mastery and difficulties. Tenta checks and free gradings count for the
+  pause reminder (max points); mocks don't.
+- **📱 Phone upload (QR):** a separate small listener on the LAN (`PHONE_PORT`, default 5175, all
+  interfaces) serves **only** the upload page `/p/<token>`; the main app stays on 127.0.0.1. Tokens are
+  random, single-target and expire on submit/send, on a chat change or after 30 min (then 404). Photos are
+  downscaled (≤ 1568 px, JPEG) and pushed to the browser; nothing is written to disk. The phone must be on
+  the same wifi. **Windows firewall:** on the first start Windows asks whether Node may accept
+  connections: allow it on **private networks** (if you missed it: Windows Security → Firewall → Allow an
+  app, or add an inbound rule for TCP 5175 on private networks). No LAN address → the QR shows "Inget
+  lokalt nätverk".
+
 ## Pauspåminnelse
 
 A break reminder (from Lin_Alg): after enough points in the last hour, take a short pause and drink water.
@@ -304,6 +344,8 @@ server/   Node + TypeScript (Express + ws, pi SDK)
   src/mastery/           calibration runs, ask_mcq, set_mastery (+ inference), difficulties, topic scope
   src/teaching/          teaching runs/notes/progress, exercise cards (ask_exercise, judge_exercise),
                          drill runs (drill.ts: start_drill)
+  src/grading/           Grader: grading runs, graded problems, mock timer/panel (store) + tools
+  src/phone.ts           LAN phone upload listener (QR tokens)
   src/graph/course.ts    course graph (nodes, derived edges, cycle-breaking, status) for /api/course-graph
   src/graph/review.ts    analyze_graph, queue_graph_review, list_exams, set_exam_reserved
   src/sympy/checker.ts   client for the SymPy helper (lazy long-lived Python process)

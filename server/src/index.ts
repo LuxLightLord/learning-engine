@@ -12,6 +12,12 @@ import { getSubject, listSubjects, resolveTopic } from "./graph/store.ts";
 import { setTopicDone } from "./teaching/store.ts";
 import { getSyncStatus, startVaultSync, stopVaultSync } from "./vault/sync.ts";
 import * as spellcheck from "./spellcheck.ts";
+import { createMock, getExam, getMockRun, mockPanel, mockState, mockTimer } from "./grading/store.ts";
+import { getDocument } from "./graph/store.ts";
+import { vaultAbs } from "./documents/material.ts";
+import { pdfPageCount, renderPdfPage } from "./documents/pdf.ts";
+import { startPhoneListener } from "./phone.ts";
+import { ToolError } from "./tools/util.ts";
 
 const SPELLCHECK_MAX_CHARS = 20_000;
 
@@ -81,6 +87,60 @@ app.post("/api/topic-progress", express.json(), async (req, res) => {
 	}
 });
 
+// Grader (Plans/grader.md): Provtenta panel, mock creation, mock timer, exam figure pages.
+const errStatus = (err: unknown) => (err instanceof ToolError ? 400 : 500);
+app.get("/api/mock", async (req, res) => {
+	try {
+		const subject = String(req.query.subject ?? "").trim();
+		if (!subject) return void res.status(400).json({ error: "subject is required" });
+		res.json(await mockPanel(subject));
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.post("/api/mock", express.json(), async (req, res) => {
+	try {
+		const b = (req.body ?? {}) as { subject?: unknown; exam_id?: unknown; problem_numbers?: unknown; exam_length_s?: unknown };
+		const numbers = b.problem_numbers === null ? null : Array.isArray(b.problem_numbers) && b.problem_numbers.every((n) => Number.isInteger(n)) ? (b.problem_numbers as number[]) : undefined;
+		if (typeof b.subject !== "string" || typeof b.exam_id !== "string" || numbers === undefined || typeof b.exam_length_s !== "number") {
+			return void res.status(400).json({ error: "Expected {subject, exam_id, problem_numbers: number[] | null, exam_length_s}" });
+		}
+		const run = await createMock({ subject: b.subject, exam_id: b.exam_id, problem_numbers: numbers, exam_length_s: b.exam_length_s });
+		res.json({ id: run.id });
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.get("/api/mock/:id", async (req, res) => {
+	try {
+		res.json(mockState(await getMockRun(req.params.id)));
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.post("/api/mock/:id/timer", express.json(), async (req, res) => {
+	try {
+		const action = (req.body as { action?: unknown } | undefined)?.action;
+		if (action !== "start" && action !== "pause" && action !== "end") return void res.status(400).json({ error: "Expected {action: start | pause | end}" });
+		res.json(await mockTimer(req.params.id, action));
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.get("/api/exam-page", async (req, res) => {
+	try {
+		const exam = await getExam(String(req.query.exam_id ?? ""));
+		const page = Number(req.query.page);
+		const doc = await getDocument(exam.document_id);
+		if (!doc.material_path || !/\.pdf$/i.test(doc.material_path)) return void res.status(404).json({ error: "The exam has no PDF." });
+		const abs = vaultAbs(doc.material_path);
+		if (!Number.isInteger(page) || page < 1 || page > pdfPageCount(abs)) return void res.status(400).json({ error: "Invalid page." });
+		res.type("png").set("Cache-Control", "max-age=3600").send(renderPdfPage(abs, page));
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+
 // Swedish spellcheck via local LanguageTool (Thoughtbox + chat box).
 app.get("/api/spellcheck/status", async (_req, res) => {
 	res.json({ available: await spellcheck.isAvailable() });
@@ -110,6 +170,8 @@ void spellcheck.ensureLanguageTool();
 await startVaultSync();
 buildNoteIndex();
 await jobRunner.init();
+
+startPhoneListener();
 
 server.listen(config.port, "127.0.0.1", () => {
 	console.log(`[engine] server on http://127.0.0.1:${config.port} (vault: ${config.vaultPath})`);

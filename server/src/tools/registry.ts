@@ -9,7 +9,8 @@ import { MASTERY_TOOL_FACTORIES, MASTERY_TOOLS } from "../mastery/tools.ts";
 import { TEACHING_TOOL_FACTORIES, TEACHING_TOOLS } from "../teaching/tools.ts";
 import { DRILL_TOOLS } from "../teaching/drill.ts";
 import { REVIEW_TOOL_FACTORIES, REVIEW_TOOLS } from "../graph/review.ts";
-import type { ExerciseAnswer, ExerciseCard, ExerciseResult, McqAnswer, McqCard, McqResult } from "../protocol.ts";
+import { GRADING_TOOL_FACTORIES, GRADING_TOOLS } from "../grading/tools.ts";
+import type { ExerciseAnswer, ExerciseCard, ExerciseResult, McqAnswer, McqCard, McqResult, WrittenAnswer, WrittenCard } from "../protocol.ts";
 
 /** Interactive UI of a chat session (provided by the WebSocket connection). */
 export interface ToolUi {
@@ -21,6 +22,10 @@ export interface ToolUi {
 	askExercise(card: ExerciseCard, signal?: AbortSignal): Promise<ExerciseAnswer>;
 	/** Show (or update, after judge_exercise) the result on an exercise card. */
 	showExerciseResult(id: string, result: ExerciseResult): void;
+	/** Show the Grader's tenta card and wait for the photos (same rejection rules as askMcq). */
+	askWritten(card: WrittenCard, signal?: AbortSignal): Promise<WrittenAnswer>;
+	/** A free grading run was opened in this chat (closed when a new chat starts). */
+	trackFreeRun?(runId: string): void;
 }
 
 /** Per-session context for tools (e.g. which background job the session runs). */
@@ -60,6 +65,7 @@ registerTools([
 	...TEACHING_TOOLS,
 	...DRILL_TOOLS,
 	...REVIEW_TOOLS,
+	...GRADING_TOOLS,
 ]);
 for (const [name, build] of [
 	...GRAPH_TOOL_FACTORIES,
@@ -67,6 +73,7 @@ for (const [name, build] of [
 	...MASTERY_TOOL_FACTORIES,
 	...TEACHING_TOOL_FACTORIES,
 	...REVIEW_TOOL_FACTORIES,
+	...GRADING_TOOL_FACTORIES,
 ])
 	registerToolFactory(name, build);
 

@@ -1,5 +1,6 @@
 /**
- * Pause reminder (from Lin_Alg): points of answered cards (quiz + exercise attempts) in the rolling last
+ * Pause reminder (from Lin_Alg): points of answered cards (quiz + exercise attempts, plus graded handwritten work
+ * of tenta checks and free gradings; mocks don't count) in the rolling last
  * hour since the last pause, the threshold and the last pause time (app_settings 'pause', migration 0008).
  * The web app sums the entries itself (a tick shrinks the window); open chats get a fresh state on each
  * emitPauseChanged().
@@ -36,7 +37,7 @@ export async function getPauseState(): Promise<PauseState> {
 	const { threshold, taken_at } = await readSetting();
 	const hourAgo = Date.now() - WINDOW_MS;
 	const since = new Date(taken_at ? Math.max(hourAgo, new Date(taken_at).getTime()) : hourAgo).toISOString();
-	const [quiz, exercise] = await Promise.all([
+	const [quiz, exercise, graded] = await Promise.all([
 		q<{ answered_at: string; points: number | null }[]>(
 			supabase.from("quiz_attempts").select("answered_at, points").not("answer_index", "is", null).gt("answered_at", since),
 			"quiz_attempts",
@@ -45,10 +46,16 @@ export async function getPauseState(): Promise<PauseState> {
 			supabase.from("exercise_attempts").select("answered_at, exercises(points)").not("answer", "is", null).gt("answered_at", since) as any,
 			"exercise_attempts",
 		),
+		// Graded handwritten work (Grader): tenta checks and free gradings count with their max points; mocks don't.
+		q<{ graded_at: string; max_points: number }[]>(
+			supabase.from("graded_problems").select("graded_at, max_points, grading_runs!inner(kind)").neq("grading_runs.kind", "mock").gt("graded_at", since) as any,
+			"graded_problems",
+		),
 	]);
 	const entries = [
 		...quiz.map((r) => ({ at: r.answered_at, points: Number(r.points ?? 0) })),
 		...exercise.map((r) => ({ at: r.answered_at, points: Number(r.exercises?.points ?? 0) })),
+		...graded.map((r) => ({ at: r.graded_at, points: Number(r.max_points ?? 0) })),
 	].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
 	return { threshold, taken_at, entries };
 }

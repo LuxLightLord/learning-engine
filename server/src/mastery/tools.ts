@@ -21,7 +21,7 @@ import {
 } from "../graph/store.ts";
 import { emitGraphChanged } from "../events.ts";
 import { emitPauseChanged } from "../pause.ts";
-import { cardDifficulty, DIFFICULTY_SV, DIFFICULTY_SV_VALUES, getAnyActiveRun, getAnyRun, runColumns } from "../teaching/store.ts";
+import { cardDifficulty, DIFFICULTY_SV, DIFFICULTY_SV_VALUES, getAnyActiveRun, getAnyRun, attemptRunColumns, runColumns } from "../teaching/store.ts";
 import { supabase } from "../supabase.ts";
 import type { ToolContext } from "../tools/registry.ts";
 import { ok, stringEnum, ToolError } from "../tools/util.ts";
@@ -253,6 +253,7 @@ function buildAskMcq(ctx: ToolContext) {
 		async execute(toolCallId, p, signal) {
 			if (!ctx.ui) throw new ToolError("ask_mcq needs the web chat (no UI in this session).");
 			const run = await getAnyActiveRun(p.run_id);
+			if (run.kind === "grading") throw new ToolError("ask_mcq is not available in grading runs.");
 			const difficulty = cardDifficulty(run, p.difficulty);
 			const item = await resolveItem(p.item);
 			const level = p.level as Level;
@@ -296,7 +297,7 @@ function buildAskMcq(ctx: ToolContext) {
 					supabase
 						.from("quiz_attempts")
 						.insert({
-							...runColumns(run),
+							...attemptRunColumns(run),
 							item_id: item.id,
 							level,
 							question: p.question,
@@ -351,7 +352,7 @@ export const setMastery = defineTool({
 			{ minItems: 1, maxItems: 3 },
 		),
 		note: Type.String({ description: "Short Swedish note: what the evidence shows" }),
-		attempt_ids: Type.Array(Type.String(), { description: "Attempts this rests on (from ask_mcq / ask_exercise)" }),
+		attempt_ids: Type.Array(Type.String(), { description: "Attempts this rests on (from ask_mcq / ask_exercise; graded problem ids from grade_problem in grading runs)" }),
 	}),
 	async execute(_id, p) {
 		const run = await getAnyActiveRun(p.run_id);
@@ -366,11 +367,14 @@ export const setMastery = defineTool({
 		if (attemptIds.length) {
 			const bad = attemptIds.filter((a) => !isUuid(a));
 			if (bad.length) throw new ToolError(`Invalid attempt ids: ${bad.join(", ")}.`);
-			const [quiz, exercise] = await Promise.all([
+			const [quiz, exercise, graded] = await Promise.all([
 				q<{ id: string }[]>(supabase.from("quiz_attempts").select("id").in("id", attemptIds), "quiz_attempts"),
 				q<{ id: string }[]>(supabase.from("exercise_attempts").select("id").in("id", attemptIds), "exercise_attempts"),
+				run.kind === "grading"
+					? q<{ id: string }[]>(supabase.from("graded_problems").select("id").in("id", attemptIds), "graded_problems")
+					: Promise.resolve([] as { id: string }[]),
 			]);
-			const found = [...quiz, ...exercise];
+			const found = [...quiz, ...exercise, ...graded];
 			const missing = attemptIds.filter((a) => !found.some((f) => f.id === a));
 			if (missing.length) throw new ToolError(`Unknown attempt ids: ${missing.join(", ")}.`);
 		}
@@ -464,14 +468,14 @@ export const addDifficulty = defineTool({
 	parameters: Type.Object({
 		item: Type.String({ description: "Item id or name" }),
 		text: Type.String({ description: "Swedish, one sentence" }),
-		run_id: Type.Optional(Type.String({ description: "The calibration, teaching or drill run it was found in" })),
+		run_id: Type.Optional(Type.String({ description: "The calibration, teaching, drill or grading run it was found in" })),
 	}),
 	async execute(_id, p) {
 		const item = await resolveItem(p.item);
 		const text = p.text.replace(/\s+/g, " ").trim();
 		if (!text) throw new ToolError("The text must not be empty.");
 		const run = p.run_id ? await getAnyRun(p.run_id) : undefined;
-		const cols = run ? runColumns(run) : { run_id: null, teaching_run_id: null, drill_run_id: null };
+		const cols = run ? runColumns(run) : { run_id: null, teaching_run_id: null, drill_run_id: null, grading_run_id: null };
 		const row = await q<{ id: string }>(
 			supabase.from("item_difficulties").insert({ item_id: item.id, text, ...cols }).select("id").single(),
 			"item_difficulties",

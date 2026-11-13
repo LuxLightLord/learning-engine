@@ -2,8 +2,22 @@ import type { Server } from "node:http";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createSessionForAgent } from "./agentSession.ts";
-import type { ChatEvent, ClientMessage, DrillDifficulty, ExerciseAnswer, ExerciseCard, McqAnswer, McqCard, ServerMessage, SessionSeed } from "./protocol.ts";
-import { findSubject, isUuid, loadGraph, resolveTopic } from "./graph/store.ts";
+import type {
+	ChatEvent,
+	ClientMessage,
+	DrillDifficulty,
+	ExerciseAnswer,
+	ExerciseCard,
+	ImageAttachment,
+	McqAnswer,
+	McqCard,
+	PhoneTarget,
+	ServerMessage,
+	SessionSeed,
+	WrittenAnswer,
+	WrittenCard,
+} from "./protocol.ts";
+import { findSubject, getSubjectById, isUuid, loadGraph, resolveTopic } from "./graph/store.ts";
 import { DIFFICULTY_SV, DRILL_DIFFICULTIES, findActiveTeachingRun } from "./teaching/store.ts";
 import * as chats from "./chats/store.ts";
 import { onGraphChanged } from "./events.ts";
@@ -14,11 +28,16 @@ import { AgentLoadError, type AgentDefinition, loadAgent } from "./vault/agents.
 import { getSyncStatus, onSyncStatus } from "./vault/sync.ts";
 import { jobRunner } from "./jobs/runner.ts";
 import { attachStt } from "./stt.ts";
+import { createPhoneToken, downscaleForModel, revokePhoneTokens } from "./phone.ts";
+import { examLabel, finishFreeRuns, getExam, getMockRun, mockProblems, mockTimer, updateGradingRun } from "./grading/store.ts";
 
 /** Role that receives final import reports in its open chats. */
 const REPORT_AGENT = "Extractor";
-/** Roles of a seeded start (course graph: Starta / Kalibrera om / Undervisa / Fortsätt med Teachern / Drilla). */
-const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher", drill: "Driller" };
+/** Roles of a seeded start (course graph: Starta / Kalibrera om / Undervisa / Fortsätt med Teachern / Drilla / Till tentan / Provtenta). */
+const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher", drill: "Driller", tenta: "Grader", mock: "Grader" };
+const GRADER = "Grader";
+/** Max photos per problem on a tenta / mock card. */
+const MAX_PHOTOS = 12;
 
 const validDifficulty = (d: unknown): d is DrillDifficulty => typeof d === "string" && (DRILL_DIFFICULTIES as string[]).includes(d);
 
@@ -28,6 +47,18 @@ const validDifficulty = (d: unknown): d is DrillDifficulty => typeof d === "stri
  * for a drill started from the Teacher's item-done box. label: the divider label when switching to the seed in a chat.
  */
 async function seedPrompt(s: SessionSeed): Promise<{ prompt: string; title: string; label: string }> {
+	if (s.kind === "tenta") {
+		if (typeof s.teaching_run_id !== "string" || !isUuid(s.teaching_run_id)) throw new Error(`Tenta: invalid teaching run id "${String(s.teaching_run_id)}".`);
+		const title = `Tenta: ${s.topic} (${s.subject})`;
+		return { prompt: `${title} [${s.teaching_run_id}]`, title, label: "Tenta" };
+	}
+	if (s.kind === "mock") {
+		if (typeof s.grading_run_id !== "string" || !isUuid(s.grading_run_id)) throw new Error(`Provtenta: invalid run id "${String(s.grading_run_id)}".`);
+		const run = await getMockRun(s.grading_run_id);
+		const exam = run.exam_id ? await getExam(run.exam_id) : undefined;
+		const subject = (await getSubjectById(run.subject_id)).code;
+		return { prompt: `Provtenta [${run.id}]`, title: `Provtenta ${exam ? examLabel(exam) : ""} (${subject})`, label: "Provtenta" };
+	}
 	if (s.kind !== "drill") {
 		const prompt = `${s.kind === "calibrate" ? "Kalibrera" : "Undervisa"} ${s.topic} (${s.subject})`;
 		return { prompt, title: prompt, label: s.kind === "teach" ? await teachLabel(s.subject, s.topic) : prompt };
@@ -50,6 +81,17 @@ async function seedPrompt(s: SessionSeed): Promise<{ prompt: string; title: stri
 		title: `Drilla ${names.join(", ")} ${level}`,
 		label: `Drill: ${names.join(", ")} · ${DIFFICULTY_SV[s.difficulty]}`,
 	};
+}
+
+/** Validate a list of photos from the client (base64 images). */
+function validImages(x: unknown): x is ImageAttachment[] {
+	return (
+		Array.isArray(x) &&
+		x.every(
+			(i) =>
+				!!i && typeof i === "object" && typeof (i as ImageAttachment).data === "string" && typeof (i as ImageAttachment).mimeType === "string" && (i as ImageAttachment).mimeType.startsWith("image/"),
+		)
+	);
 }
 
 /** Divider label for switching to the Teacher: the active item of the topic's teaching run, "Tenta" when all are done. */
@@ -76,6 +118,7 @@ const LOGGED: ReadonlySet<ServerMessage["type"]> = new Set<ServerMessage["type"]
 	"mcq_result",
 	"exercise",
 	"exercise_result",
+	"written",
 	"context_reset",
 	"auto_prompt",
 ]);
@@ -143,17 +186,21 @@ function translate(event: AgentSessionEvent): ServerMessage | undefined {
 	}
 }
 
+type CardKind = "mcq" | "exercise" | "written";
+
 class Connection {
 	private session: AgentSession | undefined;
 	private unsubscribe: (() => void) | undefined;
 	private agentName: string | undefined;
 	/** Saved chat of this connection (undefined until the first prompt). */
 	private chatId: string | undefined;
-	/** Open cards (MCQ / exercise) waiting for an answer, by card id. */
-	private readonly pending = new Map<string, { kind: "mcq" | "exercise"; resolve: (a: unknown) => void; reject: (e: Error) => void }>();
+	/** Open cards (MCQ / exercise / tenta card) waiting for an answer, by card id. */
+	private readonly pending = new Map<string, { kind: CardKind; resolve: (a: unknown) => void; reject: (e: Error) => void }>();
+	/** Free grading runs opened in this chat (closed when a new chat starts). */
+	private freeRuns: string[] = [];
 
 	/** Send a card and wait for its answer; rejects on Stop (signal), socket close or chat replaced. */
-	private ask<A>(kind: "mcq" | "exercise", id: string, msg: ServerMessage, signal?: AbortSignal): Promise<A> {
+	private ask<A>(kind: CardKind, id: string, msg: ServerMessage, signal?: AbortSignal): Promise<A> {
 		return new Promise<A>((resolve, reject) => {
 			if (signal?.aborted) return reject(new Error("Stopped by the user before the card was answered."));
 			if (this.ws.readyState !== this.ws.OPEN) return reject(new Error("The chat is closed."));
@@ -178,7 +225,7 @@ class Connection {
 	}
 
 	/** Resolve an open card with the user's answer. */
-	private answer(kind: "mcq" | "exercise", id: string, value: unknown): void {
+	private answer(kind: CardKind, id: string, value: unknown): void {
 		const p = this.pending.get(id);
 		if (!p || p.kind !== kind) throw new Error("This card is no longer open.");
 		this.pending.delete(id);
@@ -191,6 +238,8 @@ class Connection {
 		showResult: (id, result) => this.send({ type: "mcq_result", id, ...result }),
 		askExercise: (card: ExerciseCard, signal?: AbortSignal) => this.ask<ExerciseAnswer>("exercise", card.id, { type: "exercise", ...card }, signal),
 		showExerciseResult: (id, result) => this.send({ type: "exercise_result", id, ...result }),
+		askWritten: (card: WrittenCard, signal?: AbortSignal) => this.ask<WrittenAnswer>("written", card.id, { type: "written", ...card }, signal),
+		trackFreeRun: (id) => this.freeRuns.push(id),
 	};
 
 	constructor(private readonly ws: WebSocket) {
@@ -215,6 +264,8 @@ class Connection {
 			offPause();
 			this.detachChat();
 			this.disposeSession();
+			revokePhoneTokens(this);
+			this.closeFreeRuns();
 		});
 	}
 
@@ -278,6 +329,13 @@ class Connection {
 		} catch (err) {
 			this.send({ type: "toast", text: `Pauspåminnelse: ${(err as Error).message}`, level: "error" });
 		}
+	}
+
+	/** A new chat started (or the socket closed): close this chat's free grading runs. */
+	private closeFreeRuns(): void {
+		const ids = this.freeRuns;
+		this.freeRuns = [];
+		if (ids.length) void finishFreeRuns(ids).catch((err) => console.warn(`[engine] closing free grading runs: ${(err as Error).message}`));
 	}
 
 	private rejectPending(reason: string): void {
@@ -366,6 +424,15 @@ class Connection {
 				case "pause_taken":
 					await this.pauseAction(takePause);
 					break;
+				case "written_answer":
+					await this.writtenAnswer(msg.id, msg.problems);
+					break;
+				case "mock_submit":
+					await this.mockSubmit(msg.run_id, msg.problems);
+					break;
+				case "phone_token_request":
+					await this.phoneToken(msg.target);
+					break;
 			}
 		} catch (err) {
 			if (err instanceof AgentLoadError) {
@@ -374,7 +441,7 @@ class Connection {
 				this.send({ type: "error", message: (err as Error).message ?? String(err) });
 			}
 			// Let the UI leave the "running" state if the prompt never started a run.
-			if ((msg.type === "prompt" || msg.type === "drill_next") && !this.session?.isStreaming) this.send({ type: "done", aborted: false });
+			if ((msg.type === "prompt" || msg.type === "drill_next" || msg.type === "mock_submit") && !this.session?.isStreaming) this.send({ type: "done", aborted: false });
 		}
 	}
 
@@ -384,8 +451,12 @@ class Connection {
 	 * Tillbaka till Teachern) continues the same saved chat in a new pi session.
 	 */
 	private async start(agentName: string, autoPrompt?: string, opts: { keepChat?: boolean; title?: string } = {}): Promise<void> {
-		if (!opts.keepChat) this.detachChat();
+		if (!opts.keepChat) {
+			this.detachChat();
+			this.closeFreeRuns();
+		}
 		this.disposeSession();
+		revokePhoneTokens(this);
 		const def = loadAgent(agentName);
 		if (!def.chat) throw new AgentLoadError([`Agent/${agentName}.md has chat: false (job role, not a chat role)`]);
 		const session = await this.openSession(def);
@@ -432,6 +503,8 @@ class Connection {
 	private async resume(chatId: string, fallbackAgent: string): Promise<void> {
 		this.detachChat();
 		this.disposeSession();
+		this.closeFreeRuns();
+		revokePhoneTokens(this);
 		const chat = chats.readChat(chatId);
 		if (!chat) {
 			this.send({ type: "toast", text: "Chatten finns inte längre.", level: "warning" });
@@ -470,6 +543,7 @@ class Connection {
 		if (!this.session) throw new Error("No active chat. Start one first.");
 		if (this.session.isStreaming) throw new Error("The agent is still answering. Stop it or wait.");
 		this.ensureChat(text || displayFiles[0] || "(bild)");
+		revokePhoneTokens(this, (t) => t.kind === "composer");
 		this.log({ kind: "user", text, images, files: displayFiles });
 		if (files.length) text = `${text}\n\nBifogade filer: ${files.join(", ")}`.trim();
 		await this.run(text, images);
@@ -495,11 +569,86 @@ class Connection {
 	 * Tillbaka till Teachern (teach seed). A divider, then a fresh session of the seed's role.
 	 */
 	private async switchTo(seed: SessionSeed): Promise<void> {
-		if (seed?.kind !== "drill" && seed?.kind !== "teach") throw new Error("Switch: only to the Teacher or the Driller.");
+		if (seed?.kind !== "drill" && seed?.kind !== "teach" && seed?.kind !== "tenta") throw new Error("Switch: only to the Teacher, the Driller or the Grader's tenta check.");
 		if (this.session?.isStreaming) throw new Error("The agent is still answering. Stop it or wait.");
 		const { prompt, title, label } = await seedPrompt(seed);
 		this.send({ type: "context_reset", label });
 		await this.start(SEED_AGENT[seed.kind], prompt, { keepChat: true, title });
+	}
+
+	/** The tenta card was handed in: per problem the photos (downscaled) or null = Vet inte. */
+	private async writtenAnswer(id: string, problems: unknown): Promise<void> {
+		if (this.pending.get(id)?.kind !== "written") throw new Error("This card is no longer open.");
+		if (!Array.isArray(problems) || problems.length === 0) throw new Error("Invalid tenta answer.");
+		const out: WrittenAnswer["problems"] = [];
+		for (const p of problems as { images?: unknown }[]) {
+			const imgs = p?.images;
+			if (imgs === null) out.push({ images: null });
+			else if (validImages(imgs) && imgs.length > 0 && imgs.length <= MAX_PHOTOS) out.push({ images: await Promise.all(imgs.map(downscaleForModel)) });
+			else throw new Error(`Each problem needs 1–${MAX_PHOTOS} photos or Vet inte.`);
+		}
+		const a: WrittenAnswer = { problems: out };
+		this.log({ kind: "written_answer", id, answer: a });
+		revokePhoneTokens(this, (t) => t.kind === "card" && t.id === id);
+		this.answer("written", id, a);
+	}
+
+	/** Provtenta "Lämna in": status submitted, then the Grader gets "Provtenta inlämnad" with the photos labelled per problem. */
+	private async mockSubmit(runId: string, problems: unknown): Promise<void> {
+		if (!this.session || this.agentName !== GRADER) throw new Error("Lämna in only works in the Grader's mock chat.");
+		if (this.session.isStreaming) throw new Error("The agent is still answering. Stop it or wait.");
+		const run = await getMockRun(runId);
+		if (run.status === "finished") throw new Error("Provtentan är redan rättad.");
+		const { problems: chosen } = await mockProblems(run);
+		if (!Array.isArray(problems)) throw new Error("Invalid submission.");
+		const photos = new Map<number, ImageAttachment[]>();
+		for (const p of problems as { number?: unknown; images?: unknown }[]) {
+			const n = Number(p?.number);
+			if (!chosen.some((c) => c.number === n)) throw new Error(`Uppgift ${String(p?.number)} ingår inte i provtentan.`);
+			if (!validImages(p.images) || p.images.length > MAX_PHOTOS) throw new Error(`Uppgift ${n}: 0–${MAX_PHOTOS} bilder.`);
+			photos.set(n, await Promise.all(p.images.map(downscaleForModel)));
+		}
+		if (run.status === "writing") {
+			await mockTimer(run.id, "end");
+			await updateGradingRun(run.id, { status: "submitted" });
+		}
+		revokePhoneTokens(this, (t) => t.kind === "mock" && t.run_id === run.id);
+		const images: ImageAttachment[] = [];
+		const lines = ["Provtenta inlämnad", ""];
+		for (const c of chosen) {
+			const imgs = photos.get(c.number) ?? [];
+			if (imgs.length === 0) lines.push(`Uppgift ${c.number}: inget inlämnat`);
+			else {
+				lines.push(`Uppgift ${c.number}: bild ${images.length + 1}${imgs.length > 1 ? `–${images.length + imgs.length}` : ""}`);
+				images.push(...imgs);
+			}
+		}
+		const text = lines.join("\n");
+		this.ensureChat("Provtenta");
+		this.log({ kind: "user", text, images, files: [] });
+		// Not awaited: card answers must keep flowing while the turn runs.
+		void this.run(text, images).catch((err) => {
+			this.send({ type: "error", message: (err as Error).message ?? String(err) });
+			this.send({ type: "done", aborted: false });
+		});
+	}
+
+	/** A QR for the phone upload page; photos come back as phone_upload for the same target. */
+	private async phoneToken(target: PhoneTarget): Promise<void> {
+		let problems: number[] | null = null;
+		if (target?.kind === "card") {
+			if (this.pending.get(target.id)?.kind !== "written") throw new Error("This card is no longer open.");
+		} else if (target?.kind === "mock") {
+			const run = await getMockRun(target.run_id);
+			problems = (await mockProblems(run)).problems.map((p) => p.number);
+		} else if (target?.kind !== "composer") throw new Error("Unknown upload target.");
+		const r = await createPhoneToken(
+			this,
+			target,
+			(images, problem) => this.send({ type: "phone_upload", target, ...(problem !== undefined ? { problem } : {}), images }),
+			problems,
+		);
+		this.send("error" in r ? { type: "phone_token", target, url: null, qr_svg: null, error: r.error } : { type: "phone_token", target, url: r.url, qr_svg: r.qr_svg });
 	}
 
 	/** One turn. */

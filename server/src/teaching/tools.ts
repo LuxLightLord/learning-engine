@@ -9,6 +9,7 @@ import { getSubjectById, isUuid, loadGraph, q, resolveItem } from "../graph/stor
 import { COMMENT_REMINDER, formatScope, normalizeThoughts, topicScope } from "../mastery/tools.ts";
 import { localDate } from "../mastery/store.ts";
 import { emitPauseChanged } from "../pause.ts";
+import { gradedProblemsOfRun, latestFinishedTentaCheck } from "../grading/store.ts";
 import type { ExerciseResult, ExerciseResultPart } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
 import { ANSWER_TYPES, type AnswerSpec, type AnswerType, checkAnswer, validateSpec } from "../sympy/checker.ts";
@@ -37,6 +38,7 @@ import {
 	updateTeachingRun,
 } from "./store.ts";
 
+const fmtNum = (x: number) => `${Math.round(x * 100) / 100}`;
 const clip = (s: string | null | undefined, max: number) => {
 	const t = (s ?? "").replace(/\s+/g, " ").trim();
 	return t.length > max ? `${t.slice(0, max - 1)}…` : t;
@@ -82,7 +84,7 @@ export const startTeaching = defineTool({
 	name: "start_teaching",
 	label: "Start teaching",
 	description:
-		"Start (or resume) teaching one topic of a subject. Returns the run id; the latest finished calibration (summary + date); the previous finished teaching run's summary; the scope (the topic's items + transitive prerequisites, with levels, open difficulties and exam-part counts); the lesson plan with statuses; all item summaries; the running notes since the last item summary; and the drills linked to the run (items, cards per level, right/wrong).",
+		"Start (or resume) teaching one topic of a subject. Returns the run id; the latest finished calibration (summary + date); the previous finished teaching run's summary; the scope (the topic's items + transitive prerequisites, with levels, open difficulties and exam-part counts); the lesson plan with statuses; all item summaries; the running notes since the last item summary; the drills linked to the run (items, cards per level, right/wrong); and the latest tenta check graded by the Grader (points and feedback per problem), when no item was completed after it.",
 	parameters: Type.Object({
 		subject: Type.String({ description: "Course code, e.g. TMA976" }),
 		topic: Type.String({ description: "Topic id or name" }),
@@ -90,16 +92,21 @@ export const startTeaching = defineTool({
 	async execute(_id, p) {
 		const sc = await topicScope(p.subject, p.topic);
 		const { run, resumed } = await activeOrNewTeachingRun(sc.subject.id, sc.topic.id);
-		const [cal, prev, notes, n, drills] = await Promise.all([
+		const [cal, prev, notes, n, drills, check] = await Promise.all([
 			latestFinishedCalibration(sc.subject.id, sc.topic.id),
 			previousFinishedTeachingRun(sc.subject.id, sc.topic.id, run.id),
 			notesOfRun(run.id),
 			names(),
 			drillsOfTeachingRun(run.id),
+			latestFinishedTentaCheck(run.id),
 		]);
 		const lastSummaryIdx = notes.map((x) => x.kind).lastIndexOf("item_summary");
 		const summaries = notes.filter((x) => x.kind === "item_summary");
 		const recent = notes.slice(lastSummaryIdx + 1).filter((x) => x.kind === "note");
+		// The graded check counts until an item is completed after it (a reopened item taught again; Plans/grader.md §2.1).
+		const lastSummaryAt = summaries.at(-1)?.created_at;
+		const current = check && (!lastSummaryAt || new Date(check.finished_at ?? check.started_at) > new Date(lastSummaryAt)) ? check : undefined;
+		const graded = current ? await gradedProblemsOfRun(current.id) : [];
 		const out = [
 			`Run [${run.id}] · ${resumed ? `RESUMED (started ${localDate(run.started_at)})` : "new"} · ${sc.subject.code} · topic ${sc.topic.name}${sc.layer === "start" ? " (start layer: outside prerequisites of the course)" : ""}`,
 			"",
@@ -123,13 +130,37 @@ export const startTeaching = defineTool({
 			`## Drills in this run (${drills.length})`,
 			...(drills.length ? drills.map((d) => fmtDrill(d, n.item)) : ["–"]),
 			"",
+			"## Tenta check (graded)",
+			...(current
+				? [
+						`Graded by the Grader ${localDate(current.finished_at ?? current.started_at)}: ${fmtNum(current.score ?? 0)}/${fmtNum(current.max_points ?? 0)} p.`,
+						...graded.flatMap((g) => [
+							`- ${g.generated ? "Generated problem" : `Exam problem ${g.problem_number ?? "?"}`}: ${fmtNum(g.points)}/${fmtNum(g.max_points)} p${g.transcription === null ? " (nothing handed in)" : ""} · items: ${g.item_ids.map(n.item).join(", ") || "–"}${g.points < g.max_points ? " · LOST POINTS" : ""}`,
+							`  Feedback: ${g.feedback ?? "–"}`,
+							...g.parts.filter((x) => x.points < x.max_points).map((x) => `  ${x.part ? `${x.part}) ` : ""}${fmtNum(x.points)}/${fmtNum(x.max_points)} p: ${x.comment}`),
+						]),
+						`Grader's summary:\n${current.summary ?? "–"}`,
+					]
+				: ["–"]),
+			"",
 		];
+		const { subject, topic } = await runLabel(run);
+		let tentaReady = false;
 		if (run.plan.length === 0) out.push("Next: propose a lesson plan and wait for the user's approval, then call set_lesson_plan.");
 		else {
 			const active = run.plan.find((e) => e.status === "active");
-			out.push(active ? `Next: continue with ${n.item(active.item_id)} (active).` : "Next: the final exam check (get_topic_exam_problems).");
+			if (active) out.push(`Next: continue with ${n.item(active.item_id)} (active).`);
+			else if (current) {
+				out.push(
+					"Next: decide on your own judgement from the graded tenta check: finish_teaching(done: true), or reopen the items with errors (set_lesson_plan(..., reopen)) and continue with them.",
+				);
+			} else {
+				tentaReady = true;
+				out.push("Next: the tenta check. The user starts it with Till tentan (the Grader picks and grades it); end your turn with at most one short sentence.");
+			}
 		}
-		return ok(out.join("\n"));
+		// details: tenta_ready → the web shows a Till tentan box (a resumed run needs a button too).
+		return ok(out.join("\n"), tentaReady ? { tenta_ready: true, run_id: run.id, subject, topic } : undefined);
 	},
 });
 
@@ -232,110 +263,9 @@ export const completeItem = defineTool({
 		const total = plan.filter((e) => e.status !== "skipped").length;
 		// details: the chat shows the item-done box (Drilla <item> / Nästa item / Till tentan).
 		return ok(
-			`${item.name} done (${done}/${total}). Next: ${nextLabel ?? "the final exam check"}. End your turn now with at most one short sentence; the user chooses Drilla or Nästa item.`,
+			`${item.name} done (${done}/${total}). Next: ${nextLabel ?? "the tenta check (the user starts it with Till tentan; the Grader grades it)"}. End your turn now with at most one short sentence; the user chooses Drilla or ${nextLabel ? "Nästa item" : "Till tentan"}.`,
 			{ run_id: run.id, subject, topic, item_id: item.id, item: item.name, drill: p.drill, drill_reason: drillReason, next_label: nextLabel },
 		);
-	},
-});
-
-// ---------- get_topic_exam_problems ----------
-
-type TopicExamPart = {
-	id: string;
-	exam_id: string;
-	number: number;
-	part: string | null;
-	points: number | null;
-	stem_sv: string | null;
-	text_sv: string;
-	answer_sv: string | null;
-	solution_sv: string | null;
-	exams: { id: string; label: string | null; date: string | null; reserved: boolean; subject_id: string } | null;
-	problem_items: { item_id: string }[];
-};
-
-export const getTopicExamProblems = defineTool({
-	name: "get_topic_exam_problems",
-	label: "Get topic exam problems",
-	description:
-		"For the final exam check of a teaching run: the past exam problems of the run's course (non-reserved exams) with at least one part tagged with an item of the run's lesson plan (skipped items excluded). Grouped per problem: exam label, problem number, stem, total points, which plan items it covers, seen (whether any of its parts was already asked as an exercise, in any run), and all parts (exam part id, part, points, text, tagged items, answer, short solution excerpt). Unseen problems first, then by how many plan items they cover.",
-	parameters: Type.Object({ run_id: Type.String() }),
-	async execute(_id, p) {
-		const run = await getActiveTeachingRun(p.run_id);
-		const planIds = run.plan.filter((e) => e.status !== "skipped").map((e) => e.item_id);
-		if (planIds.length === 0) throw new ToolError("The run has no lesson plan yet.");
-		const tagged = await q<{ exam_problems: { exam_id: string; number: number; exams: { reserved: boolean; subject_id: string } | null } | null }[]>(
-			supabase.from("problem_items").select("exam_problems(exam_id, number, exams(reserved, subject_id))").in("item_id", planIds) as any,
-			"problem_items",
-		);
-		const keys = new Set<string>();
-		for (const r of tagged) {
-			const x = r.exam_problems;
-			if (!x?.exams || x.exams.reserved || x.exams.subject_id !== run.subject_id) continue;
-			keys.add(`${x.exam_id}#${x.number}`);
-		}
-		const { topic } = await runLabel(run);
-		if (keys.size === 0) return ok(`No exam problems are tagged with the plan items of ${topic}. Generate one exam-level problem for the check and say so.`);
-		const examIds = [...new Set([...keys].map((k) => k.split("#")[0]!))];
-		const parts = (
-			await q<TopicExamPart[]>(
-				supabase
-					.from("exam_problems")
-					.select("id, exam_id, number, part, points, stem_sv, text_sv, answer_sv, solution_sv, exams(id, label, date, reserved, subject_id), problem_items(item_id)")
-					.in("exam_id", examIds) as any,
-				"exam_problems",
-			)
-		).filter((x) => keys.has(`${x.exam_id}#${x.number}`) && x.exams && !x.exams.reserved);
-		const seenRows = await q<{ exam_problem_id: string }[]>(
-			supabase
-				.from("exercises")
-				.select("exam_problem_id, exercise_attempts!inner(id)")
-				.in(
-					"exam_problem_id",
-					parts.map((x) => x.id),
-				) as any,
-			"exercises",
-		);
-		const seenParts = new Set(seenRows.map((r) => r.exam_problem_id));
-		const n = await names();
-		const plan = new Set(planIds);
-		const problems = [...keys]
-			.map((k) => {
-				const ps = parts.filter((x) => `${x.exam_id}#${x.number}` === k).sort((a, b) => (a.part ?? "").localeCompare(b.part ?? ""));
-				const covers = [...new Set(ps.flatMap((x) => x.problem_items.map((t) => t.item_id)).filter((id) => plan.has(id)))];
-				const points = ps.reduce((s, x) => s + (x.points === null ? 0 : Number(x.points)), 0);
-				return { parts: ps, covers, points, seen: ps.some((x) => seenParts.has(x.id)), exam: ps[0]?.exams };
-			})
-			.filter((x) => x.parts.length > 0)
-			.sort(
-				(a, b) =>
-					Number(a.seen) - Number(b.seen) ||
-					b.covers.length - a.covers.length ||
-					(b.exam?.date ?? "").localeCompare(a.exam?.date ?? "") ||
-					a.parts[0]!.number - b.parts[0]!.number,
-			);
-		const unseen = problems.filter((x) => !x.seen).length;
-		const out = [`${problems.length} exam problems cover the plan items of ${topic} (${unseen} unseen).`];
-		for (const pr of problems) {
-			const first = pr.parts[0]!;
-			const stem = pr.parts.find((x) => x.stem_sv)?.stem_sv;
-			out.push(
-				"",
-				`## ${pr.exam?.label ?? "?"} · uppgift ${first.number} · ${pr.points ? `${pr.points} p` : "points unknown"} · ${pr.seen ? "SEEN" : "unseen"}`,
-				`Covers plan items: ${pr.covers.map(n.item).join(", ") || "–"}`,
-				...(stem ? [`Stem: ${stem}`] : []),
-			);
-			for (const x of pr.parts) {
-				out.push(
-					`### [${x.id}] ${x.number}${x.part ?? ""}${x.points !== null ? ` · ${x.points} p` : ""}${seenParts.has(x.id) ? " · seen" : ""}`,
-					`Items: ${x.problem_items.map((t) => n.item(t.item_id)).join(", ") || "–"}`,
-					`Text: ${x.text_sv}`,
-					`Answer: ${x.answer_sv ?? "–"}`,
-					`Solution (excerpt): ${clip(x.solution_sv, 500) || "–"}`,
-				);
-			}
-		}
-		return ok(out.join("\n"));
 	},
 });
 
@@ -345,7 +275,7 @@ export const finishTeaching = defineTool({
 	name: "finish_teaching",
 	label: "Finish teaching",
 	description:
-		"Finish the teaching run. done: true only after the final exam check went well (marks the topic done in the course graph); done: false when the user stops (the run is stored as stopped). The summary (Swedish Markdown: what was covered, levels, open difficulties, what to repeat) is shown to the user; don't repeat it.",
+		"Finish the teaching run. done: true when the tenta check graded by the Grader shows the topic is mastered (your judgement) (marks the topic done in the course graph); done: false when the user stops (the run is stored as stopped). The summary (Swedish Markdown: what was covered, levels, open difficulties, what to repeat) is shown to the user; don't repeat it.",
 	parameters: Type.Object({
 		run_id: Type.String(),
 		done: Type.Boolean(),
@@ -521,7 +451,7 @@ function buildAskExercise(ctx: ToolContext) {
 		async execute(toolCallId, p, signal) {
 			if (!ctx.ui) throw new ToolError("ask_exercise needs the web chat (no UI in this session).");
 			const run = await getAnyActiveRun(p.run_id);
-			if (run.kind === "calibration") throw new ToolError("ask_exercise is not available in calibration runs (use a teaching or drill run).");
+			if (run.kind === "calibration" || run.kind === "grading") throw new ToolError(`ask_exercise is not available in ${run.kind} runs (use a teaching or drill run).`);
 			const difficulty = cardDifficulty(run, p.difficulty);
 			if (run.kind === "drill" && p.exam_problem_id) throw new ToolError("Drills never use real exam parts: write a new exercise (modelled on the exam parts) and leave out exam_problem_id.");
 			const runCols = run.kind === "drill" ? { drill_run_id: run.run.id } : { teaching_run_id: run.run.id };
@@ -744,5 +674,5 @@ export const judgeExercise = defineTool({
 	},
 });
 
-export const TEACHING_TOOLS = [startTeaching, setLessonPlan, addTeachingNoteTool, completeItem, finishTeaching, judgeExercise, getTopicExamProblems];
+export const TEACHING_TOOLS = [startTeaching, setLessonPlan, addTeachingNoteTool, completeItem, finishTeaching, judgeExercise];
 export const TEACHING_TOOL_FACTORIES: [string, (ctx: ToolContext) => ToolDefinition<any, any>][] = [["ask_exercise", buildAskExercise]];

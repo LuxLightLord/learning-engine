@@ -290,3 +290,46 @@ button.mic.mic-stopping { color: var(--muted); }
 .drill-bar .drill-items { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Item-done box (Teacher: Drilla / Nästa item) */
 .item-done-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+/* Grader (Plans/grader.md): photo areas, QR popover, tenta card, result card, mock card, Provtenta panel */
+.photo-drop { margin-top: 8px; padding: 8px 10px; border: 1px dashed #555; border-radius: 8px; outline: none; }
+.photo-drop:focus { border-color: var(--accent); }
+.photo-drop.over { border-color: var(--accent); background: #262a33; }
+.photo-drop.disabled { border-style: solid; }
+.photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.qr-wrap { position: relative; display: inline-block; }
+.qr-popover { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 25; width: 240px; background: var(--panel); border: 1px solid #555; border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); }
+.mcq .qr-popover { bottom: auto; top: calc(100% + 6px); }
+.qr-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.qr-svg { background: #fff; border-radius: 6px; padding: 6px; }
+.qr-svg svg { display: block; width: 100%; height: auto; }
+.qr-url { margin-top: 4px; word-break: break-all; }
+.written { border-color: #6a5a8a; }
+.written-section + .written-section { margin-top: 14px; padding-top: 10px; border-top: 1px solid #3a3d44; }
+.written-head { display: flex; align-items: baseline; gap: 4px; }
+.written-points { margin-left: auto; }
+.written-generated { margin: 2px 0 4px; color: var(--warn); }
+.written-part { margin: 6px 0; }
+.written-part .md p { margin: 2px 0; }
+.written-toggles { display: flex; gap: 6px; }
+.written-figure { display: block; max-width: 100%; margin-top: 6px; border-radius: 6px; background: #fff; }
+.written-dontknow { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; cursor: pointer; }
+.grading-result { border-color: #4a7a5a; }
+.grading-head { margin-bottom: 4px; padding-right: 3.5em; }
+.grading-parts .md p { margin: 2px 0; }
+.grading-feedback { margin-top: 8px; }
+.grading-unclear { margin-top: 6px; color: var(--warn); }
+.grading-unclear ul { margin: 2px 0; padding-left: 20px; }
+.grading-unclear .md p { margin: 0; }
+.overtime { color: var(--err); }
+.mock-card { border-color: #8a6a3a; }
+.mock-timer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.mock-clock { font-size: 1.6em; font-variant-numeric: tabular-nums; font-weight: 600; }
+.mock-clock.overtime { color: var(--err); }
+.mock-hidden { margin: 10px 0; font-style: italic; }
+.mock-card .mcq-actions { align-items: center; flex-wrap: wrap; }
+.mock-exam { margin-top: 8px; }
+.mock-exam-head { cursor: pointer; }
+.mock-outside { color: var(--warn); }
+.mock-done { color: var(--ok); }
+.mock-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mock-length { width: 5em; background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 2px 6px; }

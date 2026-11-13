@@ -10,14 +10,37 @@ import type {
 	JobsStateMessage,
 	McqAnswer,
 	McqResult,
+	PhoneTarget,
 	ServerMessage,
 	SessionSeed,
 	SyncState,
+	WrittenAnswer,
+	WrittenProblem,
 } from "../../server/src/protocol.ts";
 
 /** Tools whose calls are shown as cards instead of tool lines (their args contain the key). */
 const MCQ_TOOL = "ask_mcq";
 const EXERCISE_TOOL = "ask_exercise";
+const WRITTEN_TOOL = "ask_written";
+
+/** The Grader's tenta card (ask_written). */
+export type WrittenPart = {
+	kind: "written";
+	id: string;
+	run_id: string;
+	problems: WrittenProblem[];
+	/** open: waiting for photos; sent: handed in; done: the tool finished; aborted: never handed in. */
+	status: "open" | "sent" | "done" | "aborted";
+	answer?: WrittenAnswer;
+};
+
+/** Photos from the phone page (phone_upload). */
+export type PhoneUpload = { target: PhoneTarget; problem?: number; images: ImageAttachment[] };
+/** QR for the phone page (phone_token). */
+export type PhoneToken = { url: string | null; qr_svg: string | null; error?: string };
+
+/** Same target (phone_token / phone_upload routing). */
+export const sameTarget = (a: PhoneTarget, b: PhoneTarget) => JSON.stringify(a) === JSON.stringify(b);
 
 export type McqPart = {
 	kind: "mcq";
@@ -53,7 +76,17 @@ export type Part =
 	| { kind: "thinking"; text: string }
 	| { kind: "tool"; id: string; name: string; args: unknown; status: "running" | "ok" | "error"; result?: string; details?: unknown }
 	| McqPart
-	| ExercisePart;
+	| ExercisePart
+	| WrittenPart;
+
+/** Update the written part with this id anywhere in the chat. */
+function updateWritten(items: ChatItem[], id: string, fn: (p: WrittenPart) => WrittenPart): ChatItem[] {
+	return items.map((it) =>
+		it.role === "assistant" && it.parts.some((p) => p.kind === "written" && p.id === id)
+			? { ...it, parts: it.parts.map((p) => (p.kind === "written" && p.id === id ? fn(p) : p)) }
+			: it,
+	);
+}
 
 /** Update the exercise part with this id anywhere in the chat. */
 function updateExercise(items: ChatItem[], id: string, fn: (p: ExercisePart) => ExercisePart): ChatItem[] {
@@ -125,7 +158,7 @@ function pausePoints(p: PauseInfo, now: number): number {
 
 const FALLBACK_AGENT = "Extractor";
 /** Role of a seeded start (mirrors the server). */
-const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher", drill: "Driller" };
+const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher", drill: "Driller", tenta: "Grader", mock: "Grader" };
 /** The drill role: never remembered as the wanted agent (a new chat with it would have no items). */
 export const DRILL_AGENT = SEED_AGENT.drill;
 const AGENT_KEY = "engine.agent";
@@ -171,12 +204,13 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 		case "thinking_delta":
 			return appendDelta(items, "thinking", msg.delta);
 		case "tool_start":
-			if (msg.name === MCQ_TOOL || msg.name === EXERCISE_TOOL) return items; // shown as a card when the card message arrives
+			if (msg.name === MCQ_TOOL || msg.name === EXERCISE_TOOL || msg.name === WRITTEN_TOOL) return items; // shown as a card when the card message arrives
 			return updateTurn(items, (parts) => [...parts, { kind: "tool", id: msg.id, name: msg.name, args: msg.args, status: "running" }]);
 		case "tool_end":
 			// A card that never got its result was aborted (Stop, chat closed, error).
 			if (msg.name === MCQ_TOOL) return updateMcq(items, msg.id, (p) => (p.status === "done" ? p : { ...p, status: "aborted" }));
 			if (msg.name === EXERCISE_TOOL) return updateExercise(items, msg.id, (p) => (p.status === "done" ? p : { ...p, status: "aborted" }));
+			if (msg.name === WRITTEN_TOOL) return updateWritten(items, msg.id, (p) => ({ ...p, status: p.status === "open" ? "aborted" : "done" }));
 			return updateTurn(items, (parts) =>
 				parts.map((p) =>
 					p.kind === "tool" && p.id === msg.id ? { ...p, status: msg.isError ? "error" : "ok", result: msg.result, details: msg.details } : p,
@@ -195,6 +229,8 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 			]);
 		case "exercise":
 			return updateTurn(items, (parts) => [...parts, { kind: "exercise", id: msg.id, problem: msg.problem, parts: msg.parts, points: msg.points, status: "open" }]);
+		case "written":
+			return updateTurn(items, (parts) => [...parts, { kind: "written", id: msg.id, run_id: msg.run_id, problems: msg.problems, status: "open" }]);
 		case "exercise_result": {
 			const { type: _t, id, ...result } = msg;
 			return updateExercise(items, id, (p) => ({ ...p, status: "done", result }));
@@ -214,7 +250,16 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 function abortOpenCards(items: ChatItem[]): ChatItem[] {
 	return items.map((x) =>
 		x.role === "assistant"
-			? { ...x, parts: x.parts.map((p) => ((p.kind === "mcq" || p.kind === "exercise") && p.status !== "done" ? { ...p, status: "aborted" as const } : p)) }
+			? {
+					...x,
+					parts: x.parts.map((p) =>
+						(p.kind === "mcq" || p.kind === "exercise") && p.status !== "done"
+							? { ...p, status: "aborted" as const }
+							: p.kind === "written" && p.status === "open"
+								? { ...p, status: "aborted" as const }
+								: p,
+					),
+				}
 			: x,
 	);
 }
@@ -228,6 +273,9 @@ function replayHistory(events: ChatEvent[], interrupted: boolean): ChatItem[] {
 		else if (ev.kind === "mcq_answer") {
 			const answer = ev.answer;
 			items = updateMcq(items, ev.id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p));
+		} else if (ev.kind === "written_answer") {
+			const answer = ev.answer;
+			items = updateWritten(items, ev.id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p));
 		} else {
 			const answer = ev.answer;
 			items = updateExercise(items, ev.id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p));
@@ -284,6 +332,8 @@ export function useEngine() {
 	const toastId = useRef(0);
 	const previewId = useRef(0);
 	const previewWaiters = useRef(new Map<string, (r: { latex: string | null; error?: string }) => void>());
+	const phoneWaiters = useRef(new Map<string, (r: PhoneToken) => void>());
+	const phoneListeners = useRef(new Set<(u: PhoneUpload) => void>());
 
 	const sendRaw = useCallback((msg: ClientMessage) => {
 		const ws = wsRef.current;
@@ -357,6 +407,16 @@ export function useEngine() {
 				}
 				case "toast":
 					addToast(msg.text, msg.level);
+					break;
+				case "phone_token": {
+					const key = JSON.stringify(msg.target);
+					const w = phoneWaiters.current.get(key);
+					phoneWaiters.current.delete(key);
+					w?.({ url: msg.url, qr_svg: msg.qr_svg, error: msg.error });
+					break;
+				}
+				case "phone_upload":
+					for (const l of phoneListeners.current) l({ target: msg.target, problem: msg.problem, images: msg.images });
 					break;
 				case "preview": {
 					const w = previewWaiters.current.get(msg.id);
@@ -449,6 +509,50 @@ export function useEngine() {
 		},
 		[sendRaw],
 	);
+
+	/** Hand in the tenta card (photos per problem, null = Vet inte). */
+	const answerWritten = useCallback(
+		(id: string, answer: WrittenAnswer) => {
+			setItems((it) => updateWritten(it, id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p)));
+			sendRaw({ type: "written_answer", id, ...answer });
+		},
+		[sendRaw],
+	);
+
+	/** Provtenta "Lämna in": the user bubble (same text as the server's prompt) and the photos per problem. */
+	const mockSubmit = useCallback(
+		(runId: string, problems: { number: number; images: ImageAttachment[] }[], text: string) => {
+			setItems((it) => [...it, { role: "user", text, images: problems.flatMap((p) => p.images), files: [] }]);
+			setRunning(true);
+			sendRaw({ type: "mock_submit", run_id: runId, problems });
+		},
+		[sendRaw],
+	);
+
+	/** A fresh QR / URL for the phone upload page of this target. */
+	const requestPhoneToken = useCallback(
+		(target: PhoneTarget) =>
+			new Promise<PhoneToken>((resolve) => {
+				const key = JSON.stringify(target);
+				phoneWaiters.current.set(key, resolve);
+				sendRaw({ type: "phone_token_request", target });
+				window.setTimeout(() => {
+					if (phoneWaiters.current.get(key) === resolve) {
+						phoneWaiters.current.delete(key);
+						resolve({ url: null, qr_svg: null, error: "Ingen QR-kod (timeout)." });
+					}
+				}, 8000);
+			}),
+		[sendRaw],
+	);
+
+	/** Listen for phone uploads (all targets; the listener filters). Returns the unsubscribe. */
+	const subscribePhone = useCallback((fn: (u: PhoneUpload) => void) => {
+		phoneListeners.current.add(fn);
+		return () => {
+			phoneListeners.current.delete(fn);
+		};
+	}, []);
 
 	/** Live preview of an exercise answer (SymPy on the server). */
 	const requestPreview = useCallback(
@@ -563,6 +667,10 @@ export function useEngine() {
 		abort,
 		answerMcq,
 		answerExercise,
+		answerWritten,
+		mockSubmit,
+		requestPhoneToken,
+		subscribePhone,
 		requestPreview,
 		newChat,
 		switchAgent,

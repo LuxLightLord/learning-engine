@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { DrillDifficulty, CourseGraph as Graph, SessionSeed } from "../../server/src/protocol.ts";
 import { CourseGraph } from "./CourseGraph.tsx";
 import { DrillPanel } from "./DrillPicker.tsx";
+import { MockPanel } from "./MockPanel.tsx";
 import { NodePanel, type TopicSeedKind } from "./NodePanel.tsx";
 
 const SUBJECT_KEY = "engine.subject";
@@ -47,6 +48,8 @@ export function GraphPane({ version, connected, running, onStart, drillRequest }
 	const [reload, setReload] = useState(0);
 	/** The drill panel replaces the node panel while open; selecting a node closes it. */
 	const [drillOpen, setDrillOpen] = useState(false);
+	/** The Provtenta panel, like the drill panel. */
+	const [mockOpen, setMockOpen] = useState(false);
 	const dragging = useRef(false);
 
 	useEffect(() => {
@@ -112,13 +115,26 @@ export function GraphPane({ version, connected, running, onStart, drillRequest }
 		setCollapsed(false);
 		store(COLLAPSED_KEY, "0");
 		setSelected(undefined);
+		setMockOpen(false);
 		setDrillOpen(true);
 	}, [drillRequest]);
 
 	const select = (id: string | undefined) => {
 		setSelected(id);
-		if (id) setDrillOpen(false);
+		if (id) {
+			setDrillOpen(false);
+			setMockOpen(false);
+		}
 	};
+
+	const mock = useCallback(
+		(runId: string) => {
+			if (running && !window.confirm("En tur pågår i chatten. Avbryta den och starta en ny chatt?")) return;
+			setMockOpen(false);
+			onStart({ kind: "mock", grading_run_id: runId });
+		},
+		[running, onStart],
+	);
 
 	const start = useCallback(
 		(kind: TopicSeedKind, topic: string) => {
@@ -164,7 +180,7 @@ export function GraphPane({ version, connected, running, onStart, drillRequest }
 		<>
 			<div className="graph-pane" style={{ width }}>
 				<div className="graph-head">
-					<select value={subject ?? ""} onChange={(ev) => (store(SUBJECT_KEY, ev.target.value), setSubject(ev.target.value), setSelected(undefined), setDrillOpen(false))}>
+					<select value={subject ?? ""} onChange={(ev) => (store(SUBJECT_KEY, ev.target.value), setSubject(ev.target.value), setSelected(undefined), setDrillOpen(false), setMockOpen(false))}>
 						{!subject && <option value="">…</option>}
 						{subjects.map((s) => (
 							<option key={s.code} value={s.code}>
@@ -182,10 +198,21 @@ export function GraphPane({ version, connected, running, onStart, drillRequest }
 						disabled={!graph}
 						onClick={() => {
 							setSelected(undefined);
+							setMockOpen(false);
 							setDrillOpen(true);
 						}}
 					>
 						Drilla
+					</button>
+					<button
+						disabled={!graph}
+						onClick={() => {
+							setSelected(undefined);
+							setDrillOpen(false);
+							setMockOpen(true);
+						}}
+					>
+						Provtenta
 					</button>
 					<button className="icon" onClick={() => toggle(true)} title="Dölj kursgrafen">
 						«
@@ -197,7 +224,8 @@ export function GraphPane({ version, connected, running, onStart, drillRequest }
 					{graph && drillOpen && (
 						<DrillPanel key={graph.subject} subject={graph.subject} nodes={graph.nodes} busy={!connected} onStart={drill} onClose={() => setDrillOpen(false)} />
 					)}
-					{graph && node && !drillOpen && (
+					{graph && mockOpen && <MockPanel key={graph.subject} subject={graph.subject} busy={!connected} onStart={mock} onClose={() => setMockOpen(false)} />}
+					{graph && node && !drillOpen && !mockOpen && (
 						<NodePanel
 							node={node}
 							subject={graph.subject}

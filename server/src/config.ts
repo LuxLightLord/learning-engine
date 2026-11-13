@@ -18,6 +18,8 @@ export interface Config {
 	languagetoolDir: string | undefined;
 	/** Port of the local LanguageTool server (default 8081). */
 	languagetoolPort: number;
+	/** Port of the phone upload listener on the LAN (QR codes; default 5175, Plans/grader.md §2.4). */
+	phonePort: number;
 }
 
 function loadConfig(): Config {
@@ -54,6 +56,12 @@ function loadConfig(): Config {
 	if (!Number.isInteger(languagetoolPort) || languagetoolPort <= 0) {
 		throw new Error(`LANGUAGETOOL_PORT must be a positive integer, got "${ltPortRaw}"`);
 	}
+	const phonePortRaw = process.env.PHONE_PORT?.trim() || "5175";
+	const phonePort = Number(phonePortRaw);
+	if (!Number.isInteger(phonePort) || phonePort <= 0) {
+		throw new Error(`PHONE_PORT must be a positive integer, got "${phonePortRaw}"`);
+	}
+	if (phonePort === port) throw new Error(`PHONE_PORT (${phonePort}) must differ from PORT.`);
 	const resolvedVault = path.resolve(vaultPath);
 	if (!existsSync(path.join(resolvedVault, "Agent"))) {
 		throw new Error(`VAULT_PATH "${resolvedVault}" does not contain an Agent/ folder`);
@@ -68,6 +76,7 @@ function loadConfig(): Config {
 		deepgramApiKey: process.env.DEEPGRAM_API_KEY?.trim() || undefined,
 		languagetoolDir: process.env.LANGUAGETOOL_DIR?.trim() || undefined,
 		languagetoolPort,
+		phonePort,
 	};
 }
 

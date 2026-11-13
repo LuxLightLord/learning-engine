@@ -1,9 +1,24 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
-import type { DrillDifficulty, ExerciseAnswer, ExerciseAnswerType, ImageAttachment, McqAnswer, SessionSeed } from "../../server/src/protocol.ts";
+import type {
+	DrillDifficulty,
+	ExerciseAnswer,
+	ExerciseAnswerType,
+	GradingResultData,
+	GradingSummaryData,
+	ImageAttachment,
+	McqAnswer,
+	MockCardData,
+	SessionSeed,
+	WrittenAnswer,
+} from "../../server/src/protocol.ts";
 import { cancel, currentTarget, getDictationState, openCardTarget, setDictationNotifier, start, stop, useDictation } from "./dictation.ts";
 import { ChatsPanel } from "./ChatsPanel.tsx";
 import { DifficultySelect, difficultyFromSv } from "./DrillPicker.tsx";
 import { ExerciseCard } from "./ExerciseCard.tsx";
+import { GradingResult, GradingSummary } from "./GradingResult.tsx";
+import { IdleContext, MockCard } from "./MockCard.tsx";
+import { QrButton, readImage, type RequestPhoneToken, type SubscribePhone } from "./PhotoDrop.tsx";
+import { WrittenCard } from "./WrittenCard.tsx";
 import { GraphPane } from "./GraphPane.tsx";
 import { JobsPanel, jobsBadge } from "./JobsPanel.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -21,6 +36,12 @@ const TEACHING_SUMMARY_TOOL = "finish_teaching";
 const START_DRILL_TOOL = "start_drill";
 /** The Teacher's item end: shown as the item-done box (Drilla / Nästa item). */
 const COMPLETE_ITEM_TOOL = "complete_item";
+/** start_teaching with details.tenta_ready: the Till tentan box (a resumed run whose items are all done). */
+const START_TEACHING_TOOL = "start_teaching";
+/** Grader (Plans/grader.md): result card, mock card, summary box. */
+const GRADE_TOOL = "grade_problem";
+const SHOW_MOCK_TOOL = "show_mock";
+const FINISH_GRADING_TOOL = "finish_grading";
 const NEXT_PROMPT = /^Nästa uppgift · nivå: (.+)$/;
 
 /** teaching: set when the drill was started from the Teacher (the bar gets "Tillbaka till Teachern"). */
@@ -66,9 +87,16 @@ function currentDrill(items: ChatItem[]): DrillInfo | undefined {
 	return drill;
 }
 
+/** start_teaching details when all items are done and no graded tenta check exists. */
+type TentaReady = { tenta_ready: true; run_id: string; subject: string; topic: string };
+
 interface ItemHandlers {
 	onMcqAnswer: (id: string, answer: McqAnswer) => void;
 	onExerciseAnswer: (id: string, answer: ExerciseAnswer) => void;
+	onWrittenAnswer: (id: string, answer: WrittenAnswer) => void;
+	onMockSubmit: (runId: string, problems: { number: number; images: ImageAttachment[] }[], text: string) => void;
+	requestPhoneToken: RequestPhoneToken;
+	subscribePhone: SubscribePhone;
 	requestPreview: (type: ExerciseAnswerType, text: string) => Promise<{ latex: string | null; error?: string }>;
 	/** Seeded start from a summary box ("Fortsätt med Teachern"). */
 	onSeed: (seed: SessionSeed) => void;
@@ -76,29 +104,53 @@ interface ItemHandlers {
 	onSwitch: (seed: SessionSeed) => void;
 }
 
-/** Index of the chat item holding the latest item-done box, and that box's tool call id. */
-function latestItemDone(items: ChatItem[]): { index: number; id: string } | undefined {
+const isTentaReady = (p: Part): boolean =>
+	p.kind === "tool" && p.name === START_TEACHING_TOOL && p.status === "ok" && !!(p.details as Partial<TentaReady> | undefined)?.tenta_ready;
+const isTentaSummary = (p: Part): boolean =>
+	p.kind === "tool" && p.name === FINISH_GRADING_TOOL && p.status === "ok" && (p.details as Partial<GradingSummaryData> | undefined)?.kind === "tenta_check";
+
+/**
+ * Index of the chat item holding the latest action box (item-done box, Till tentan box, tenta-check summary box)
+ * and that box's tool call id: only its buttons are active.
+ */
+function latestActionBox(items: ChatItem[]): { index: number; id: string } | undefined {
 	for (let i = items.length - 1; i >= 0; i--) {
 		const it = items[i]!;
 		if (it.role !== "assistant") continue;
 		for (let j = it.parts.length - 1; j >= 0; j--) {
 			const p = it.parts[j]!;
-			if (p.kind === "tool" && p.name === COMPLETE_ITEM_TOOL && p.status === "ok" && p.details) return { index: i, id: p.id };
+			if (p.kind !== "tool") continue;
+			if ((p.name === COMPLETE_ITEM_TOOL && p.status === "ok" && p.details) || isTentaReady(p) || isTentaSummary(p)) return { index: i, id: p.id };
 		}
 	}
 	return undefined;
 }
 
-function readImage(file: File): Promise<ImageAttachment> {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onload = () => {
-			const url = reader.result as string;
-			resolve({ data: url.slice(url.indexOf(",") + 1), mimeType: file.type });
-		};
-		reader.onerror = () => reject(reader.error);
-		reader.readAsDataURL(file);
+/** Result cards replaced by a later regrade of the same graded problem: tool call ids per chat item index. */
+function supersededGradings(items: ChatItem[]): Map<number, string> {
+	const latest = new Map<string, string>();
+	const where: { index: number; id: string; graded: string }[] = [];
+	items.forEach((it, index) => {
+		if (it.role !== "assistant") return;
+		for (const p of it.parts) {
+			if (p.kind !== "tool" || p.name !== GRADE_TOOL || p.status !== "ok") continue;
+			const graded = (p.details as Partial<GradingResultData> | undefined)?.graded_id;
+			if (!graded) continue;
+			latest.set(graded, p.id);
+			where.push({ index, id: p.id, graded });
+		}
 	});
+	const out = new Map<number, string>();
+	for (const w of where) if (latest.get(w.graded) !== w.id) out.set(w.index, [out.get(w.index), w.id].filter(Boolean).join(","));
+	return out;
+}
+
+/** A phone photo as a composer attachment (the composer keeps File objects). */
+function photoFile(img: ImageAttachment, i: number): File {
+	const bin = atob(img.data);
+	const bytes = new Uint8Array(bin.length);
+	for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+	return new File([bytes], `mobil-${Date.now()}-${i}.jpg`, { type: img.mimeType });
 }
 
 const imgSrc = (i: ImageAttachment) => `data:${i.mimeType};base64,${i.data}`;
@@ -143,7 +195,10 @@ function SummaryBox({ part, onSeed }: { part: Extract<Part, { kind: "tool" }>; o
 function ItemDoneBox({ part, active, onSwitch }: { part: Extract<Part, { kind: "tool" }>; active: boolean; onSwitch: ItemHandlers["onSwitch"] }) {
 	const d = part.details as ItemDone;
 	const drill = () => onSwitch({ kind: "drill", subject: d.subject, items: [d.item_id], difficulty: "easy", teaching_run_id: d.run_id });
-	const next = () => onSwitch({ kind: "teach", subject: d.subject, topic: d.topic });
+	const next = () =>
+		d.next_label
+			? onSwitch({ kind: "teach", subject: d.subject, topic: d.topic })
+			: onSwitch({ kind: "tenta", subject: d.subject, topic: d.topic, teaching_run_id: d.run_id });
 	return (
 		<div className="msg report summary item-done">
 			<div className="report-title">✓ {d.item} klar</div>
@@ -160,11 +215,27 @@ function ItemDoneBox({ part, active, onSwitch }: { part: Extract<Part, { kind: "
 	);
 }
 
+/** start_teaching on a run whose items are all done and that has no graded tenta check: Till tentan. */
+function TentaReadyBox({ part, active, onSwitch }: { part: Extract<Part, { kind: "tool" }>; active: boolean; onSwitch: ItemHandlers["onSwitch"] }) {
+	const d = part.details as TentaReady;
+	return (
+		<div className="msg report summary item-done">
+			<div className="report-title">Alla items klara · {d.topic}</div>
+			<div>Nästa steg är tentakontrollen: Gradern väljer 1–2 tentauppgifter, du löser dem på papper och lämnar in foton.</div>
+			<div className="item-done-actions">
+				<button className="send" disabled={!active} onClick={() => onSwitch({ kind: "tenta", subject: d.subject, topic: d.topic, teaching_run_id: d.run_id })}>
+					Till tentan
+				</button>
+			</div>
+		</div>
+	);
+}
+
 /**
  * Memoized: only items whose object (or handlers) changed re-render, not the whole history on each keystroke.
  * activeDone: the tool call id of the item-done box whose buttons are active (only passed to the item holding it).
  */
-const Item = memo(function Item({ item, h, activeDone }: { item: ChatItem; h: ItemHandlers; activeDone?: string }) {
+const Item = memo(function Item({ item, h, activeDone, superseded }: { item: ChatItem; h: ItemHandlers; activeDone?: string; superseded?: string }) {
 	switch (item.role) {
 		case "user":
 			return (
@@ -203,6 +274,16 @@ const Item = memo(function Item({ item, h, activeDone }: { item: ChatItem; h: It
 							<McqCard key={i} part={p} onAnswer={h.onMcqAnswer} />
 						) : p.kind === "exercise" ? (
 							<ExerciseCard key={i} part={p} onAnswer={h.onExerciseAnswer} requestPreview={h.requestPreview} />
+						) : p.kind === "written" ? (
+							<WrittenCard key={i} part={p} onAnswer={h.onWrittenAnswer} requestToken={h.requestPhoneToken} subscribePhone={h.subscribePhone} />
+						) : p.name === GRADE_TOOL && p.status === "ok" && p.details ? (
+							<GradingResult key={i} data={p.details as GradingResultData} superseded={!!superseded?.split(",").includes(p.id)} />
+						) : p.name === SHOW_MOCK_TOOL && p.status === "ok" && p.details ? (
+							<MockCard key={i} data={p.details as MockCardData} onSubmit={h.onMockSubmit} requestToken={h.requestPhoneToken} subscribePhone={h.subscribePhone} />
+						) : p.name === FINISH_GRADING_TOOL && p.status === "ok" && p.details ? (
+							<GradingSummary key={i} data={p.details as GradingSummaryData} text={p.result ?? ""} active={activeDone === p.id} onSwitch={h.onSwitch} />
+						) : isTentaReady(p) ? (
+							<TentaReadyBox key={i} part={p} active={activeDone === p.id} onSwitch={h.onSwitch} />
 						) : (p.name === CALIBRATION_SUMMARY_TOOL || p.name === TEACHING_SUMMARY_TOOL) && p.status === "ok" && p.result ? (
 							<SummaryBox key={i} part={p} onSeed={h.onSeed} />
 						) : p.name === COMPLETE_ITEM_TOOL && p.status === "ok" && p.details ? (
@@ -386,12 +467,33 @@ export function App() {
 		[engineSwitchTo],
 	);
 	// Stable across keystrokes so the memoized Items don't re-render.
-	const { answerMcq, answerExercise, requestPreview } = e;
+	const { answerMcq, answerExercise, answerWritten, mockSubmit, requestPhoneToken, subscribePhone, requestPreview } = e;
 	const handlers: ItemHandlers = useMemo(
-		() => ({ onMcqAnswer: answerMcq, onExerciseAnswer: answerExercise, requestPreview, onSeed: startSeeded, onSwitch: switchTo }),
-		[answerMcq, answerExercise, requestPreview, startSeeded, switchTo],
+		() => ({
+			onMcqAnswer: answerMcq,
+			onExerciseAnswer: answerExercise,
+			onWrittenAnswer: answerWritten,
+			onMockSubmit: mockSubmit,
+			requestPhoneToken,
+			subscribePhone,
+			requestPreview,
+			onSeed: startSeeded,
+			onSwitch: switchTo,
+		}),
+		[answerMcq, answerExercise, answerWritten, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo],
 	);
-	const doneBox = useMemo(() => latestItemDone(items), [items]);
+	const doneBox = useMemo(() => latestActionBox(items), [items]);
+	const superseded = useMemo(() => supersededGradings(items), [items]);
+
+	// Phone photos for the composer (📱) become attachments.
+	useEffect(
+		() =>
+			subscribePhone((u) => {
+				if (u.target.kind !== "composer") return;
+				setAttachments((cur) => [...cur, ...u.images.map((image, i) => ({ file: photoFile(image, i), image }))]);
+			}),
+		[subscribePhone],
+	);
 	const doneActive = doneBox && !running && connected ? doneBox : undefined;
 
 	const pickerOptions = agent && !agents.includes(agent.agent) ? [agent.agent, ...agents] : agents;
@@ -462,13 +564,15 @@ export function App() {
 			<div className="workspace">
 				<GraphPane version={e.graphVersion} connected={connected} running={running} onStart={startSeededNow} drillRequest={drillRequest} />
 				<div className="chat">
-					<main>
-						{items.map((item, i) => (
-							<Item key={i} item={item} h={handlers} activeDone={doneActive?.index === i ? doneActive.id : undefined} />
-						))}
-						{running && <div className="working">…</div>}
-						<div ref={bottom} />
-					</main>
+					<IdleContext.Provider value={!running && connected}>
+						<main>
+							{items.map((item, i) => (
+								<Item key={i} item={item} h={handlers} activeDone={doneActive?.index === i ? doneActive.id : undefined} superseded={superseded.get(i)} />
+							))}
+							{running && <div className="working">…</div>}
+							<div ref={bottom} />
+						</main>
+					</IdleContext.Provider>
 
 					<footer>
 						{drill && drillLevel && (
@@ -504,6 +608,7 @@ export function App() {
 							<button onClick={() => fileInput.current?.click()} title={acceptsPdf ? "Bifoga bilder eller PDF" : "Attach image"}>
 								📎
 							</button>
+							<QrButton target={{ kind: "composer" }} requestToken={requestPhoneToken} disabled={!connected} title="Bilder från mobilen (QR)" />
 							<MicButton target={chatTarget} disabled={!connected} />
 							<input
 								ref={fileInput}

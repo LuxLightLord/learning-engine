@@ -9,6 +9,7 @@ import { supabase } from "../supabase.ts";
 import { ToolError } from "../tools/util.ts";
 import type { AnswerSpec } from "../sympy/checker.ts";
 import type { DrillDifficulty } from "../protocol.ts";
+import { findGradingRun, type GradingRun } from "../grading/store.ts";
 
 export type PlanStatus = "pending" | "active" | "done" | "skipped";
 export interface PlanEntry {
@@ -319,24 +320,33 @@ export async function drillsOfTeachingRun(runId: string): Promise<{ run: DrillRu
 	});
 }
 
-// ---------- calibration, teaching OR drill run (shared tools: ask_mcq, ask_exercise, set_mastery, difficulties) ----------
+// ---------- calibration, teaching, drill OR grading run (shared tools: ask_mcq, ask_exercise, set_mastery, difficulties) ----------
 
-export type AnyRun = { kind: "calibration"; run: CalibrationRun } | { kind: "teaching"; run: TeachingRun } | { kind: "drill"; run: DrillRun };
+export type AnyRun =
+	| { kind: "calibration"; run: CalibrationRun }
+	| { kind: "teaching"; run: TeachingRun }
+	| { kind: "drill"; run: DrillRun }
+	| { kind: "grading"; run: GradingRun };
 
-/** Look up a run id among calibration, teaching and drill runs. */
+/** Look up a run id among calibration, teaching, drill and grading runs. */
 export async function getAnyRun(id: string): Promise<AnyRun> {
 	if (!isUuid(id)) throw new ToolError(`Invalid run id "${id}".`);
 	const t = await findTeachingRun(id);
 	if (t) return { kind: "teaching", run: t };
 	const d = await findDrillRun(id);
 	if (d) return { kind: "drill", run: d };
+	const g = await findGradingRun(id);
+	if (g) return { kind: "grading", run: g };
 	return { kind: "calibration", run: await getCalibrationRun(id) };
 }
 
-/** A drill run is always active (it has no status). */
+/**
+ * A drill run is always active (it has no status). A grading run is always usable too: mastery and
+ * difficulties may follow a regrade after finish_grading (Plans/grader.md).
+ */
 export async function getAnyActiveRun(id: string): Promise<AnyRun> {
 	const r = await getAnyRun(id);
-	if (r.kind === "drill") return r;
+	if (r.kind === "drill" || r.kind === "grading") return r;
 	if (r.run.status !== "active") {
 		const how = r.kind === "teaching" ? "start_teaching" : "start_calibration";
 		throw new ToolError(`${r.kind === "teaching" ? "Teaching" : "Calibration"} run ${r.run.id} is already finished. Start a new one with ${how}.`);
@@ -344,13 +354,20 @@ export async function getAnyActiveRun(id: string): Promise<AnyRun> {
 	return r;
 }
 
-/** Column values linking a row (quiz attempt, mastery, difficulty) to its run. */
-export function runColumns(r: AnyRun): { run_id: string | null; teaching_run_id: string | null; drill_run_id: string | null } {
+/** Column values linking a mastery or difficulty row to its run (every link column, so an upsert resets the others). */
+export function runColumns(r: AnyRun): { run_id: string | null; teaching_run_id: string | null; drill_run_id: string | null; grading_run_id: string | null } {
 	return {
 		run_id: r.kind === "calibration" ? r.run.id : null,
 		teaching_run_id: r.kind === "teaching" ? r.run.id : null,
 		drill_run_id: r.kind === "drill" ? r.run.id : null,
+		grading_run_id: r.kind === "grading" ? r.run.id : null,
 	};
+}
+
+/** Column values linking a quiz attempt to its run (quiz attempts have no grading link; ask_mcq rejects grading runs). */
+export function attemptRunColumns(r: AnyRun): { run_id: string | null; teaching_run_id: string | null; drill_run_id: string | null } {
+	const { grading_run_id: _g, ...cols } = runColumns(r);
+	return cols;
 }
 
 // ---------- exercises ----------
