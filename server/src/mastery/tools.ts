@@ -233,14 +233,14 @@ function buildAskMcq(ctx: ToolContext) {
 		name: "ask_mcq",
 		label: "Ask MCQ",
 		description:
-			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and, in calibration runs, a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns the choice (or "vet inte"), the confidence (calibration runs only) and right/wrong. The attempt is stored. The card shows the points.',
+			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and, in calibration runs, a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns the choice (or "vet inte"), the confidence (calibration runs only) and right/wrong. The attempt is stored. The card shows the points. The options are shuffled before they are shown; the result names the options by text and by their shown letter.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The calibration or teaching run (from start_calibration / start_teaching)" }),
 			item: Type.String({ description: "Item id or name that the question tests" }),
 			level: Type.Integer({ minimum: 1, maximum: 3, description: "1 känner till, 2 förstår, 3 kan tillämpa" }),
 			question: Type.String({ description: "Swedish, Markdown + LaTeX math; no hints" }),
 			options: Type.Array(Type.String(), { minItems: 3, maxItems: 5, description: "3–5 options, exactly one correct" }),
-			correct_index: Type.Integer({ minimum: 0, description: "0-based index of the correct option" }),
+			correct_index: Type.Integer({ minimum: 0, description: "0-based index of the correct option in your list (the options are shuffled before showing)" }),
 			explanation: Type.String({ description: 'Short Swedish explanation shown on "Varför?" after answering' }),
 			points: Type.Number({
 				exclusiveMinimum: 0,
@@ -261,20 +261,29 @@ function buildAskMcq(ctx: ToolContext) {
 			if (!p.question.trim()) throw new ToolError("The question must not be empty.");
 			if (!Number.isFinite(p.points) || p.points <= 0) throw new ToolError("points must be > 0.");
 
+			// Shuffle the options (Fisher–Yates) so the key's position doesn't follow the model's order.
+			const perm = options.map((_, i) => i);
+			for (let i = perm.length - 1; i > 0; i--) {
+				const j = Math.floor(Math.random() * (i + 1));
+				[perm[i], perm[j]] = [perm[j], perm[i]];
+			}
+			const shown = perm.map((i) => options[i]);
+			const shownKey = perm.indexOf(p.correct_index);
+
 			const slider = run.kind === "calibration";
 			const askedAt = new Date();
 			let answer;
 			try {
-				answer = await ctx.ui.askMcq({ id: toolCallId, question: p.question, options, confidence: slider, points: p.points }, signal);
+				answer = await ctx.ui.askMcq({ id: toolCallId, question: p.question, options: shown, confidence: slider, points: p.points }, signal);
 			} catch (err) {
 				throw new ToolError(`The card was not answered: ${(err as Error).message} No attempt was stored.`);
 			}
 			const answeredAt = new Date();
 			const idx = answer.answer_index;
-			if (idx !== null && (!Number.isInteger(idx) || idx < 0 || idx >= options.length)) throw new ToolError("Invalid answer from the UI.");
+			if (idx !== null && (!Number.isInteger(idx) || idx < 0 || idx >= shown.length)) throw new ToolError("Invalid answer from the UI.");
 			const conf = slider ? answer.confidence : null;
 			if (conf !== null && (!Number.isInteger(conf) || conf < 0 || conf > 100)) throw new ToolError("Invalid confidence from the UI.");
-			const correct = idx === null ? null : idx === p.correct_index;
+			const correct = idx === null ? null : idx === shownKey;
 			const thoughts = normalizeThoughts(answer.thoughts);
 
 			let attemptId = "?";
@@ -287,8 +296,8 @@ function buildAskMcq(ctx: ToolContext) {
 							item_id: item.id,
 							level,
 							question: p.question,
-							options,
-							correct_index: p.correct_index,
+							options: shown,
+							correct_index: shownKey,
 							explanation: p.explanation,
 							answer_index: idx,
 							confidence: idx === null ? null : conf,
@@ -306,14 +315,15 @@ function buildAskMcq(ctx: ToolContext) {
 				attemptId = row.id;
 				emitPauseChanged();
 			} finally {
-				ctx.ui.showResult(toolCallId, { correct_index: p.correct_index, explanation: p.explanation, item: item.name, level });
+				ctx.ui.showResult(toolCallId, { correct_index: shownKey, explanation: p.explanation, item: item.name, level });
 			}
 
 			const head = `Attempt [${attemptId}] · ${item.name} · level ${levelLabel(level)}: `;
 			const th = thoughts ? ` · thoughts: "${clip(thoughts, 4000)}"` : " · no thoughts";
 			const reminder = run.kind === "teaching" ? COMMENT_REMINDER : "";
-			if (idx === null) return ok(`${head}VET INTE (the user doesn't know)${th}.${reminder}`);
-			return ok(`${head}chose ${letter(idx)} ("${clip(options[idx], 120)}")${slider ? ` · confidence ${conf ?? "?"} %` : ""} · ${correct ? "RIGHT" : `WRONG (key ${letter(p.correct_index)})`}${th}.${reminder}`);
+			const key = `key "${clip(shown[shownKey], 120)}", shown as ${letter(shownKey)}`;
+			if (idx === null) return ok(`${head}VET INTE (the user doesn't know; ${key})${th}.${reminder}`);
+			return ok(`${head}chose "${clip(shown[idx], 120)}" (shown as ${letter(idx)})${slider ? ` · confidence ${conf ?? "?"} %` : ""} · ${correct ? "RIGHT" : `WRONG (${key})`}${th}.${reminder}`);
 		},
 	});
 }

@@ -200,6 +200,15 @@ button.icon { padding: 2px 8px; }
 .exercise-key { display: flex; gap: 6px; align-items: baseline; }
 .exercise-key .md p { margin: 2px 0; }
 .mcq-verdict.pending { color: var(--accent); }
+.mcq-verdict.partial { color: var(--warn); }
+.exercise-part + .exercise-part { margin-top: 12px; }
+.exercise-part-label { margin-top: 10px; font-weight: 600; }
+.exercise-part-label .md p { margin: 0; }
+.exercise-part .exercise-part-label + .exercise-input { margin-top: 4px; }
+.exercise-part-result { margin-top: 8px; padding: 4px 0 4px 10px; border-left: 2px solid #444; }
+.exercise-part-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.exercise-part-head .exercise-part-label { margin-top: 0; }
+.exercise-part-head code { background: #15161a; padding: 1px 6px; border-radius: 4px; }
 .msg.report.summary.paused { border-left-color: var(--warn); }
 .msg.report.summary.paused .report-title { color: var(--warn); }
 .summary-action { margin-top: 8px; }

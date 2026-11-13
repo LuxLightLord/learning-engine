@@ -36,7 +36,8 @@ export type ExercisePart = {
 	kind: "exercise";
 	id: string;
 	problem: string;
-	answer_type: ExerciseAnswerType;
+	/** 1+ answer fields (label null for a single part). */
+	parts: { label: string | null; answer_type: ExerciseAnswerType }[];
 	/** Exam-equivalent points (shown on the card). */
 	points: number;
 	/** open: waiting for the user; sent: answered, waiting for the result; done: result shown (may still be "pending" until judged); aborted: never answered. */
@@ -274,7 +275,7 @@ export function useEngine() {
 					setItems((it) =>
 						updateTurn(it, (parts) => [
 							...parts,
-							{ kind: "exercise", id: msg.id, problem: msg.problem, answer_type: msg.answer_type, points: msg.points, status: "open" },
+							{ kind: "exercise", id: msg.id, problem: msg.problem, parts: msg.parts, points: msg.points, status: "open" },
 						]),
 					);
 					break;

@@ -24,7 +24,7 @@ export type ClientMessage =
 	| { type: "job_retry"; id: string }
 	/** Answer to an open MCQ card. answer_index null = "Vet inte"; confidence null = "Vet inte" or no slider. */
 	| ({ type: "mcq_answer"; id: string } & McqAnswer)
-	/** Answer to an open exercise card. answer null = "Vet inte". */
+	/** Answer to an open exercise card. answers null = "Vet inte" (whole card); a null element = an empty part. */
 	| ({ type: "exercise_answer"; id: string } & ExerciseAnswer)
 	/** Live preview of an exercise answer (rendered by SymPy). */
 	| { type: "preview_request"; id: string; answer_type: ExerciseAnswerType; text: string }
@@ -67,25 +67,34 @@ export type ExerciseAnswerType = "expression" | "ode" | "tuple" | "set" | "limit
 export interface ExerciseCard {
 	id: string;
 	problem: string;
-	answer_type: ExerciseAnswerType;
+	/** 1+ answer fields; label is null for a single part. */
+	parts: { label: string | null; answer_type: ExerciseAnswerType }[];
 	/** What the exercise would be worth on the course exam (shown on the card). */
 	points: number;
 }
 
 export interface ExerciseAnswer {
-	/** Calculator-style text; null = "Vet inte". */
-	answer: string | null;
+	/** Calculator-style text per part; null = "Vet inte" (whole card); a null element = that part left empty. */
+	answers: (string | null)[] | null;
 	/** Thoughtbox text (spoken or typed reasoning); null = none. */
 	thoughts: string | null;
 }
 
-/** Shown on the card after answering (pending = "Rättas…" until the Teacher judges). */
-export interface ExerciseResult {
-	status: "correct" | "incorrect" | "dontknow" | "pending";
+/** One part's result on the card (dontknow = left empty; pending = "Rättas…" until the Teacher judges). */
+export interface ExerciseResultPart {
+	label: string | null;
 	answer_display: string;
-	solution: string;
+	answer: string | null;
+	status: "correct" | "incorrect" | "dontknow" | "pending";
 	checked_by: "sympy" | "ai" | null;
 	note: string | null;
+}
+
+/** Shown on the card after answering (pending = some part is "Rättas…" until the Teacher judges). */
+export interface ExerciseResult {
+	status: "correct" | "partial" | "incorrect" | "dontknow" | "pending";
+	parts: ExerciseResultPart[];
+	solution: string;
 	/** Item name. */
 	item: string;
 }

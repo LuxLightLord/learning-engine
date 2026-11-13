@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { ExerciseAnswer, ExerciseAnswerType, ImageAttachment, McqAnswer, SessionSeed } from "../../server/src/protocol.ts";
 import { cancel, currentTarget, getDictationState, openCardTarget, setDictationNotifier, start, stop, useDictation } from "./dictation.ts";
 import { ExerciseCard } from "./ExerciseCard.tsx";
@@ -71,7 +71,8 @@ function SummaryBox({ part, onSeed }: { part: Extract<Part, { kind: "tool" }>; o
 	);
 }
 
-function Item({ item, h }: { item: ChatItem; h: ItemHandlers }) {
+/** Memoized: only items whose object (or handlers) changed re-render, not the whole history on each keystroke. */
+const Item = memo(function Item({ item, h }: { item: ChatItem; h: ItemHandlers }) {
 	switch (item.role) {
 		case "user":
 			return (
@@ -149,7 +150,7 @@ function Item({ item, h }: { item: ChatItem; h: ItemHandlers }) {
 				</div>
 			);
 	}
-}
+});
 
 const isImageFile = (f: File) => f.type.startsWith("image/");
 const isPdfFile = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
@@ -210,10 +211,14 @@ export function App() {
 		cancel();
 		e.switchAgent(name);
 	};
-	const startSeededNow = (seed: SessionSeed) => {
-		cancel();
-		e.startSeeded(seed);
-	};
+	const engineStartSeeded = e.startSeeded;
+	const startSeededNow = useCallback(
+		(seed: SessionSeed) => {
+			cancel();
+			engineStartSeeded(seed);
+		},
+		[engineStartSeeded],
+	);
 
 	const addFiles = async (files: Iterable<File>) => {
 		const list = [...files];
@@ -254,11 +259,19 @@ export function App() {
 	};
 
 	/** Seeded start (graph panel / summary box); confirm when a turn is running. */
-	const startSeeded = (seed: SessionSeed) => {
-		if (running && !window.confirm("En tur pågår i chatten. Avbryta den och starta en ny chatt?")) return;
-		startSeededNow(seed);
-	};
-	const handlers: ItemHandlers = { onMcqAnswer: e.answerMcq, onExerciseAnswer: e.answerExercise, requestPreview: e.requestPreview, onSeed: startSeeded };
+	const startSeeded = useCallback(
+		(seed: SessionSeed) => {
+			if (running && !window.confirm("En tur pågår i chatten. Avbryta den och starta en ny chatt?")) return;
+			startSeededNow(seed);
+		},
+		[running, startSeededNow],
+	);
+	// Stable across keystrokes so the memoized Items don't re-render.
+	const { answerMcq, answerExercise, requestPreview } = e;
+	const handlers: ItemHandlers = useMemo(
+		() => ({ onMcqAnswer: answerMcq, onExerciseAnswer: answerExercise, requestPreview, onSeed: startSeeded }),
+		[answerMcq, answerExercise, requestPreview, startSeeded],
+	);
 
 	const pickerOptions = agent && !agents.includes(agent.agent) ? [agent.agent, ...agents] : agents;
 

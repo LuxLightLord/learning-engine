@@ -9,7 +9,7 @@ import { getSubjectById, isUuid, loadGraph, q, resolveItem } from "../graph/stor
 import { COMMENT_REMINDER, formatScope, normalizeThoughts, topicScope } from "../mastery/tools.ts";
 import { localDate } from "../mastery/store.ts";
 import { emitPauseChanged } from "../pause.ts";
-import type { ExerciseResult } from "../protocol.ts";
+import type { ExerciseResult, ExerciseResultPart } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
 import { ANSWER_TYPES, type AnswerSpec, type AnswerType, checkAnswer, validateSpec } from "../sympy/checker.ts";
 import type { ToolContext, ToolUi } from "../tools/registry.ts";
@@ -17,6 +17,8 @@ import { ok, stringEnum, ToolError } from "../tools/util.ts";
 import {
 	activeOrNewTeachingRun,
 	addTeachingNote,
+	type AnswerPartKey,
+	type AttemptPart,
 	type Exercise,
 	getActiveTeachingRun,
 	getExerciseAttempt,
@@ -238,8 +240,52 @@ export const finishTeaching = defineTool({
 
 // ---------- exercises ----------
 
+/** What a card result is built from besides the attempt's parts: per-part labels and keys, solution, item name. */
+type ResultBase = { keys: { label: string | null; display: string }[]; solution: string; item: string };
+
 /** Open exercise cards waiting for judge_exercise: attempt id → card. */
-const awaitingJudgement = new Map<string, { cardId: string; ui: ToolUi; base: Omit<ExerciseResult, "status" | "checked_by" | "note"> }>();
+const awaitingJudgement = new Map<string, { cardId: string; ui: ToolUi; base: ResultBase }>();
+
+type PartStatus = ExerciseResultPart["status"];
+const partStatus = (p: AttemptPart): PartStatus =>
+	p.answer === null ? "dontknow" : p.checked_by === null ? "pending" : p.correct ? "correct" : "incorrect";
+
+/** The attempt's summary columns and the card's overall status, from its parts (plan §3). */
+function summarize(parts: AttemptPart[]) {
+	const multi = parts.length > 1;
+	const undecided = parts.some((p) => p.answer !== null && p.checked_by === null);
+	const right = parts.filter((p) => p.answer !== null && p.correct === true).length;
+	const answer = multi ? parts.map((p, i) => `${i + 1}) ${p.answer ?? "–"}`).join("; ") : parts[0]!.answer;
+	const correct = undecided ? null : right === parts.length;
+	const checked_by: AttemptPart["checked_by"] = undecided ? null : parts.some((p) => p.checked_by === "ai") ? "ai" : "sympy";
+	const check_note = multi
+		? parts
+				.map((p, i) => (p.note ? `${i + 1}) ${p.note}` : null))
+				.filter((x) => x !== null)
+				.join("; ") || null
+		: parts[0]!.note;
+	const status: ExerciseResult["status"] = undecided ? "pending" : right === parts.length ? "correct" : right > 0 ? "partial" : "incorrect";
+	return { answer, correct, checked_by, check_note, status, right };
+}
+
+/** Card result from the parts; parts null = whole-card "Vet inte". */
+function cardResult(base: ResultBase, parts: AttemptPart[] | null): ExerciseResult {
+	const rows: ExerciseResultPart[] = base.keys.map((k, i) => {
+		const p = parts?.[i] ?? { answer: null, correct: null, checked_by: null, note: null };
+		const status = partStatus(p);
+		return { label: k.label, answer_display: k.display, answer: p.answer, status, checked_by: p.checked_by, note: status === "pending" ? null : p.note };
+	});
+	return { status: parts ? summarize(parts).status : "dontknow", parts: rows, solution: base.solution, item: base.item };
+}
+
+const overallText = (parts: AttemptPart[]): string => {
+	const s = summarize(parts);
+	const frac = `${s.right}/${parts.length}`;
+	if (s.status === "correct") return "RIGHT";
+	if (s.status === "partial") return `PARTIALLY RIGHT (${frac})`;
+	if (s.status === "incorrect") return parts.length > 1 ? `WRONG (${frac})` : "WRONG";
+	return `NEEDS_JUDGEMENT (${frac} right so far)`;
+};
 
 const specSchema = Type.Object(
 	{
@@ -315,13 +361,19 @@ function buildAskExercise(ctx: ToolContext) {
 		name: "ask_exercise",
 		label: "Ask exercise",
 		description:
-			'Show an exercise card and wait for the answer. The card has the problem, a calculator-style answer field with a live preview and "Vet inte". The answer is checked by SymPy against answer_spec; the result, the answer and (on "Visa lösning") your solution are shown on the card. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns right/wrong, or needs_judgement with an attempt id when SymPy can\'t decide (always for type text): then judge it with judge_exercise. The exercise and attempt are stored. The card shows the points.',
+			'Show an exercise card and wait for the answer. The card has the problem, 1–6 answer parts (answers), each with its own type and key and a calculator-style field with a live preview, and "Vet inte". Each part is checked separately by SymPy against its answer_spec; a label is required for every part when there are 2+ parts; a part left empty counts as "vet inte" for that part. The result (Rätt / Delvis rätt / Fel), the answers, each part\'s key and (on "Visa lösning") your solution are shown on the card. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns right/wrong per part, and needs_judgement with an attempt id for the parts SymPy can\'t decide (always for type text): then judge them with judge_exercise. The exercise and attempt are stored. The card shows the points.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The teaching run" }),
 			item: Type.String({ description: "Item id or name the exercise practises" }),
 			problem: Type.String({ description: "Swedish, Markdown + LaTeX; say what form the answer should have" }),
-			answer_spec: specSchema,
-			answer_display: Type.String({ description: "The answer as shown to the user after answering (Swedish, LaTeX)" }),
+			answers: Type.Array(
+				Type.Object({
+					label: Type.Optional(Type.String({ description: "Short Swedish label shown before the field, e.g. y(x) = or Intervall; required when there are 2+ parts" })),
+					answer_spec: specSchema,
+					answer_display: Type.String({ description: "This part's answer as shown to the user after answering (Swedish, LaTeX)" }),
+				}),
+				{ minItems: 1, maxItems: 6, description: "1–6 answer parts, each with its own type and key, checked separately" },
+			),
 			solution: Type.String({ description: "Full solution (Swedish, Markdown + LaTeX), shown on \"Visa lösning\"" }),
 			points: Type.Optional(
 				Type.Number({
@@ -336,10 +388,31 @@ function buildAskExercise(ctx: ToolContext) {
 			const run = await getActiveTeachingRun(p.run_id);
 			const item = await resolveItem(p.item);
 			if (!p.problem.trim()) throw new ToolError("The problem must not be empty.");
-			if (!p.answer_display.trim() || !p.solution.trim()) throw new ToolError("answer_display and solution must not be empty.");
-			const spec = buildSpec(p.answer_spec as SpecInput);
-			const v = await validateSpec(spec);
-			if ("error" in v) throw new ToolError(`The answer_spec key doesn't parse: ${v.error}. Fix it (calculator style: x^2/2 + sqrt(x), e^x, ln x, pi, oo).`);
+			if (!p.solution.trim()) throw new ToolError("The solution must not be empty.");
+			if (p.answers.length < 1 || p.answers.length > 6) throw new ToolError("answers must have 1–6 parts.");
+			const multi = p.answers.length > 1;
+			const keys: AnswerPartKey[] = [];
+			for (const [i, a] of p.answers.entries()) {
+				const label = a.label?.trim() || null;
+				if (multi && !label) throw new ToolError(`Part ${i + 1} needs a label (required for every part when there are 2+ parts).`);
+				const name = multi ? `Part ${i + 1} (${label}): ` : "";
+				if (!a.answer_display.trim()) throw new ToolError(`${name}answer_display must not be empty.`);
+				let spec: AnswerSpec;
+				try {
+					spec = buildSpec(a.answer_spec as SpecInput);
+				} catch (err) {
+					if (err instanceof ToolError && name) throw new ToolError(`${name}${err.message}`);
+					throw err;
+				}
+				keys.push({ label: multi ? label : null, spec, display: a.answer_display });
+			}
+			const checks = await Promise.all(keys.map((k) => validateSpec(k.spec)));
+			for (const [i, v] of checks.entries()) {
+				if ("error" in v) {
+					const name = multi ? `Part ${i + 1} (${keys[i]!.label}): the` : "The";
+					throw new ToolError(`${name} answer_spec key doesn't parse: ${v.error}. Fix it (calculator style: x^2/2 + sqrt(x), e^x, ln x, pi, oo).`);
+				}
+			}
 			if (p.points !== undefined && (!Number.isFinite(p.points) || p.points <= 0)) throw new ToolError("points must be > 0.");
 			let examProblemId: string | null = null;
 			let examPoints: number | null = null;
@@ -370,8 +443,7 @@ function buildAskExercise(ctx: ToolContext) {
 						teaching_run_id: run.id,
 						exam_problem_id: examProblemId,
 						problem: p.problem,
-						answer_spec: spec,
-						answer_display: p.answer_display,
+						answer_parts: keys,
 						solution: p.solution,
 						points,
 					})
@@ -381,21 +453,38 @@ function buildAskExercise(ctx: ToolContext) {
 			);
 
 			const askedAt = new Date();
+			const cardParts = keys.map((k) => ({ label: k.label, answer_type: k.spec.type }));
 			let answer;
 			try {
-				answer = await ctx.ui.askExercise({ id: toolCallId, problem: p.problem, answer_type: spec.type, points }, signal);
+				answer = await ctx.ui.askExercise({ id: toolCallId, problem: p.problem, parts: cardParts, points }, signal);
 			} catch (err) {
 				throw new ToolError(`The card was not answered: ${(err as Error).message} The exercise [${exercise.id}] was stored without an attempt.`);
 			}
 			const answeredAt = new Date();
-			const text = answer.answer === null ? null : String(answer.answer).trim();
-			if (text === "") throw new ToolError("Empty answer from the UI.");
+			let texts: (string | null)[] | null = null;
+			if (answer.answers !== null) {
+				if (!Array.isArray(answer.answers) || answer.answers.length !== keys.length) {
+					throw new ToolError(`The UI sent ${Array.isArray(answer.answers) ? answer.answers.length : "no"} answers for ${keys.length} parts.`);
+				}
+				texts = answer.answers.map((a) => (a === null ? null : String(a).trim() || null));
+				if (texts.every((t) => t === null)) throw new ToolError("Empty answer from the UI.");
+			}
 			const thoughts = normalizeThoughts(answer.thoughts);
 
-			const check = text === null ? undefined : await checkAnswer(spec, text);
-			const decided = check && check.result !== "undecided";
-			const correct = decided ? check!.result === "correct" : null;
-			const base = { answer_display: p.answer_display, solution: p.solution, item: item.name };
+			// Each non-empty part is checked separately (the helper queues the requests).
+			const parts: AttemptPart[] | null =
+				texts === null
+					? null
+					: await Promise.all(
+							texts.map(async (text, i): Promise<AttemptPart> => {
+								if (text === null) return { answer: null, correct: null, checked_by: null, note: null };
+								const check = await checkAnswer(keys[i]!.spec, text);
+								const decided = check.result !== "undecided";
+								return { answer: text, correct: decided ? check.result === "correct" : null, checked_by: decided ? "sympy" : null, note: check.note };
+							}),
+						);
+			const summary = parts ? summarize(parts) : { answer: null, correct: null, checked_by: null, check_note: null };
+			const base: ResultBase = { keys: keys.map((k) => ({ label: k.label, display: k.display })), solution: p.solution, item: item.name };
 			let attemptId = "?";
 			try {
 				const row = await q<{ id: string }>(
@@ -404,11 +493,12 @@ function buildAskExercise(ctx: ToolContext) {
 						.insert({
 							exercise_id: exercise.id,
 							teaching_run_id: run.id,
-							answer: text,
+							answer: summary.answer,
 							confidence: null,
-							correct,
-							checked_by: decided ? "sympy" : null,
-							check_note: check?.note ?? null,
+							correct: summary.correct,
+							checked_by: summary.checked_by,
+							check_note: summary.check_note,
+							parts,
 							thoughts,
 							asked_at: askedAt.toISOString(),
 							answered_at: answeredAt.toISOString(),
@@ -421,19 +511,44 @@ function buildAskExercise(ctx: ToolContext) {
 				attemptId = row.id;
 				emitPauseChanged();
 			} finally {
-				const status: ExerciseResult["status"] = text === null ? "dontknow" : decided ? (correct ? "correct" : "incorrect") : "pending";
-				ctx.ui.showExerciseResult(toolCallId, { ...base, status, checked_by: decided ? "sympy" : null, note: decided ? (check?.note ?? null) : null });
+				ctx.ui.showExerciseResult(toolCallId, cardResult(base, parts));
 			}
 
 			const head = `Attempt [${attemptId}] · exercise [${exercise.id}] · ${item.name}: `;
-			const th = thoughts ? ` · thoughts: "${clip(thoughts, 4000)}"` : " · no thoughts";
-			if (text === null) return ok(`${head}VET INTE (the user doesn't know)${th}.${COMMENT_REMINDER}`);
-			const given = `answered "${clip(text, 200)}"`;
-			if (decided) return ok(`${head}${given} · ${correct ? "RIGHT" : "WRONG"} (SymPy: ${check!.note})${th}.${COMMENT_REMINDER}`);
-			awaitingJudgement.set(attemptId, { cardId: toolCallId, ui: ctx.ui, base });
-			return ok(
-				`${head}${given} · NEEDS_JUDGEMENT (${check!.note})${th}. Judge it strictly against the key (${spec.type === "text" ? spec.key : p.answer_display}) and call judge_exercise("${attemptId}", correct, note) now; the card shows "Rättas…" until then.`,
-			);
+			const thoughtsText = thoughts ? `thoughts: "${clip(thoughts, 4000)}"` : "no thoughts";
+			if (parts === null) return ok(`${head}VET INTE (the user doesn't know) · ${thoughtsText}.${COMMENT_REMINDER}`);
+			const keyText = (i: number) => {
+				const spec = keys[i]!.spec;
+				return spec.type === "text" ? spec.key : keys[i]!.display;
+			};
+			const pending = parts.map((x, i) => (x.answer !== null && x.checked_by === null ? i + 1 : 0)).filter((n) => n > 0);
+			const judgeCall = `call judge_exercise("${attemptId}", parts: [{part, correct, note}]) now`;
+
+			if (!multi) {
+				const x = parts[0]!;
+				const given = `answered "${clip(x.answer, 200)}"`;
+				if (x.checked_by !== null) return ok(`${head}${given} · ${x.correct ? "RIGHT" : "WRONG"} (SymPy: ${x.note}) · ${thoughtsText}.${COMMENT_REMINDER}`);
+				awaitingJudgement.set(attemptId, { cardId: toolCallId, ui: ctx.ui, base });
+				return ok(
+					`${head}${given} · NEEDS_JUDGEMENT (${x.note}) · ${thoughtsText}. Judge part 1 strictly against its key (${keyText(0)}) and ${judgeCall}; the card shows "Rättas…" until then.`,
+				);
+			}
+
+			const lines = parts.map((x, i) => {
+				const name = `- Part ${i + 1} (${keys[i]!.label}): `;
+				if (x.answer === null) return `${name}left empty (vet inte)`;
+				const given = `answered "${clip(x.answer, 200)}"`;
+				if (x.checked_by !== null) return `${name}${given} · ${x.correct ? "RIGHT" : "WRONG"} (SymPy: ${x.note})`;
+				return `${name}${given} · NEEDS_JUDGEMENT (${x.note}; key: ${keyText(i)})`;
+			});
+			const out = [`${head}${overallText(parts)}`, ...lines, `· ${thoughtsText}`];
+			if (pending.length) {
+				awaitingJudgement.set(attemptId, { cardId: toolCallId, ui: ctx.ui, base });
+				out.push(
+					`Judge part${pending.length > 1 ? "s" : ""} ${pending.join(", ")} strictly against ${pending.length > 1 ? "their keys" : "its key"} and ${judgeCall}; the card shows "Rättas…" on ${pending.length > 1 ? "those parts" : "that part"} until then.`,
+				);
+			} else out.push(COMMENT_REMINDER.trim());
+			return ok(out.join("\n"));
 		},
 	});
 }
@@ -441,24 +556,51 @@ function buildAskExercise(ctx: ToolContext) {
 export const judgeExercise = defineTool({
 	name: "judge_exercise",
 	label: "Judge exercise",
-	description: "Judge an exercise attempt that SymPy couldn't decide (needs_judgement). Strict: equivalent to the key and in the asked form. The note (Swedish, short) is shown on the card.",
+	description:
+		"Judge the parts of an exercise attempt that SymPy couldn't decide (needs_judgement), all of them in one call. Strict: equivalent to the key and in the asked form. Parts SymPy decided stay as they are. Each note (Swedish, short) is shown on the card.",
 	parameters: Type.Object({
 		attempt_id: Type.String(),
-		correct: Type.Boolean(),
-		note: Type.String({ description: "Swedish, short: why it is right/wrong" }),
+		parts: Type.Array(
+			Type.Object({
+				part: Type.Integer({ minimum: 1, description: "Part number, 1-based" }),
+				correct: Type.Boolean(),
+				note: Type.String({ description: "Swedish, short: why it is right/wrong" }),
+			}),
+			{ minItems: 1, description: "Every undecided part, once" },
+		),
 	}),
 	async execute(_id, p) {
 		const a = await getExerciseAttempt(p.attempt_id);
 		if (a.answer === null) throw new ToolError("This attempt is a \"Vet inte\"; there is nothing to judge.");
-		if (a.checked_by !== null) throw new ToolError(`This attempt was already checked (${a.checked_by}: ${a.correct ? "right" : "wrong"}).`);
-		const note = p.note.trim() || null;
-		await q(supabase.from("exercise_attempts").update({ correct: p.correct, checked_by: "ai", check_note: note }).eq("id", a.id), "exercise_attempts");
+		if (!a.parts) throw new ToolError(`Attempt ${a.id} has no per-part data; it can't be judged.`);
+		const parts = a.parts.map((x) => ({ ...x }));
+		const seen = new Set<number>();
+		for (const j of p.parts) {
+			if (!Number.isInteger(j.part) || j.part < 1 || j.part > parts.length) {
+				throw new ToolError(`Part ${j.part} doesn't exist (the exercise has ${parts.length} part${parts.length > 1 ? "s" : ""}).`);
+			}
+			if (seen.has(j.part)) throw new ToolError(`Part ${j.part} is listed twice.`);
+			seen.add(j.part);
+			const x = parts[j.part - 1]!;
+			if (x.answer === null) throw new ToolError(`Part ${j.part} was left empty (vet inte); there is nothing to judge.`);
+			if (x.checked_by !== null) throw new ToolError(`Part ${j.part} was already checked (${x.checked_by}: ${x.correct ? "right" : "wrong"}).`);
+		}
+		const missing = parts.map((x, i) => (x.answer !== null && x.checked_by === null && !seen.has(i + 1) ? i + 1 : 0)).filter((n) => n > 0);
+		if (missing.length) throw new ToolError(`Judge all undecided parts in one call; missing: part ${missing.join(", ")}.`);
+		for (const j of p.parts) parts[j.part - 1] = { ...parts[j.part - 1]!, correct: j.correct, checked_by: "ai", note: j.note.trim() || null };
+		const s = summarize(parts);
+		await q(
+			supabase.from("exercise_attempts").update({ parts, correct: s.correct, checked_by: s.checked_by, check_note: s.check_note }).eq("id", a.id),
+			"exercise_attempts",
+		);
 		const card = awaitingJudgement.get(a.id);
 		if (card) {
 			awaitingJudgement.delete(a.id);
-			card.ui.showExerciseResult(card.cardId, { ...card.base, status: p.correct ? "correct" : "incorrect", checked_by: "ai", note });
+			card.ui.showExerciseResult(card.cardId, cardResult(card.base, parts));
 		}
-		return ok(`Attempt [${a.id}] judged ${p.correct ? "RIGHT" : "WRONG"}.${COMMENT_REMINDER}`);
+		if (parts.length === 1) return ok(`Attempt [${a.id}] judged ${parts[0]!.correct ? "RIGHT" : "WRONG"}.${COMMENT_REMINDER}`);
+		const judged = [...p.parts].sort((x, y) => x.part - y.part).map((j) => `part ${j.part} ${j.correct ? "RIGHT" : "WRONG"}`);
+		return ok(`Attempt [${a.id}] judged: ${judged.join(", ")} → ${overallText(parts)}.${COMMENT_REMINDER}`);
 	},
 });
 

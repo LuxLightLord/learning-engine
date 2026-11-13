@@ -51,6 +51,8 @@ public policies.
 - `0007_drop_hints.sql`: drops the exercise hints (`exercises.hints`, `exercise_attempts.hints_used`).
 - `0008_points_pause.sql`: points per card (`exercises.points`, `quiz_attempts.points`) + `app_settings`
   for the pause reminder.
+- `0009_exercise_parts.sql`: exercise cards with 1+ answer parts (`exercises.answer_parts` replaces
+  `answer_spec` / `answer_display`; `exercise_attempts.parts` holds the per-part answers and results).
 
 ## What happens on start
 

@@ -211,7 +211,10 @@ class Connection {
 					break;
 				}
 				case "exercise_answer":
-					this.answer("exercise", msg.id, { answer: msg.answer, thoughts: msg.thoughts ?? null } satisfies ExerciseAnswer);
+					if (msg.answers !== null && !(Array.isArray(msg.answers) && msg.answers.every((x) => x === null || typeof x === "string"))) {
+						throw new Error("Invalid exercise answer (answers must be null or a list of texts).");
+					}
+					this.answer("exercise", msg.id, { answers: msg.answers, thoughts: msg.thoughts ?? null } satisfies ExerciseAnswer);
 					break;
 				case "pause_set_threshold": {
 					const n = msg.threshold;

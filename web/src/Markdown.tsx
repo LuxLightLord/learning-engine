@@ -1,3 +1,4 @@
+import { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -10,7 +11,8 @@ function normalizeMath(src: string): string {
 		.replace(/\\\(([\s\S]+?)\\\)/g, (_m, inner: string) => `$${inner.trim()}$`);
 }
 
-export function Markdown({ text }: { text: string }) {
+/** Memoized: re-parsing markdown + KaTeX on every parent render (e.g. each keystroke in the chat box) is slow. */
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
 	return (
 		<div className="md">
 			<ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>
@@ -18,4 +20,4 @@ export function Markdown({ text }: { text: string }) {
 			</ReactMarkdown>
 		</div>
 	);
-}
+});

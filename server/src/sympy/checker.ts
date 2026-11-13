@@ -11,7 +11,7 @@ import { ENGINE_ROOT } from "../config.ts";
 export type AnswerType = "expression" | "ode" | "tuple" | "set" | "limit" | "interval" | "text";
 export const ANSWER_TYPES: readonly AnswerType[] = ["expression", "ode", "tuple", "set", "limit", "interval", "text"];
 
-/** Answer spec (stored in exercises.answer_spec). */
+/** Answer spec (stored per part in exercises.answer_parts[].spec). */
 export type AnswerSpec =
 	| { type: "expression"; value: string; vars?: string[]; tolerance?: number }
 	| { type: "ode"; equation: string; function: string; var: string; order: number; particular?: boolean }

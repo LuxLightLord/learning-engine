@@ -43,10 +43,25 @@ export interface Exercise {
 	teaching_run_id: string | null;
 	exam_problem_id: string | null;
 	problem: string;
-	answer_spec: AnswerSpec;
-	answer_display: string;
+	/** 1+ answer parts (migration 0009). */
+	answer_parts: AnswerPartKey[];
 	solution: string;
 	created_at: string;
+}
+
+/** One answer part of an exercise: label (null for a single part), key, key as shown to the user. */
+export interface AnswerPartKey {
+	label: string | null;
+	spec: AnswerSpec;
+	display: string;
+}
+
+/** One part of an exercise attempt. answer null = left empty ("vet inte" for that part). */
+export interface AttemptPart {
+	answer: string | null;
+	correct: boolean | null;
+	checked_by: "sympy" | "ai" | null;
+	note: string | null;
 }
 
 export interface ExerciseAttempt {
@@ -58,6 +73,8 @@ export interface ExerciseAttempt {
 	correct: boolean | null;
 	checked_by: "sympy" | "ai" | null;
 	check_note: string | null;
+	/** Per-part answers/results; null = whole-card "Vet inte". The columns above are the summary. */
+	parts: AttemptPart[] | null;
 	/** Thoughtbox text (spoken or typed reasoning); null = none. */
 	thoughts: string | null;
 	asked_at: string;
