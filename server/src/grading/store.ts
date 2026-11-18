@@ -8,7 +8,7 @@ import type { MockPanelData, MockState, WrittenProblem } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
 import { ToolError } from "../tools/util.ts";
 
-export type GradingKind = "tenta_check" | "mock" | "free";
+export type GradingKind = "tenta_check" | "mock" | "free" | "card";
 export type GradingStatus = "active" | "writing" | "submitted" | "finished";
 
 export interface GradingRun {

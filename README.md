@@ -73,6 +73,9 @@ Applied files are recorded in `public.schema_migrations`.
 - `0012_grader.sql`: the Grader: `grading_runs` (tenta check / mock / free; mock timer and phase) and
   `graded_problems` (transcription, points per part, feedback, unclear readings), plus `grading_run_id`
   links on mastery and difficulties.
+- `0013_memorize.sql`: Memorera: `cards` (prompt/answer/reference, SymPy check, write, ladder `after_id`, points, FSRS
+  state, pause) and `card_reviews` (the full review log), card batches in the job queue (`imports.kind`, `jobs.kind
+  = 'cards'`, `jobs.topic_id`, `jobs.card_scope`), grading runs of kind `card` and `graded_problems.card_id`.
 
 ## What happens on start
 
@@ -278,6 +281,43 @@ migration `0012_grader.sql`). Opus, thinking high.
   app, or add an inbound rule for TCP 5175 on private networks). No LAN address → the QR shows "Inget
   lokalt nätverk".
 
+## Memorera (flashcards, FSRS)
+
+Design: `Plans/memorera.md` in the vault; migration `0013_memorize.sql`. Open it with **Memorera** in the header
+(a new tab, `/memorera`): the card pane on the left and **its own chat** (CardMaker by default; its open chat is
+kept separately from the main tab's, `engine.chat.memorera`).
+
+- **Cards** are generated from the knowledge graph by the **CardMaker**: write "Skapa kort för TMA976" in the
+  Memorera chat (or pick CardMaker in the main app). It queues a card batch (one job per topic, `Agent/CardMakerTopic.md`)
+  in the jobs panel: press **Start**. Scoped requests ("bara bevisen som krävs", "kort för alla standardutvecklingar")
+  are done directly for up to ~3 items, else as jobs that only cover those items/kinds. Card kinds: definitions,
+  theorem statements, the ladder for required proofs (formulering → bevisets steg → helt bevis på papper) and
+  formulas/methods. Formula cards with a SymPy `check` are validated against their own expected answer.
+- **Filter** (instead of decks): courses × topics × kinds (Definitioner / Satser / Bevis / Formler & metoder) and
+  **Bara undervisade** (the item is done in a teaching run of the course, or its topic is marked done). Stored in
+  Supabase (`app_settings` `memorize`), so it is the same on both machines, as is **Nya kort per dag** (default 10).
+- **The card**: self-graded → **Visa svar** (Space), **Referens**, then Igen/Svårt/Bra/Lätt (keys 1–4) with the
+  wait per button; SymPy → answer field(s) with preview, **Kontrollera** (Enter) / **Vet inte**, then Rätt
+  (Svårt/Bra/Lätt) or Fel (Igen + **Jag hade rätt**); write cards → on paper, **Visa svar**, photos (file / paste
+  / drop / 📱) and **Lämna in för rättning** (before or after Visa svar): a fresh Grader chat in this tab grades it
+  with the card's earlier gradings in view and proposes a rating. The buttons are locked until the verdict and the
+  proposal is highlighted; you press the rating. Under the card: **Pausa kortet till imorgon** (schedule unchanged)
+  and **Fel i kortet** (a CardMaker chat about the card).
+- **Scheduler** (`server/src/memorize/scheduler.ts`): ts-fsrs, **FSRS-7**, retention 0.90, fuzz on, learning step
+  1 min (a card another card builds on: 1 min → 1 h, "recall twice"), relearning 1 min, reviews due at local
+  midnight. A ladder card is introduced once the card before it is learned (state Review). The queue is Lin_Alg's:
+  reviews and new cards alternate, a due learning card every third slot, then missed cards within 20 min.
+  The current card is kept in `sessionStorage`, so a reload keeps it.
+- **Fitting** (`server/src/memorize/optimize.ts`, `@open-spaced-repetition/binding`): on Engine start and every 24 h,
+  from 1000 reviews, then every +1000 or monthly (≥ 100 new). The fitted parameters are kept only if their log loss
+  on the review log is lower than the current ones' (`app_settings` `fsrs`); a failure is shown on the page and
+  reviews go on with the old parameters.
+- **Översikt**: forecast (7/14/30 days, stacked by card kind, exams marked), the new-card plan per course vs the
+  next exam, and the card list with status.
+- **Learning state**: reviews only move the schedule; only Grader hand-ins set mastery and difficulties. Reviews
+  count for 💧 with the card's points, once per card within the hour; the hand-in grading doesn't count on top.
+- Tests without the model: `npx tsx src/memorize/test.ts` (from `server/`).
+
 ## Pauspåminnelse
 
 A break reminder (from Lin_Alg): after enough points in the last hour, take a short pause and drink water.
@@ -345,6 +385,8 @@ server/   Node + TypeScript (Express + ws, pi SDK)
   src/teaching/          teaching runs/notes/progress, exercise cards (ask_exercise, judge_exercise),
                          drill runs (drill.ts: start_drill)
   src/grading/           Grader: grading runs, graded problems, mock timer/panel (store) + tools
+  src/memorize/          Memorera: cards/filters/state/overview (store), FSRS + queue (scheduler), fitting
+                         (optimize), CardMaker + card-grading tools; test.ts = scheduler unit tests
   src/phone.ts           LAN phone upload listener (QR tokens)
   src/graph/course.ts    course graph (nodes, derived edges, cycle-breaking, status) for /api/course-graph
   src/graph/review.ts    analyze_graph, queue_graph_review, list_exams, set_exam_reserved

@@ -83,7 +83,13 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 
 function page(t: TokenEntry): string {
 	const what =
-		t.target.kind === "composer" ? "Bilder till chatten" : t.target.kind === "card" ? `Tentakort · uppgift ${t.target.problem}` : "Provtenta";
+		t.target.kind === "composer"
+			? "Bilder till chatten"
+			: t.target.kind === "card"
+				? `Tentakort · uppgift ${t.target.problem}`
+				: t.target.kind === "memorize_card"
+					? "Memorera · kort"
+					: "Provtenta";
 	const picker = t.problems?.length
 		? `<label>Uppgift <select name="problem">${t.problems.map((n) => `<option value="${n}">${n}</option>`).join("")}</select></label>`
 		: "";

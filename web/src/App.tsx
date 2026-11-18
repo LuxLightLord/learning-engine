@@ -20,6 +20,7 @@ import { IdleContext, MockCard } from "./MockCard.tsx";
 import { QrButton, readImage, type RequestPhoneToken, type SubscribePhone } from "./PhotoDrop.tsx";
 import { WrittenCard } from "./WrittenCard.tsx";
 import { GraphPane } from "./GraphPane.tsx";
+import { MemorizePane } from "./MemorizePane.tsx";
 import { JobsPanel, jobsBadge } from "./JobsPanel.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { McqCard } from "./McqCard.tsx";
@@ -27,7 +28,7 @@ import { MicButton } from "./MicButton.tsx";
 import { PauseBadge, PauseModal } from "./PauseModal.tsx";
 import { useTextTarget } from "./useTextTarget.ts";
 import { SpellField } from "./SpellField.tsx";
-import { DRILL_AGENT, useEngine, type Attachment, type ChatItem, type Part } from "./useEngine.ts";
+import { DRILL_AGENT, useEngine, type Attachment, type ChatItem, type Page, type Part } from "./useEngine.ts";
 
 /** Tools whose successful result is shown as a visible summary box (end of a calibration / lesson). */
 const CALIBRATION_SUMMARY_TOOL = "finish_calibration";
@@ -40,6 +41,8 @@ const COMPLETE_ITEM_TOOL = "complete_item";
 const START_TEACHING_TOOL = "start_teaching";
 /** Grader (Plans/grader.md): result card, mock card, summary box. */
 const GRADE_TOOL = "grade_problem";
+/** Memorera hand-in (Plans/memorera.md): the same result card; the card pane reads its details. */
+const GRADE_CARD_TOOL = "grade_card";
 const SHOW_MOCK_TOOL = "show_mock";
 const FINISH_GRADING_TOOL = "finish_grading";
 const NEXT_PROMPT = /^Nästa uppgift · nivå: (.+)$/;
@@ -133,7 +136,7 @@ function supersededGradings(items: ChatItem[]): Map<number, string> {
 	items.forEach((it, index) => {
 		if (it.role !== "assistant") return;
 		for (const p of it.parts) {
-			if (p.kind !== "tool" || p.name !== GRADE_TOOL || p.status !== "ok") continue;
+			if (p.kind !== "tool" || (p.name !== GRADE_TOOL && p.name !== GRADE_CARD_TOOL) || p.status !== "ok") continue;
 			const graded = (p.details as Partial<GradingResultData> | undefined)?.graded_id;
 			if (!graded) continue;
 			latest.set(graded, p.id);
@@ -276,7 +279,7 @@ const Item = memo(function Item({ item, h, activeDone, superseded }: { item: Cha
 							<ExerciseCard key={i} part={p} onAnswer={h.onExerciseAnswer} requestPreview={h.requestPreview} />
 						) : p.kind === "written" ? (
 							<WrittenCard key={i} part={p} onAnswer={h.onWrittenAnswer} requestToken={h.requestPhoneToken} subscribePhone={h.subscribePhone} />
-						) : p.name === GRADE_TOOL && p.status === "ok" && p.details ? (
+						) : (p.name === GRADE_TOOL || p.name === GRADE_CARD_TOOL) && p.status === "ok" && p.details ? (
 							<GradingResult key={i} data={p.details as GradingResultData} superseded={!!superseded?.split(",").includes(p.id)} />
 						) : p.name === SHOW_MOCK_TOOL && p.status === "ok" && p.details ? (
 							<MockCard key={i} data={p.details as MockCardData} onSubmit={h.onMockSubmit} requestToken={h.requestPhoneToken} subscribePhone={h.subscribePhone} />
@@ -330,8 +333,9 @@ const Item = memo(function Item({ item, h, activeDone, superseded }: { item: Cha
 const isImageFile = (f: File) => f.type.startsWith("image/");
 const isPdfFile = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
 
-export function App() {
-	const e = useEngine();
+/** page "memorera" (/memorera): the card pane instead of the course graph, with its own chat (Plans/memorera.md §5.2). */
+export function App({ page = "main" }: { page?: Page }) {
+	const e = useEngine(page);
 	const { items, running, connected, agent, agents, sync, send, abort } = e;
 	const [text, setText] = useState("");
 	const chatInput = useRef<HTMLTextAreaElement>(null);
@@ -527,6 +531,17 @@ export function App() {
 	);
 	// Stable across keystrokes so the memoized Items don't re-render.
 	const { answerMcq, answerExercise, answerWritten, mockSubmit, requestPhoneToken, subscribePhone, requestPreview } = e;
+	/** Memorera "Lämna in för rättning": a fresh Grader chat in this tab. */
+	const engineCardSubmit = e.cardSubmit;
+	const cardSubmit = useCallback(
+		(cardId: string, images: ImageAttachment[], text: string) => {
+			pinned.current = true;
+			cancel();
+			engineCardSubmit(cardId, images, text);
+		},
+		[engineCardSubmit],
+	);
+	const cardFix = useCallback((cardId: string) => startSeededNow({ kind: "card_fix", card_id: cardId }), [startSeededNow]);
 	const handlers: ItemHandlers = useMemo(
 		() => ({
 			onMcqAnswer: answerMcq,
@@ -610,6 +625,11 @@ export function App() {
 				<div className={`sync sync-${sync.state}`} title={sync.message ?? ""}>
 					● {SYNC_LABEL[sync.state]}
 				</div>
+				{page === "main" && (
+					<a className="header-link" href="/memorera" target="_blank" rel="noopener" title="Memorera (öppnas i en ny flik)">
+						Memorera
+					</a>
+				)}
 				<button onClick={() => setChatsOpen(true)} disabled={!connected}>
 					Chattar
 				</button>
@@ -621,7 +641,20 @@ export function App() {
 			{sync.state === "warning" && sync.message && <div className="banner">⚠ {sync.message}</div>}
 
 			<div className="workspace">
-				<GraphPane version={e.graphVersion} connected={connected} running={running} onStart={startSeededNow} drillRequest={drillRequest} />
+				{page === "memorera" ? (
+					<MemorizePane
+						items={items}
+						running={running}
+						connected={connected}
+						onCardSubmit={cardSubmit}
+						onCardFix={cardFix}
+						requestPreview={requestPreview}
+						requestToken={requestPhoneToken}
+						subscribePhone={subscribePhone}
+					/>
+				) : (
+					<GraphPane version={e.graphVersion} connected={connected} running={running} onStart={startSeededNow} drillRequest={drillRequest} />
+				)}
 				<div className="chat">
 					<IdleContext.Provider value={!running && connected}>
 						<main ref={scroller} onScroll={onChatScroll}>

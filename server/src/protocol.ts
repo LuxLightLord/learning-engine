@@ -21,10 +21,19 @@ export type SessionSeed =
 	/** Till tentan: the Grader's tenta check after the topic's last item (Plans/grader.md §2.1). */
 	| { kind: "tenta"; subject: string; topic: string; teaching_run_id: string }
 	/** Provtenta: a mock exam run created by POST /api/mock (Plans/grader.md §2.2). */
-	| { kind: "mock"; grading_run_id: string };
+	| { kind: "mock"; grading_run_id: string }
+	/** Memorera hand-in → Grader ("Kort: <item> – <prompt> [<card id>]"); only via card_submit (with the photos). */
+	| { kind: "card"; card_id: string }
+	/** Memorera "Fel i kortet" → CardMaker ("Fel i kortet [<card id>]"). */
+	| { kind: "card_fix"; card_id: string };
 
 /** What a phone upload token (QR) feeds: the composer, one problem of a tenta card, or a mock (the phone page picks the problem). */
-export type PhoneTarget = { kind: "composer" } | { kind: "card"; id: string; problem: number } | { kind: "mock"; run_id: string };
+export type PhoneTarget =
+	| { kind: "composer" }
+	| { kind: "card"; id: string; problem: number }
+	| { kind: "mock"; run_id: string }
+	/** A Memorera write card's photo area. */
+	| { kind: "memorize_card"; card_id: string };
 
 export type ClientMessage =
 	| { type: "start"; agent: string; seed?: SessionSeed }
@@ -37,6 +46,8 @@ export type ClientMessage =
 	| ({ type: "written_answer"; id: string } & WrittenAnswer)
 	/** Provtenta "Lämna in": the photos per problem (exam problem number). */
 	| { type: "mock_submit"; run_id: string; problems: { number: number; images: ImageAttachment[] }[] }
+	/** Memorera "Lämna in för rättning": a fresh Grader chat grades the photos of a write card. */
+	| { type: "card_submit"; card_id: string; images: ImageAttachment[] }
 	/** QR for the phone upload page (answered with phone_token). */
 	| { type: "phone_token_request"; target: PhoneTarget }
 	/** Reopen a saved chat; agent = fallback role for a new chat if the saved chat no longer exists. */
@@ -162,7 +173,7 @@ export interface WrittenAnswer {
 export interface GradingResultData {
 	graded_id: string;
 	run_id: string;
-	kind: "tenta_check" | "mock" | "free";
+	kind: "tenta_check" | "mock" | "free" | "card";
 	title: string;
 	points: number;
 	max_points: number;
@@ -178,10 +189,95 @@ export interface GradingResultData {
 	regraded: boolean;
 }
 
+/** grade_card details: the result card in the chat, read by the Memorera card pane (proposal, verdict). */
+export interface CardGradingData extends GradingResultData {
+	kind: "card";
+	card_id: string;
+	/** 1 Igen · 2 Svårt · 3 Bra · 4 Lätt */
+	proposed_rating: 1 | 2 | 3 | 4;
+	/** First line of the comment (the verdict). */
+	verdict: string;
+}
+
+// ---------- Memorera (Plans/memorera.md, REST /api/memorize/*) ----------
+
+export type CardKind = "definition" | "statement" | "proof_steps" | "proof" | "formula" | "method";
+/** Filter groups: Definitioner / Satser / Bevis / Formler & metoder. */
+export type KindGroup = "definition" | "statement" | "proof" | "formula";
+
+export interface MemorizeSettings {
+	/** Course codes. */
+	courses: string[];
+	/** Topic ids; null = all topics of the courses. */
+	topics: string[] | null;
+	kinds: KindGroup[];
+	taught_only: boolean;
+	new_per_day: number;
+	retention: number;
+}
+
+/** A card as sent to the page. */
+export interface MemorizeCardView {
+	id: string;
+	kind: CardKind;
+	kind_sv: string;
+	/** "<topic> · <item> · <source> · nytt kort" */
+	caption: string;
+	prompt: string;
+	answer: string;
+	reference: string | null;
+	source: string | null;
+	write: boolean;
+	points: number;
+	isNew: boolean;
+	/** SymPy fields (null = self-graded or write card). */
+	check: { label: string | null; answer_type: ExerciseAnswerType }[] | null;
+	/** Wait per grade 1–4, e.g. "1 min", "3 d". */
+	waits: Record<1 | 2 | 3 | 4, string>;
+	item: string;
+	topic: string;
+}
+
+export interface MemorizeState {
+	settings: MemorizeSettings;
+	counts: { due: number; new_left: number; learned: number; total: number; locked: number; paused: number; paused_all: number };
+	card: MemorizeCardView | null;
+	/** Done state (no card now). */
+	done: { next_in: string | null; locked: number; raise_limit: boolean; paused: number } | null;
+	fsrs_note: string;
+	/** The last fitting failed (shown on the page). */
+	fsrs_error: string | null;
+}
+
+export interface MemorizeOverview {
+	horizon: number;
+	days: string[];
+	forecast: { day: string; counts: Partial<Record<KindGroup, number>> }[];
+	/** Scheduled cards beyond the horizon. */
+	later: number;
+	exams: { day: string; course: string }[];
+	/** New-card plan per course: when all new cards are introduced vs the next exam. */
+	plan: { course: string; fresh: number; done_day: string | null; exam: string | null; ok: boolean; never: boolean }[];
+	per_day: number;
+	list: { id: string; prompt: string; kind: string; topic: string; item: string; status: string }[];
+}
+
+export interface MemorizeFilters {
+	courses: { code: string; name: string | null; cards: number }[];
+	topics: { id: string; name: string; course: string; cards: number }[];
+	kinds: { key: KindGroup; label: string; cards: number }[];
+}
+
+/** POST /api/memorize/check. */
+export interface MemorizeCheckResult {
+	result: "correct" | "incorrect" | "undecided";
+	parts: { result: "correct" | "incorrect" | "undecided"; note: string }[];
+}
+
 /** finish_grading details: the grading summary box. */
 export interface GradingSummaryData {
 	run_id: string;
-	kind: "tenta_check" | "mock" | "free";
+	kind: "tenta_check" | "mock" | "free" | "card";
 	subject: string;
 	/** tenta_check: the topic (Tillbaka till Teachern). */
 	topic: string | null;
@@ -392,7 +488,7 @@ export type ServerMessage =
 /** GET /api/jobs: the latest import with its jobs (jobs panel). */
 export interface JobListEntry {
 	id: string;
-	kind: "document" | "graph";
+	kind: "document" | "graph" | "cards";
 	title: string;
 	status: "queued" | "running" | "done" | "failed" | "paused";
 	error: string | null;

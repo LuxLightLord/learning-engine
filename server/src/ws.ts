@@ -30,11 +30,20 @@ import { jobRunner } from "./jobs/runner.ts";
 import { attachStt } from "./stt.ts";
 import { createPhoneToken, downscaleForModel, revokePhoneTokens } from "./phone.ts";
 import { examLabel, finishFreeRuns, getExam, getMockRun, mockProblems, mockTimer, updateGradingRun } from "./grading/store.ts";
+import { cardLabel, getCard } from "./memorize/store.ts";
 
 /** Role that receives final import reports in its open chats. */
 const REPORT_AGENT = "Extractor";
 /** Roles of a seeded start (course graph: Starta / Kalibrera om / Undervisa / Fortsätt med Teachern / Drilla / Till tentan / Provtenta). */
-const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher", drill: "Driller", tenta: "Grader", mock: "Grader" };
+const SEED_AGENT: Record<SessionSeed["kind"], string> = {
+	calibrate: "Quizzer",
+	teach: "Teacher",
+	drill: "Driller",
+	tenta: "Grader",
+	mock: "Grader",
+	card: "Grader",
+	card_fix: "CardMaker",
+};
 const GRADER = "Grader";
 /** Max photos per problem on a tenta / mock card. */
 const MAX_PHOTOS = 12;
@@ -59,6 +68,14 @@ async function seedPrompt(s: SessionSeed): Promise<{ prompt: string; title: stri
 		const subject = (await getSubjectById(run.subject_id)).code;
 		return { prompt: `Provtenta [${run.id}]`, title: `Provtenta ${exam ? examLabel(exam) : ""} (${subject})`, label: "Provtenta" };
 	}
+	if (s.kind === "card" || s.kind === "card_fix") {
+		if (typeof s.card_id !== "string" || !isUuid(s.card_id)) throw new Error(`Kort: invalid card id "${String(s.card_id)}".`);
+		const card = await getCard(s.card_id);
+		const { item } = await cardLabel(card);
+		if (s.kind === "card_fix") return { prompt: `Fel i kortet [${card.id}]`, title: `Fel i kortet: ${item}`, label: "Fel i kortet" };
+		const prompt = cardSubmitText(item, card.prompt, card.id);
+		return { prompt, title: `Kort: ${item}`, label: "Rättning" };
+	}
 	if (s.kind !== "drill") {
 		const prompt = `${s.kind === "calibrate" ? "Kalibrera" : "Undervisa"} ${s.topic} (${s.subject})`;
 		return { prompt, title: prompt, label: s.kind === "teach" ? await teachLabel(s.subject, s.topic) : prompt };
@@ -81,6 +98,15 @@ async function seedPrompt(s: SessionSeed): Promise<{ prompt: string; title: stri
 		title: `Drilla ${names.join(", ")} ${level}`,
 		label: `Drill: ${names.join(", ")} · ${DIFFICULTY_SV[s.difficulty]}`,
 	};
+}
+
+/**
+ * First prompt of a Memorera hand-in: "Kort: <item> – <prompt excerpt> [<card id>]". The web app builds the
+ * same text for the user bubble (MemorizePane cardSubmitText); keep both in step.
+ */
+function cardSubmitText(item: string, prompt: string, id: string): string {
+	const t = prompt.replace(/\s+/g, " ").trim();
+	return `Kort: ${item} – ${t.length > 80 ? `${t.slice(0, 79)}…` : t} [${id}]`;
 }
 
 /** Validate a list of photos from the client (base64 images). */
@@ -362,6 +388,7 @@ class Connection {
 		try {
 			switch (msg.type) {
 				case "start":
+					if (msg.seed?.kind === "card") throw new Error("A card hand-in starts with Lämna in för rättning (card_submit).");
 					if (msg.seed) {
 						const { prompt, title } = await seedPrompt(msg.seed);
 						await this.start(SEED_AGENT[msg.seed.kind], prompt, { title });
@@ -430,6 +457,9 @@ class Connection {
 				case "mock_submit":
 					await this.mockSubmit(msg.run_id, msg.problems);
 					break;
+				case "card_submit":
+					await this.cardSubmit(msg.card_id, msg.images);
+					break;
 				case "phone_token_request":
 					await this.phoneToken(msg.target);
 					break;
@@ -441,7 +471,7 @@ class Connection {
 				this.send({ type: "error", message: (err as Error).message ?? String(err) });
 			}
 			// Let the UI leave the "running" state if the prompt never started a run.
-			if ((msg.type === "prompt" || msg.type === "drill_next" || msg.type === "mock_submit") && !this.session?.isStreaming) this.send({ type: "done", aborted: false });
+			if ((msg.type === "prompt" || msg.type === "drill_next" || msg.type === "mock_submit" || msg.type === "card_submit") && !this.session?.isStreaming) this.send({ type: "done", aborted: false });
 		}
 	}
 
@@ -633,10 +663,33 @@ class Connection {
 		});
 	}
 
+	/**
+	 * Memorera "Lämna in för rättning" (Plans/memorera.md §2.3): a fresh Grader chat in this tab whose first prompt is
+	 * "Kort: <item> – <prompt> [<card id>]" with the photos (downscaled like the mock's).
+	 */
+	private async cardSubmit(cardId: unknown, images: unknown): Promise<void> {
+		if (typeof cardId !== "string" || !isUuid(cardId)) throw new Error("Invalid card id.");
+		if (!validImages(images) || images.length === 0 || images.length > MAX_PHOTOS) throw new Error(`Lägg till 1–${MAX_PHOTOS} bilder.`);
+		const card = await getCard(cardId);
+		if (!card.write) throw new Error("Bara kort som skrivs på papper kan lämnas in.");
+		const { prompt, title } = await seedPrompt({ kind: "card", card_id: card.id });
+		const photos = await Promise.all(images.map(downscaleForModel));
+		await this.start(SEED_AGENT.card);
+		this.ensureChat(title);
+		this.log({ kind: "user", text: prompt, images: photos, files: [] });
+		// Not awaited: card answers must keep flowing while the turn runs.
+		void this.run(prompt, photos).catch((err) => {
+			this.send({ type: "error", message: (err as Error).message ?? String(err) });
+			this.send({ type: "done", aborted: false });
+		});
+	}
+
 	/** A QR for the phone upload page; photos come back as phone_upload for the same target. */
 	private async phoneToken(target: PhoneTarget): Promise<void> {
 		let problems: number[] | null = null;
-		if (target?.kind === "card") {
+		if (target?.kind === "memorize_card") {
+			if (typeof target.card_id !== "string" || !(await getCard(target.card_id)).write) throw new Error("Bara kort som skrivs på papper tar emot bilder.");
+		} else if (target?.kind === "card") {
 			if (this.pending.get(target.id)?.kind !== "written") throw new Error("This card is no longer open.");
 		} else if (target?.kind === "mock") {
 			const run = await getMockRun(target.run_id);

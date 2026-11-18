@@ -9,10 +9,12 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { createSessionForAgent } from "../agentSession.ts";
 import { config } from "../config.ts";
 import { graphListing } from "../graph/tools.ts";
-import { type DocumentRow, documentCoverage, getDocument, getSubjectById, q, type Subject } from "../graph/store.ts";
+import { type DocumentRow, documentCoverage, getDocument, getSubjectById, loadGraph, q, type Subject } from "../graph/store.ts";
 import { supabase } from "../supabase.ts";
 import { loadAgent } from "../vault/agents.ts";
 import { renderNotes } from "../vault/knowledge.ts";
+import { cardsOfItems } from "../memorize/store.ts";
+import { type CardScope, clearJobCards } from "../memorize/tools.ts";
 import { notifyQueueChanged, onQueueChanged, takeFinished } from "./signals.ts";
 import { getImport, type ImportRow, type Job, updateJob } from "./store.ts";
 import type { JobsOverview, JobsStateMessage } from "../protocol.ts";
@@ -29,10 +31,14 @@ type Listener = {
 	report: (subject: string, report: string) => void;
 };
 
-type JobWithDoc = Job & { documents: { title: string } | null };
+type JobWithDoc = Job & { documents: { title: string } | null; topics?: { name: string } | null };
+
+/** Embeds for job rows: document title (import jobs) and topic name (card jobs). */
+const JOB_SELECT = "*, documents!jobs_document_id_fkey(title), topics(name)";
 
 function jobTitle(j: JobWithDoc): string {
 	if (j.kind === "graph") return "Grafpass";
+	if (j.kind === "cards") return `Kort: ${j.topics?.name ?? "?"}`;
 	return `${j.documents?.title ?? "?"}${j.page_from ? ` (s. ${j.page_from}–${j.page_to})` : ""}`;
 }
 
@@ -81,6 +87,9 @@ class JobRunner {
 		if (job.status !== "failed") throw new Error("Only failed jobs can be retried.");
 		await updateJob(jobId, { status: "queued", error: null });
 		const imp = await getImport(job.import_id);
+		if (job.kind === "cards" && (imp.status === "done" || imp.status === "failed")) {
+			await q(supabase.from("imports").update({ status: "running", finished_at: null }).eq("id", imp.id), "imports");
+		}
 		if (job.kind === "document" && (imp.status === "done" || imp.status === "failed")) {
 			await q(supabase.from("jobs").update({ status: "queued", error: null }).eq("import_id", imp.id).eq("kind", "graph"), "jobs");
 			await q(supabase.from("imports").update({ status: "running", finished_at: null }).eq("id", imp.id), "imports");
@@ -116,7 +125,7 @@ class JobRunner {
 		if (!imp) return { state, jobs: [] };
 		const subject = await getSubjectById(imp.subject_id);
 		const jobs = await q<JobWithDoc[]>(
-			supabase.from("jobs").select("*, documents!jobs_document_id_fkey(title)").eq("import_id", imp.id).order("created_at") as any,
+			supabase.from("jobs").select(JOB_SELECT).eq("import_id", imp.id).order("created_at") as any,
 			"jobs",
 		);
 		return {
@@ -147,11 +156,11 @@ class JobRunner {
 	/** Next runnable job: oldest queued; a graph job only when its import has no other queued/running jobs. */
 	private async nextJob(): Promise<JobWithDoc | undefined> {
 		const queued = await q<JobWithDoc[]>(
-			supabase.from("jobs").select("*, documents!jobs_document_id_fkey(title)").eq("status", "queued").order("created_at") as any,
+			supabase.from("jobs").select(JOB_SELECT).eq("status", "queued").order("created_at") as any,
 			"jobs",
 		);
 		for (const j of queued) {
-			if (j.kind === "document") return j;
+			if (j.kind === "document" || j.kind === "cards") return j;
 			const others = await q<{ id: string }[]>(
 				supabase.from("jobs").select("id").eq("import_id", j.import_id).eq("kind", "document").in("status", ["queued", "running"]),
 				"jobs",
@@ -192,7 +201,10 @@ class JobRunner {
 		let limitHit = false;
 		try {
 			// Re-run: replace only what this job wrote earlier (exams are replaced by save_exam itself).
-			if (job.attempts > 0) await q(supabase.from("item_sources").delete().eq("job_id", job.id), "item_sources");
+			if (job.attempts > 0) {
+				await q(supabase.from("item_sources").delete().eq("job_id", job.id), "item_sources");
+				if (job.kind === "cards") await clearJobCards(job.id);
+			}
 
 			if (process.env.JOBS_SIMULATE_LIMIT === "1") {
 				errorMessage = "Simulated usage limit (JOBS_SIMULATE_LIMIT=1)";
@@ -200,8 +212,9 @@ class JobRunner {
 			} else {
 				const imp = await getImport(job.import_id);
 				const subject = await getSubjectById(imp.subject_id);
-				const def = loadAgent(job.kind === "graph" ? "ExtractorGraph" : "ExtractorDocument");
-				const prompt = job.kind === "graph" ? await graphPrompt(subject, imp) : await documentPrompt(subject, job);
+				const def = loadAgent(job.kind === "graph" ? "ExtractorGraph" : job.kind === "cards" ? "CardMakerTopic" : "ExtractorDocument");
+				const prompt =
+					job.kind === "graph" ? await graphPrompt(subject, imp) : job.kind === "cards" ? await cardsPrompt(subject, job) : await documentPrompt(subject, job);
 				const session = await createSessionForAgent(def, { toolContext: { jobId: job.id }, sessionsDir: JOB_SESSIONS_DIR });
 				this.session = session;
 				try {
@@ -243,11 +256,27 @@ class JobRunner {
 			if (job.kind === "graph") {
 				await q(supabase.from("imports").update({ status: "failed", finished_at: now }).eq("id", job.import_id), "imports");
 			}
+			if (job.kind === "cards") await this.finishCardBatch(job.import_id);
 		}
 		await this.broadcast();
 	}
 
+	/** A card batch is finished when none of its jobs is queued or running: report = the job reports joined. */
+	private async finishCardBatch(importId: string): Promise<void> {
+		const jobs = await q<JobWithDoc[]>(supabase.from("jobs").select(JOB_SELECT).eq("import_id", importId).order("created_at") as any, "jobs");
+		if (jobs.some((j) => j.status === "queued" || j.status === "running")) return;
+		const failed = jobs.some((j) => j.status === "failed");
+		const report = jobs.map((j) => `### ${jobTitle(j)} — ${j.status}${j.error ? ` (fel: ${j.error})` : ""}\n${j.report ?? "(ingen rapport)"}`).join("\n\n");
+		await q(
+			supabase.from("imports").update({ status: failed ? "failed" : "done", report, finished_at: new Date().toISOString() }).eq("id", importId),
+			"imports",
+		);
+		const subject = await getSubjectById((await getImport(importId)).subject_id);
+		this.toast(`Kort klara: ${subject.code}${failed ? " (med fel)" : ""}`, failed ? "warning" : "info");
+	}
+
 	private async onDone(job: JobWithDoc, report: string): Promise<void> {
+		if (job.kind === "cards") return this.finishCardBatch(job.import_id);
 		const imp = await getImport(job.import_id);
 		if (job.kind === "document" && job.document_id) {
 			// A document counts as extracted when done jobs (across imports) cover all its pages.
@@ -293,7 +322,7 @@ async function documentPrompt(subject: Subject, job: Job): Promise<string> {
 
 async function graphPrompt(subject: Subject, imp: ImportRow): Promise<string> {
 	const jobs = await q<JobWithDoc[]>(
-		supabase.from("jobs").select("*, documents!jobs_document_id_fkey(title)").eq("import_id", imp.id).eq("kind", "document").order("created_at") as any,
+		supabase.from("jobs").select(JOB_SELECT).eq("import_id", imp.id).eq("kind", "document").order("created_at") as any,
 		"jobs",
 	);
 	const reports = jobs.map(
@@ -310,6 +339,56 @@ async function graphPrompt(subject: Subject, imp: ImportRow): Promise<string> {
 		"",
 		`Use get_subject ${subject.code} for the required proofs and the weekly reference. Do the graph pass as described in your role and end with finish_job (the report is the final import report).`,
 	].join("\n");
+}
+
+/** Card job (Plans/memorera.md §2.1): the topic's items in scope with sources, the required proofs, existing cards. */
+export async function cardsPrompt(subject: Subject, job: Job): Promise<string> {
+	const j = job as Job & { topic_id: string | null; card_scope: CardScope | null };
+	if (!j.topic_id) throw new Error("Card job without topic.");
+	const { items, topics } = await loadGraph();
+	const topic = topics.find((t) => t.id === j.topic_id);
+	const links = await q<{ item_id: string; role: string; proof_required: boolean }[]>(
+		supabase.from("subject_items").select("item_id, role, proof_required").eq("subject_id", subject.id),
+		"subject_items",
+	);
+	const link = new Map(links.map((l) => [l.item_id, l]));
+	const scope = j.card_scope;
+	const kinds = scope?.kinds ?? null;
+	const topicItems = items.filter((i) => i.topic_id === j.topic_id);
+	const existingAll = await cardsOfItems(topicItems.map((i) => i.id));
+	const inScope = scope?.items
+		? topicItems.filter((i) => scope.items!.includes(i.id))
+		: topicItems.filter((i) => link.get(i.id)?.role === "content" && !existingAll.some((c) => c.item_id === i.id && (!kinds || kinds.includes(c.kind))));
+	const sources = inScope.length
+		? await q<{ item_id: string; location: string; document_id: string; documents: { title: string } | null }[]>(
+				supabase.from("item_sources").select("item_id, location, document_id, documents(title)").in("item_id", inScope.map((i) => i.id)) as any,
+				"item_sources",
+			)
+		: [];
+	const out = [
+		`Card job for subject ${subject.code}${subject.name ? ` (${subject.name})` : ""}, topic ${topic?.name ?? "?"} [${j.topic_id}].`,
+		`Scope: ${scope?.items ? "only the items listed below" : "the topic's course content items without cards"}; card kinds: ${kinds ? kinds.join(", ") : "all (by the card rules)"}.`,
+		"",
+		"## Required proofs of the course",
+		...(subject.required_proofs?.length ? subject.required_proofs.map((r) => `- ${r.text}${r.refs ? ` (${r.refs})` : ""}`) : ["–"]),
+		"",
+		`## Items in scope (${inScope.length})`,
+	];
+	for (const it of inScope) {
+		const l = link.get(it.id);
+		const src = sources.filter((s) => s.item_id === it.id);
+		const cards = existingAll.filter((c) => c.item_id === it.id);
+		out.push(
+			"",
+			`### ${it.name} [${it.id}] · ${it.kind}${l?.role === "prerequisite" ? " · prerequisite of the course" : ""}${l?.proof_required ? " · PROOF REQUIRED" : ""}`,
+			`Summary: ${it.summary ?? "–"}`,
+			`Sources: ${src.length ? src.map((s) => `${s.documents?.title ?? "?"} [${s.document_id}]${s.location ? ` ${s.location}` : ""}`).join("; ") : "–"}`,
+			`Existing cards: ${cards.length ? "" : "none"}`,
+			...cards.map((c) => `- [${c.id}] ${c.kind} · pos ${c.position}: ${c.prompt.replace(/\s+/g, " ").slice(0, 120)}`),
+		);
+	}
+	out.push("", "Create the cards as described in your role (create_card) and end with finish_job.");
+	return out.join("\n");
 }
 
 export const jobRunner = new JobRunner();

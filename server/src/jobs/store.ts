@@ -8,7 +8,7 @@ export type JobStatus = "queued" | "running" | "done" | "failed" | "paused";
 export interface Job {
 	id: string;
 	import_id: string;
-	kind: "document" | "graph";
+	kind: "document" | "graph" | "cards";
 	document_id: string | null;
 	solutions_document_id: string | null;
 	page_from: number | null;

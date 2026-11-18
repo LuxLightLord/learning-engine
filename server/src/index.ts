@@ -18,6 +18,9 @@ import { vaultAbs } from "./documents/material.ts";
 import { pdfPageCount, renderPdfPage } from "./documents/pdf.ts";
 import { startPhoneListener } from "./phone.ts";
 import { ToolError } from "./tools/util.ts";
+import { applyReview, checkCard, memorizeFilters, memorizeOverview, memorizeState, pauseCard, putSettings, unpauseAll } from "./memorize/store.ts";
+import { startOptimizer } from "./memorize/optimize.ts";
+import { emitPauseChanged } from "./pause.ts";
 
 const SPELLCHECK_MAX_CHARS = 20_000;
 
@@ -141,6 +144,79 @@ app.get("/api/exam-page", async (req, res) => {
 	}
 });
 
+// Memorera (Plans/memorera.md §5.1): page state, reviews, SymPy checks, pauses, settings, overview, filters.
+app.get("/api/memorize/state", async (req, res) => {
+	try {
+		const current = typeof req.query.current === "string" && req.query.current ? req.query.current : undefined;
+		res.json(await memorizeState(current));
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.post("/api/memorize/review", express.json(), async (req, res) => {
+	try {
+		const b = (req.body ?? {}) as { card_id?: unknown; rating?: unknown; answer?: unknown; auto_result?: unknown; graded_problem_id?: unknown };
+		if (typeof b.card_id !== "string" || typeof b.rating !== "number") return void res.status(400).json({ error: "Expected {card_id, rating, answer?, auto_result?, graded_problem_id?}" });
+		await applyReview({
+			card_id: b.card_id,
+			rating: b.rating,
+			answer: typeof b.answer === "string" ? b.answer : null,
+			auto_result: typeof b.auto_result === "string" ? (b.auto_result as never) : null,
+			graded_problem_id: typeof b.graded_problem_id === "string" ? b.graded_problem_id : null,
+		});
+		emitPauseChanged();
+		res.json(await memorizeState());
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.post("/api/memorize/check", express.json(), async (req, res) => {
+	try {
+		const b = (req.body ?? {}) as { card_id?: unknown; answers?: unknown };
+		if (typeof b.card_id !== "string" || !Array.isArray(b.answers) || !b.answers.every((a) => a === null || typeof a === "string")) {
+			return void res.status(400).json({ error: "Expected {card_id, answers: (string | null)[]}" });
+		}
+		res.json(await checkCard(b.card_id, b.answers as (string | null)[]));
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.post("/api/memorize/pause", express.json(), async (req, res) => {
+	try {
+		const b = (req.body ?? {}) as { card_id?: unknown; all?: unknown };
+		if (typeof b.card_id === "string") await pauseCard(b.card_id);
+		else if (b.all === false) await unpauseAll();
+		else return void res.status(400).json({ error: "Expected {card_id} (pause till tomorrow) or {all: false} (end all pauses)" });
+		res.json(await memorizeState());
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.put("/api/memorize/settings", express.json(), async (req, res) => {
+	try {
+		await putSettings((req.body ?? {}) as never);
+		res.json(await memorizeState());
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.get("/api/memorize/overview", async (req, res) => {
+	try {
+		const h = Number(req.query.horizon ?? 14);
+		if (![7, 14, 30].includes(h)) return void res.status(400).json({ error: "horizon must be 7, 14 or 30" });
+		res.json(await memorizeOverview(h));
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.get("/api/memorize/filters", async (_req, res) => {
+	try {
+		res.json(await memorizeFilters());
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+
 // Swedish spellcheck via local LanguageTool (Thoughtbox + chat box).
 app.get("/api/spellcheck/status", async (_req, res) => {
 	res.json({ available: await spellcheck.isAvailable() });
@@ -172,6 +248,7 @@ buildNoteIndex();
 await jobRunner.init();
 
 startPhoneListener();
+startOptimizer();
 
 server.listen(config.port, "127.0.0.1", () => {
 	console.log(`[engine] server on http://127.0.0.1:${config.port} (vault: ${config.vaultPath})`);

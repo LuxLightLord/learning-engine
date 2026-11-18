@@ -10,8 +10,8 @@ import type { ExercisePart } from "./useEngine.ts";
 const PREVIEW_DEBOUNCE_MS = 300;
 const DNE = "dne";
 
-type Preview = { text: string; latex: string | null; error?: string };
-type RequestPreview = (type: ExerciseAnswerType, text: string) => Promise<{ latex: string | null; error?: string }>;
+export type Preview = { text: string; latex: string | null; error?: string };
+export type RequestPreview = (type: ExerciseAnswerType, text: string) => Promise<{ latex: string | null; error?: string }>;
 
 function Tex({ latex }: { latex: string }) {
 	const html = katex.renderToString(latex, { throwOnError: false, displayMode: false });
@@ -29,14 +29,14 @@ const PLACEHOLDER: Record<ExerciseAnswerType, string> = {
 };
 
 /** A part's field is ready to send: empty (= vet inte for that part), text, or a successful preview. */
-function partReady(type: ExerciseAnswerType, text: string, preview: Preview | undefined): boolean {
+export function partReady(type: ExerciseAnswerType, text: string, preview: Preview | undefined): boolean {
 	const t = text.trim();
 	if (!t || type === "text") return true;
 	return !!preview && preview.text === t && !preview.error;
 }
 
 /** One answer field: optional label, input (textarea for text), "Existerar ej" for limit, debounced live preview. */
-function AnswerField({
+export function AnswerField({
 	label,
 	type,
 	text,

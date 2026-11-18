@@ -10,6 +10,7 @@ import { TEACHING_TOOL_FACTORIES, TEACHING_TOOLS } from "../teaching/tools.ts";
 import { DRILL_TOOLS } from "../teaching/drill.ts";
 import { REVIEW_TOOL_FACTORIES, REVIEW_TOOLS } from "../graph/review.ts";
 import { GRADING_TOOL_FACTORIES, GRADING_TOOLS } from "../grading/tools.ts";
+import { MEMORIZE_TOOL_FACTORIES, MEMORIZE_TOOLS } from "../memorize/tools.ts";
 import type { ExerciseAnswer, ExerciseCard, ExerciseResult, McqAnswer, McqCard, McqResult, WrittenAnswer, WrittenCard } from "../protocol.ts";
 
 /** Interactive UI of a chat session (provided by the WebSocket connection). */
@@ -66,6 +67,7 @@ registerTools([
 	...DRILL_TOOLS,
 	...REVIEW_TOOLS,
 	...GRADING_TOOLS,
+	...MEMORIZE_TOOLS,
 ]);
 for (const [name, build] of [
 	...GRAPH_TOOL_FACTORIES,
@@ -74,6 +76,7 @@ for (const [name, build] of [
 	...TEACHING_TOOL_FACTORIES,
 	...REVIEW_TOOL_FACTORIES,
 	...GRADING_TOOL_FACTORIES,
+	...MEMORIZE_TOOL_FACTORIES,
 ])
 	registerToolFactory(name, build);
 

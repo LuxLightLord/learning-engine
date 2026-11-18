@@ -343,7 +343,7 @@ const overallText = (parts: AttemptPart[]): string => {
 	return `NEEDS_JUDGEMENT (${frac} right so far)`;
 };
 
-const specSchema = Type.Object(
+export const specSchema = Type.Object(
 	{
 		type: stringEnum(ANSWER_TYPES, {
 			description:
@@ -365,7 +365,7 @@ const specSchema = Type.Object(
 	{ description: "Machine-checkable key (checked by SymPy). Use type text only when no other type fits." },
 );
 
-type SpecInput = {
+export type SpecInput = {
 	type: AnswerType;
 	value?: string;
 	vars?: string[];
@@ -381,7 +381,7 @@ type SpecInput = {
 	key?: string;
 };
 
-function buildSpec(s: SpecInput): AnswerSpec {
+export function buildSpec(s: SpecInput): AnswerSpec {
 	const need = (v: unknown, what: string) => {
 		if (v === undefined || v === null || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && v.length === 0)) {
 			throw new ToolError(`answer_spec of type ${s.type} needs ${what}.`);

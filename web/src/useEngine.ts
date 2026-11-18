@@ -158,20 +158,35 @@ function pausePoints(p: PauseInfo, now: number): number {
 
 const FALLBACK_AGENT = "Extractor";
 /** Role of a seeded start (mirrors the server). */
-const SEED_AGENT: Record<SessionSeed["kind"], string> = { calibrate: "Quizzer", teach: "Teacher", drill: "Driller", tenta: "Grader", mock: "Grader" };
+const SEED_AGENT: Record<SessionSeed["kind"], string> = {
+	calibrate: "Quizzer",
+	teach: "Teacher",
+	drill: "Driller",
+	tenta: "Grader",
+	mock: "Grader",
+	card: "Grader",
+	card_fix: "CardMaker",
+};
 /** The drill role: never remembered as the wanted agent (a new chat with it would have no items). */
 export const DRILL_AGENT = SEED_AGENT.drill;
-const AGENT_KEY = "engine.agent";
+/**
+ * The page: "main" (course graph + chat) or "memorera" (/memorera: cards + its own chat, Plans/memorera.md §5.2).
+ * Each page keeps its own open chat and agent, so the two tabs don't share a chat.
+ */
+export type Page = "main" | "memorera";
+const AGENT_KEYS: Record<Page, string> = { main: "engine.agent", memorera: "engine.agent.memorera" };
 /** Open saved chat (auto-resume after reconnect / reload). */
-const CHAT_KEY = "engine.chat";
+const CHAT_KEYS: Record<Page, string> = { main: "engine.chat", memorera: "engine.chat.memorera" };
+/** A new chat on the Memorera page defaults to the CardMaker. */
+const PAGE_FALLBACK: Record<Page, string> = { main: FALLBACK_AGENT, memorera: "CardMaker" };
 const TOAST_MS = 8000;
 const INTERRUPTED_NOTICE = "Den senaste turen avbröts (Engine eller sidan startades om).";
 
-function initialAgent(): string {
+function initialAgent(page: Page): string {
 	try {
-		return localStorage.getItem(AGENT_KEY) || FALLBACK_AGENT;
+		return localStorage.getItem(AGENT_KEYS[page]) || PAGE_FALLBACK[page];
 	} catch {
-		return FALLBACK_AGENT;
+		return PAGE_FALLBACK[page];
 	}
 }
 
@@ -312,7 +327,9 @@ async function uploadFiles(agent: string, files: File[]): Promise<string[]> {
 	return body.files.map((f) => f.path);
 }
 
-export function useEngine() {
+export function useEngine(page: Page = "main") {
+	const AGENT_KEY = AGENT_KEYS[page];
+	const CHAT_KEY = CHAT_KEYS[page];
 	const [items, setItems] = useState<ChatItem[]>([]);
 	const [chatId, setChatId] = useState<string | null>(() => storeGet(CHAT_KEY));
 	const [running, setRunning] = useState(false);
@@ -328,7 +345,7 @@ export function useEngine() {
 	const [pause, setPause] = useState<PauseInfo | undefined>();
 	const [now, setNow] = useState(() => Date.now());
 	const wsRef = useRef<WebSocket | undefined>(undefined);
-	const wantedAgent = useRef(initialAgent());
+	const wantedAgent = useRef(initialAgent(page));
 	const toastId = useRef(0);
 	const previewId = useRef(0);
 	const previewWaiters = useRef(new Map<string, (r: { latex: string | null; error?: string }) => void>());
@@ -349,10 +366,13 @@ export function useEngine() {
 	const dismissToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
 
 	/** The open saved chat (auto-resume, highlighted in the Chattar panel). */
-	const rememberChat = useCallback((id: string | null) => {
-		storeSet(CHAT_KEY, id);
-		setChatId(id);
-	}, []);
+	const rememberChat = useCallback(
+		(id: string | null) => {
+			storeSet(CHAT_KEY, id);
+			setChatId(id);
+		},
+		[CHAT_KEY],
+	);
 
 	const handle = useCallback(
 		(msg: ServerMessage) => {
@@ -363,7 +383,7 @@ export function useEngine() {
 					setAgent({ agent: msg.agent, model: msg.model, thinking: msg.thinking, tools: msg.tools, uploads: msg.uploads });
 					if (msg.auto_prompt) setRunning(true);
 					if (msg.chat_id) rememberChat(msg.chat_id);
-					if (msg.resumed && msg.agent !== DRILL_AGENT) {
+					if (msg.resumed && msg.agent !== DRILL_AGENT && !(page === "memorera" && msg.agent === SEED_AGENT.card)) {
 						// The picker / New chat follow the reopened chat's role (not the Driller: it needs a seeded start).
 						wantedAgent.current = msg.agent;
 						storeSet(AGENT_KEY, msg.agent);
@@ -426,7 +446,7 @@ export function useEngine() {
 				}
 			}
 		},
-		[addToast, sendRaw, rememberChat],
+		[addToast, sendRaw, rememberChat, page, AGENT_KEY],
 	);
 
 	// Agent list for the picker.
@@ -469,7 +489,7 @@ export function useEngine() {
 			window.clearTimeout(retry);
 			wsRef.current?.close();
 		};
-	}, [handle]);
+	}, [handle, CHAT_KEY]);
 
 	const send = useCallback(
 		async (text: string, attachments: Attachment[]) => {
@@ -517,6 +537,20 @@ export function useEngine() {
 			sendRaw({ type: "written_answer", id, ...answer });
 		},
 		[sendRaw],
+	);
+
+	/**
+	 * Memorera "Lämna in för rättning": a fresh Grader chat in this tab (the server starts it); the user bubble shows
+	 * the same first prompt the server sends, with the photos.
+	 */
+	const cardSubmit = useCallback(
+		(cardId: string, images: ImageAttachment[], text: string) => {
+			rememberChat(null);
+			setItems([{ role: "user", text, images, files: [] }]);
+			setRunning(true);
+			sendRaw({ type: "card_submit", card_id: cardId, images });
+		},
+		[sendRaw, rememberChat],
 	);
 
 	/** Provtenta "Lämna in": the user bubble (same text as the server's prompt) and the photos per problem. */
@@ -598,16 +632,18 @@ export function useEngine() {
 		[sendRaw],
 	);
 
-	/** A remembered agent that no longer exists (e.g. a removed role) falls back to FALLBACK_AGENT. */
+	/** A remembered agent that no longer exists (e.g. a removed role) falls back to the page's default. */
 	useEffect(() => {
-		if (agents.length && !agents.includes(wantedAgent.current) && agents.includes(FALLBACK_AGENT)) switchAgent(FALLBACK_AGENT);
-	}, [agents, switchAgent]);
+		const fallback = agents.includes(PAGE_FALLBACK[page]) ? PAGE_FALLBACK[page] : FALLBACK_AGENT;
+		if (agents.length && !agents.includes(wantedAgent.current) && agents.includes(fallback)) switchAgent(fallback);
+	}, [agents, switchAgent, page]);
 
 	/** Start a seeded chat from the course graph (replaces the current chat). */
 	const startSeeded = useCallback(
 		(seed: SessionSeed) => {
 			const name = SEED_AGENT[seed.kind];
-			if (name !== DRILL_AGENT) {
+			// The Memorera page's seeds (Grader hand-in, Fel i kortet) don't change its default role.
+			if (name !== DRILL_AGENT && page !== "memorera") {
 				wantedAgent.current = name;
 				storeSet(AGENT_KEY, name);
 			}
@@ -616,7 +652,7 @@ export function useEngine() {
 			setRunning(false);
 			sendRaw({ type: "start", agent: name, seed });
 		},
-		[sendRaw, rememberChat],
+		[sendRaw, rememberChat, page, AGENT_KEY],
 	);
 
 	/** Switch role within the current chat (Drilla / Nästa item / Tillbaka till Teachern): divider + fresh session. */
@@ -669,6 +705,7 @@ export function useEngine() {
 		answerExercise,
 		answerWritten,
 		mockSubmit,
+		cardSubmit,
 		requestPhoneToken,
 		subscribePhone,
 		requestPreview,
