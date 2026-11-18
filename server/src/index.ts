@@ -18,7 +18,7 @@ import { vaultAbs } from "./documents/material.ts";
 import { pdfPageCount, renderPdfPage } from "./documents/pdf.ts";
 import { startPhoneListener } from "./phone.ts";
 import { ToolError } from "./tools/util.ts";
-import { applyReview, checkCard, memorizeFilters, memorizeOverview, memorizeState, pauseCard, putSettings, unpauseAll } from "./memorize/store.ts";
+import { applyReview, checkCard, createGroup, deleteGroup, memorizeFilters, memorizeOverview, memorizeState, pauseCard, putSettings, renameGroup, setCardGroups, unpauseAll } from "./memorize/store.ts";
 import { startOptimizer } from "./memorize/optimize.ts";
 import { emitPauseChanged } from "./pause.ts";
 
@@ -212,6 +212,46 @@ app.get("/api/memorize/overview", async (req, res) => {
 app.get("/api/memorize/filters", async (_req, res) => {
 	try {
 		res.json(await memorizeFilters());
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+// Card groups (Plans/card-groups.md); the group list comes with GET /api/memorize/filters.
+app.post("/api/memorize/groups", express.json(), async (req, res) => {
+	try {
+		const b = (req.body ?? {}) as { name?: unknown };
+		if (typeof b.name !== "string") return void res.status(400).json({ error: "Expected {name}" });
+		res.json(await createGroup(b.name));
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.patch("/api/memorize/groups/:id", express.json(), async (req, res) => {
+	try {
+		const b = (req.body ?? {}) as { name?: unknown };
+		if (typeof b.name !== "string") return void res.status(400).json({ error: "Expected {name}" });
+		res.json(await renameGroup(req.params.id, b.name));
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.delete("/api/memorize/groups/:id", async (req, res) => {
+	try {
+		await deleteGroup(req.params.id);
+		const current = typeof req.query.current === "string" && req.query.current ? req.query.current : undefined;
+		res.json(await memorizeState(current));
+	} catch (err) {
+		res.status(errStatus(err)).json({ error: (err as Error).message });
+	}
+});
+app.put("/api/memorize/card-groups", express.json(), async (req, res) => {
+	try {
+		const b = (req.body ?? {}) as { card_id?: unknown; group_ids?: unknown };
+		if (typeof b.card_id !== "string" || !Array.isArray(b.group_ids) || !b.group_ids.every((g) => typeof g === "string")) {
+			return void res.status(400).json({ error: "Expected {card_id, group_ids: string[]}" });
+		}
+		await setCardGroups(b.card_id, b.group_ids as string[]);
+		res.json(await memorizeState(b.card_id));
 	} catch (err) {
 		res.status(errStatus(err)).json({ error: (err as Error).message });
 	}

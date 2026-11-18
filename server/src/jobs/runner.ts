@@ -13,7 +13,7 @@ import { type DocumentRow, documentCoverage, getDocument, getSubjectById, loadGr
 import { supabase } from "../supabase.ts";
 import { loadAgent } from "../vault/agents.ts";
 import { renderNotes } from "../vault/knowledge.ts";
-import { cardsOfItems } from "../memorize/store.ts";
+import { cardsOfItems, findGroup } from "../memorize/store.ts";
 import { type CardScope, clearJobCards } from "../memorize/tools.ts";
 import { notifyQueueChanged, onQueueChanged, takeFinished } from "./signals.ts";
 import { getImport, type ImportRow, type Job, updateJob } from "./store.ts";
@@ -365,9 +365,11 @@ export async function cardsPrompt(subject: Subject, job: Job): Promise<string> {
 				"item_sources",
 			)
 		: [];
+	const group = scope?.group_id ? await findGroup(scope.group_id) : undefined;
 	const out = [
 		`Card job for subject ${subject.code}${subject.name ? ` (${subject.name})` : ""}, topic ${topic?.name ?? "?"} [${j.topic_id}].`,
 		`Scope: ${scope?.items ? "only the items listed below" : "the topic's course content items without cards"}; card kinds: ${kinds ? kinds.join(", ") : "all (by the card rules)"}.`,
+		...(group ? [`New cards are added to the group *${group.name}* automatically.`] : []),
 		"",
 		"## Required proofs of the course",
 		...(subject.required_proofs?.length ? subject.required_proofs.map((r) => `- ${r.text}${r.refs ? ` (${r.refs})` : ""}`) : ["–"]),

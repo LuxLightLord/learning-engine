@@ -214,6 +214,17 @@ export interface MemorizeSettings {
 	taught_only: boolean;
 	new_per_day: number;
 	retention: number;
+	/** Ticked card group ids (Plans/card-groups.md); their cards are OR'ed with the normal filter. */
+	groups: string[];
+	/** "Använd vanliga filtret": false = only the ticked groups (the other choices are kept). */
+	use_filter: boolean;
+}
+
+/** A card group (Plans/card-groups.md) with its card count. */
+export interface CardGroupInfo {
+	id: string;
+	name: string;
+	cards: number;
 }
 
 /** A card as sent to the page. */
@@ -236,6 +247,8 @@ export interface MemorizeCardView {
 	waits: Record<1 | 2 | 3 | 4, string>;
 	item: string;
 	topic: string;
+	/** Ids of the groups the card is in (the Grupper button). */
+	groups: string[];
 }
 
 export interface MemorizeState {
@@ -266,6 +279,8 @@ export interface MemorizeFilters {
 	courses: { code: string; name: string | null; cards: number }[];
 	topics: { id: string; name: string; course: string; cards: number }[];
 	kinds: { key: KindGroup; label: string; cards: number }[];
+	/** All card groups, sorted by name. */
+	groups: CardGroupInfo[];
 }
 
 /** POST /api/memorize/check. */

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CardGradingData, ImageAttachment, MemorizeOverview, MemorizeSettings, MemorizeState } from "../../server/src/protocol.ts";
-import { CardFilter } from "./CardFilter.tsx";
+import { CardFilter, CardGroupsPopover } from "./CardFilter.tsx";
 import type { RequestPreview } from "./ExerciseCard.tsx";
 import { ForecastChart } from "./ForecastChart.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -10,7 +10,7 @@ import type { ChatItem } from "./useEngine.ts";
 
 /**
  * The Memorera card pane (Plans/memorera.md §2.2, §5.2): header (counts, Filter, Nya kort per dag, paused cards,
- * FSRS note), the card, Pausa / Fel i kortet, the done state and Översikt (forecast, new-card plan, card list).
+ * FSRS note), the card, Pausa / Fel i kortet / Grupper (Plans/card-groups.md), the done state and Översikt (forecast, new-card plan, card list).
  * The server picks the next card; the current card id is kept in sessionStorage so a reload keeps it.
  * A hand-in's result comes from this tab's chat (grade_card details); a turn that ends without it = interrupted.
  */
@@ -90,6 +90,9 @@ export function MemorizePane({
 	const [error, setError] = useState<string | undefined>();
 	const [busy, setBusy] = useState(false);
 	const [filterOpen, setFilterOpen] = useState(false);
+	const [groupsOpen, setGroupsOpen] = useState(false);
+	/** Bumped when the Grupper popover changed memberships or groups: the open filter refetches its counts. */
+	const [groupsVersion, setGroupsVersion] = useState(0);
 	const [handin, setHandin] = useState<string | null>(() => ss.get(HANDIN_KEY));
 	const [overviewOpen, setOverviewOpen] = useState(false);
 	const [horizon, setHorizon] = useState(14);
@@ -240,6 +243,15 @@ export function MemorizePane({
 		}
 	};
 
+	/** The Grupper popover: replace the current card's groups; the card stays (current = its id). */
+	const setCardGroups = async (groupIds: string[]) => {
+		if (!card) return;
+		apply(await api<MemorizeState>("/api/memorize/card-groups", json("PUT", { card_id: card.id, group_ids: groupIds })));
+		setGroupsVersion((v) => v + 1);
+	};
+	const closeGroups = useCallback(() => setGroupsOpen(false), []);
+	useEffect(() => setGroupsOpen(false), [card?.id]);
+
 	const [perDay, setPerDay] = useState<string>("");
 	useEffect(() => {
 		if (state) setPerDay(String(state.settings.new_per_day));
@@ -287,7 +299,16 @@ export function MemorizePane({
 				)}
 				{error && <div className="graph-error">⚠ {error}</div>}
 				<div className="memorize-body">
-					{filterOpen && state && <CardFilter settings={state.settings} onChange={putSettings} onClose={() => setFilterOpen(false)} />}
+					{filterOpen && state && (
+						<CardFilter
+							settings={state.settings}
+							onChange={putSettings}
+							onState={apply}
+							onClose={() => setFilterOpen(false)}
+							refreshKey={groupsVersion}
+							current={card?.id ?? null}
+						/>
+					)}
 					{!state ? (
 						<div className="muted">…</div>
 					) : card ? (
@@ -310,6 +331,12 @@ export function MemorizePane({
 								<button onClick={fix} disabled={!connected} title="Starta en CardMaker-chatt om kortet">
 									Fel i kortet
 								</button>
+								<span className="group-anchor">
+									<button onClick={() => setGroupsOpen((o) => !o)} title="Lägg kortet i grupper (Filter → Grupper)">
+										Grupper ({card.groups.length})
+									</button>
+									{groupsOpen && <CardGroupsPopover cardId={card.id} groups={card.groups} onSet={setCardGroups} onClose={closeGroups} />}
+								</span>
 							</div>
 						</>
 					) : (

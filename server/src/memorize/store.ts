@@ -8,7 +8,7 @@ import { getSubjectById, isUuid, type Item, listSubjects, loadGraph, q, type Sub
 import { supabase } from "../supabase.ts";
 import { type AnswerSpec, type AnswerType, checkAnswer } from "../sympy/checker.ts";
 import { ToolError } from "../tools/util.ts";
-import type { CardKind, KindGroup, MemorizeCardView, MemorizeFilters, MemorizeOverview, MemorizeSettings, MemorizeState } from "../protocol.ts";
+import type { CardGroupInfo, CardKind, KindGroup, MemorizeCardView, MemorizeFilters, MemorizeOverview, MemorizeSettings, MemorizeState } from "../protocol.ts";
 import {
 	calendarDays,
 	counts as queueCounts,
@@ -199,6 +199,8 @@ export async function getSettings(): Promise<MemorizeSettings> {
 		taught_only: v.taught_only === true,
 		new_per_day: typeof v.new_per_day === "number" && Number.isInteger(v.new_per_day) && v.new_per_day >= 0 ? v.new_per_day : DEFAULT_NEW_PER_DAY,
 		retention: typeof v.retention === "number" && v.retention > 0.5 && v.retention < 1 ? v.retention : DEFAULT_RETENTION,
+		groups: Array.isArray(v.groups) ? v.groups.filter((x) => typeof x === "string" && isUuid(x)) : [],
+		use_filter: v.use_filter !== false,
 	};
 }
 
@@ -230,6 +232,14 @@ export async function putSettings(patch: Partial<MemorizeSettings>): Promise<Mem
 		if (typeof patch.retention !== "number" || !(patch.retention >= 0.7 && patch.retention <= 0.97)) throw new ToolError("retention must be 0.70–0.97.");
 		next.retention = patch.retention;
 	}
+	if (patch.groups !== undefined) {
+		if (!Array.isArray(patch.groups) || !patch.groups.every((g) => typeof g === "string" && isUuid(g))) throw new ToolError("groups must be a list of group ids.");
+		next.groups = [...new Set(patch.groups.map((g) => g.trim()))];
+	}
+	if (patch.use_filter !== undefined) {
+		if (typeof patch.use_filter !== "boolean") throw new ToolError("use_filter must be true or false.");
+		next.use_filter = patch.use_filter;
+	}
 	await writeSetting("memorize", next);
 	return next;
 }
@@ -246,6 +256,138 @@ export async function getFsrsSetting(): Promise<FsrsSetting> {
 
 export async function putFsrsSetting(v: FsrsSetting): Promise<void> {
 	await writeSetting("fsrs", v);
+}
+
+// ---------- card groups (Plans/card-groups.md) ----------
+
+export interface GroupRow {
+	id: string;
+	name: string;
+	created_at: string;
+}
+
+const groupKey = (name: string) => name.trim().toLowerCase();
+
+async function groupRows(): Promise<GroupRow[]> {
+	return q<GroupRow[]>(supabase.from("card_groups").select("id, name, created_at"), "card_groups");
+}
+
+async function memberships(filter?: { cards?: string[]; groups?: string[] }): Promise<{ group_id: string; card_id: string }[]> {
+	const out: { group_id: string; card_id: string }[] = [];
+	const run = async (col: "card_id" | "group_id" | null, ids: string[]) => {
+		let query = supabase.from("card_group_cards").select("group_id, card_id");
+		if (col) query = query.in(col, ids);
+		out.push(...(await q<{ group_id: string; card_id: string }[]>(query, "card_group_cards")));
+	};
+	const ids = filter?.cards ?? filter?.groups;
+	const col = filter?.cards ? "card_id" : filter?.groups ? "group_id" : null;
+	if (!col) await run(null, []);
+	else for (let i = 0; i < ids!.length; i += 200) await run(col, ids!.slice(i, i + 200));
+	return out;
+}
+
+/** All groups with their card counts, sorted by name. */
+export async function listGroups(): Promise<CardGroupInfo[]> {
+	const [groups, members] = await Promise.all([groupRows(), memberships()]);
+	const n = new Map<string, number>();
+	for (const m of members) n.set(m.group_id, (n.get(m.group_id) ?? 0) + 1);
+	return groups.map((g) => ({ id: g.id, name: g.name, cards: n.get(g.id) ?? 0 })).sort((a, b) => a.name.localeCompare(b.name, "sv"));
+}
+
+async function assertFreeName(name: string, selfId?: string): Promise<string> {
+	const n = name.trim();
+	if (!n) throw new ToolError("The group name must not be empty.");
+	const clash = (await groupRows()).find((g) => groupKey(g.name) === groupKey(n) && g.id !== selfId);
+	if (clash) throw new ToolError(`A group named "${clash.name}" already exists.`);
+	return n;
+}
+
+export async function createGroup(name: string): Promise<GroupRow> {
+	const n = await assertFreeName(name);
+	return q<GroupRow>(supabase.from("card_groups").insert({ name: n }).select("id, name, created_at").single(), "card_groups");
+}
+
+export async function renameGroup(id: string, name: string): Promise<GroupRow> {
+	const g = await resolveGroup(id);
+	const n = await assertFreeName(name, g.id);
+	return q<GroupRow>(supabase.from("card_groups").update({ name: n }).eq("id", g.id).select("id, name, created_at").single(), "card_groups");
+}
+
+/** Delete a group (never its cards) and untick it in the settings. */
+export async function deleteGroup(id: string): Promise<GroupRow> {
+	const g = await resolveGroup(id);
+	await q(supabase.from("card_groups").delete().eq("id", g.id), "card_groups");
+	const s = await getSettings();
+	if (s.groups.includes(g.id)) await putSettings({ groups: s.groups.filter((x) => x !== g.id) });
+	return g;
+}
+
+/** A group by id or by name (case-insensitive). */
+export async function findGroup(ref: string): Promise<GroupRow | undefined> {
+	const groups = await groupRows();
+	return isUuid(ref) ? groups.find((g) => g.id === ref.trim()) : groups.find((g) => groupKey(g.name) === groupKey(ref));
+}
+
+export async function resolveGroup(ref: string): Promise<GroupRow> {
+	const g = await findGroup(ref);
+	if (!g) throw new ToolError(`Unknown card group "${ref}". Use list_card_groups to see the groups.`);
+	return g;
+}
+
+/** Group ids of one card. */
+export async function groupsOfCard(cardId: string): Promise<string[]> {
+	return (await memberships({ cards: [cardId] })).map((m) => m.group_id);
+}
+
+/** Group ids per card. */
+export async function groupsOfCards(cardIds: string[]): Promise<Map<string, string[]>> {
+	const out = new Map<string, string[]>();
+	if (cardIds.length === 0) return out;
+	for (const m of await memberships({ cards: cardIds })) out.set(m.card_id, [...(out.get(m.card_id) ?? []), m.group_id]);
+	return out;
+}
+
+/** Card ids of the given groups. */
+export async function cardsOfGroups(groupIds: string[]): Promise<Set<string>> {
+	if (groupIds.length === 0) return new Set();
+	return new Set((await memberships({ groups: groupIds })).map((m) => m.card_id));
+}
+
+/** Replace one card's memberships (the Grupper popover). */
+export async function setCardGroups(cardId: string, groupIds: string[]): Promise<void> {
+	const card = await getCard(cardId);
+	const all = new Set((await groupRows()).map((g) => g.id));
+	const want = [...new Set(groupIds.map((g) => g.trim()))];
+	for (const g of want) if (!all.has(g)) throw new ToolError(`Unknown card group ${g}.`);
+	const have = await groupsOfCard(card.id);
+	const drop = have.filter((g) => !want.includes(g));
+	const add = want.filter((g) => !have.includes(g));
+	if (drop.length) await q(supabase.from("card_group_cards").delete().eq("card_id", card.id).in("group_id", drop), "card_group_cards");
+	if (add.length) await q(supabase.from("card_group_cards").insert(add.map((group_id) => ({ group_id, card_id: card.id }))), "card_group_cards");
+}
+
+/** Add cards to a group (already members are skipped). Returns how many were added. */
+export async function addToGroup(groupId: string, cardIds: string[]): Promise<number> {
+	const ids = [...new Set(cardIds.map((c) => c.trim()))];
+	if (ids.length === 0) return 0;
+	const have = await cardsOfGroups([groupId]);
+	const add = ids.filter((c) => !have.has(c));
+	for (let i = 0; i < add.length; i += 200) {
+		await q(supabase.from("card_group_cards").insert(add.slice(i, i + 200).map((card_id) => ({ group_id: groupId, card_id }))), "card_group_cards");
+	}
+	return add.length;
+}
+
+/** Remove cards from a group. Returns how many were removed. */
+export async function removeFromGroup(groupId: string, cardIds: string[]): Promise<number> {
+	const ids = [...new Set(cardIds.map((c) => c.trim()))];
+	if (ids.length === 0) return 0;
+	const rows = await q<{ card_id: string }[]>(supabase.from("card_group_cards").delete().eq("group_id", groupId).in("card_id", ids).select("card_id"), "card_group_cards");
+	return rows.length;
+}
+
+export async function groupCount(groupId: string): Promise<number> {
+	return (await cardsOfGroups([groupId])).size;
 }
 
 export async function fsrsConfig(settings?: MemorizeSettings): Promise<FsrsConfig> {
@@ -350,9 +492,15 @@ export interface Selection {
 	/** All cards (ladder unlocking + the global new-card limit). */
 	all: CardRow[];
 	prereq: Set<string>;
-	/** Course code of each filtered card (the first chosen course that has the item as content). */
+	/**
+	 * Course code of each filtered card: the first chosen course that has the item as content; for a card that
+	 * comes only via a group and no chosen course has it, the first of all courses that does; else absent.
+	 */
 	courseOf: Map<string, string>;
+	/** The chosen courses. */
 	courses: CourseData[];
+	/** Every course (group cards outside the chosen courses). */
+	allCourses: CourseData[];
 	graph: { topics: Topic[]; items: Item[] };
 }
 
@@ -389,30 +537,43 @@ export function orderCards(
 export async function selection(settings?: MemorizeSettings): Promise<Selection> {
 	const s = settings ?? (await getSettings());
 	const graph = await loadGraph();
-	const [all, courseList] = await Promise.all([allCards(), Promise.all(s.courses.map((c) => courseData(c, graph)))]);
-	const courses = courseList.filter((c): c is CourseData => !!c);
+	const [all, subjects, grouped] = await Promise.all([allCards(), listSubjects(), cardsOfGroups(s.groups)]);
+	const allCourses = (await Promise.all(subjects.map((sub) => courseData(sub.code, graph)))).filter((c): c is CourseData => !!c);
+	const courses = s.courses.map((code) => allCourses.find((cd) => cd.subject.code === code)).filter((c): c is CourseData => !!c);
 	const prereq = new Set(all.map((c) => c.after_id).filter((x): x is string => !!x));
 	const topicOf = new Map(graph.items.map((i) => [i.id, i.topic_id]));
 	const courseOf = new Map<string, string>();
 	const chosen: CardRow[] = [];
 	const kinds = new Set(s.kinds);
 	const topics = s.topics ? new Set(s.topics) : null;
-	for (const c of all) {
-		if (!kinds.has(GROUP_OF[c.kind])) continue;
+	// The normal filter (kinds, topics, course content, taught_only); only when "Använd vanliga filtret" is on.
+	const normal = (c: CardRow): CourseData | undefined => {
+		if (!s.use_filter || !kinds.has(GROUP_OF[c.kind])) return undefined;
 		const topic = topicOf.get(c.item_id);
-		if (!topic || (topics && !topics.has(topic))) continue;
-		const course = courses.find((cd) => cd.content.has(c.item_id) && (!s.taught_only || cd.taught.has(c.item_id)));
-		if (!course) continue;
-		courseOf.set(c.id, course.subject.code);
-		chosen.push(c);
+		if (!topic || (topics && !topics.has(topic))) return undefined;
+		return courses.find((cd) => cd.content.has(c.item_id) && (!s.taught_only || cd.taught.has(c.item_id)));
+	};
+	for (const c of all) {
+		const course = normal(c);
+		if (course) {
+			courseOf.set(c.id, course.subject.code);
+			chosen.push(c);
+		} else if (grouped.has(c.id)) {
+			// A ticked group always gives all its cards (no kinds/topics/taught_only).
+			const cd = courses.find((x) => x.content.has(c.item_id)) ?? allCourses.find((x) => x.content.has(c.item_id));
+			if (cd) courseOf.set(c.id, cd.subject.code);
+			chosen.push(c);
+		}
 	}
-	const byCode = new Map(courses.map((c) => [c.subject.code, c]));
+	const byCode = new Map(allCourses.map((c) => [c.subject.code, c]));
 	const ordered = orderCards(chosen, (c) => {
-		const cd = byCode.get(courseOf.get(c.id)!)!;
-		const topic = topicOf.get(c.item_id)!;
+		const code = courseOf.get(c.id);
+		const cd = code ? byCode.get(code) : undefined;
+		const topic = topicOf.get(c.item_id) ?? "";
+		if (!cd) return { week: Infinity, topic, topicRank: 9999, itemRank: 9999 };
 		return { week: cd.week.get(c.item_id) ?? Infinity, topic, topicRank: cd.topicRank.get(topic) ?? 9999, itemRank: cd.itemRank.get(c.item_id) ?? 9999 };
 	});
-	return { settings: s, cards: ordered, all, prereq, courseOf, courses, graph };
+	return { settings: s, cards: ordered, all, prereq, courseOf, courses, allCourses, graph };
 }
 
 const qcard = (c: CardRow, prereq: Set<string>): QCard => ({
@@ -457,6 +618,7 @@ async function cardView(c: CardRow, sel: Selection, cfg: FsrsConfig, now: number
 		waits,
 		item: item?.name ?? "?",
 		topic: topic?.name ?? "?",
+		groups: await groupsOfCard(c.id),
 	};
 }
 
@@ -582,6 +744,9 @@ const clip = (s: string, n: number) => {
 	return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 
+/** New-card plan bucket for group cards without a course (no exam). */
+const OTHER_COURSE = "Övrigt";
+
 /** GET /api/memorize/overview?horizon=7|14|30. */
 export async function memorizeOverview(horizon: number): Promise<MemorizeOverview> {
 	const now = Date.now();
@@ -601,12 +766,15 @@ export async function memorizeOverview(horizon: number): Promise<MemorizeOvervie
 	}
 	const exams: MemorizeOverview["exams"] = [];
 	const nextExam = new Map<string, number>();
-	for (const cd of sel.courses) {
+	// Exams on the forecast: the chosen courses. Next exam per course: every course (group cards may belong to
+	// a course outside the chosen ones; Plans/card-groups.md).
+	const chosenCodes = new Set(sel.courses.map((c) => c.subject.code));
+	for (const cd of sel.allCourses) {
 		for (const ds of cd.subject.exam_dates ?? []) {
 			const t = new Date(`${ds}T12:00:00`).getTime();
 			if (Number.isNaN(t)) continue;
 			const d = calendarDays(now, t);
-			if (d >= 0 && d < horizon) exams.push({ day: days[d]!, course: cd.subject.code });
+			if (d >= 0 && d < horizon && chosenCodes.has(cd.subject.code)) exams.push({ day: days[d]!, course: cd.subject.code });
 			if (d >= 0 && (!nextExam.has(cd.subject.code) || t < nextExam.get(cd.subject.code)!)) nextExam.set(cd.subject.code, t);
 		}
 	}
@@ -618,7 +786,7 @@ export async function memorizeOverview(horizon: number): Promise<MemorizeOvervie
 	const todayLeft = Math.max(0, sel.settings.new_per_day - newDone);
 	const fresh = sel.cards.filter((c) => !c.fsrs);
 	const last = introDays(
-		fresh.map((c) => sel.courseOf.get(c.id)!),
+		fresh.map((c) => sel.courseOf.get(c.id) ?? OTHER_COURSE),
 		todayLeft,
 		sel.settings.new_per_day,
 	);
@@ -627,7 +795,7 @@ export async function memorizeOverview(horizon: number): Promise<MemorizeOvervie
 		const doneMs = day === null ? null : dayStart(now, day) + 3_600_000;
 		return {
 			course,
-			fresh: fresh.filter((c) => sel.courseOf.get(c.id) === course).length,
+			fresh: fresh.filter((c) => (sel.courseOf.get(c.id) ?? OTHER_COURSE) === course).length,
 			done_day: doneMs === null ? null : dayLabel(doneMs, now),
 			exam: exam === null ? null : dayLabel(exam, now),
 			ok: doneMs !== null && (exam === null || calendarDays(doneMs, exam) > 0),
@@ -680,7 +848,7 @@ export async function memorizeFilters(): Promise<MemorizeFilters> {
 		}
 		for (const id of items) for (const c of byItem.get(id) ?? []) kindCount.set(GROUP_OF[c.kind], (kindCount.get(GROUP_OF[c.kind]) ?? 0) + 1);
 	}
-	return { courses, topics, kinds: KIND_GROUPS.map((k) => ({ key: k, label: GROUP_SV[k], cards: kindCount.get(k) ?? 0 })) };
+	return { courses, topics, kinds: KIND_GROUPS.map((k) => ({ key: k, label: GROUP_SV[k], cards: kindCount.get(k) ?? 0 })), groups: await listGroups() };
 }
 
 // ---------- labels ----------
