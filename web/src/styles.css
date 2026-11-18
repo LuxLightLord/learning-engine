@@ -197,6 +197,9 @@ button.icon { padding: 2px 8px; }
 .node-summary summary { cursor: pointer; font-weight: 600; }
 .msg.system { color: var(--muted); font-size: 0.85em; font-family: ui-monospace, monospace; }
 .chat main { min-height: 0; }
+.jump-wrap { position: sticky; bottom: 12px; height: 0; display: flex; justify-content: center; pointer-events: none; }
+.jump-bottom { pointer-events: auto; transform: translateY(-100%); width: 36px; height: 36px; border-radius: 50%; padding: 0; background: var(--panel); color: var(--text); border: 1px solid #555; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); cursor: pointer; }
+.jump-bottom:hover { background: #33363d; }
 
 /* Teacher exercise card, lesson summary, context divider */
 .exercise { border-color: #4a5a7a; }

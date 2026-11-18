@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type {
 	DrillDifficulty,
 	ExerciseAnswer,
@@ -348,12 +348,67 @@ export function App() {
 	/** "Senare" was pressed for the current threshold crossing (client memory; reset when no longer over). */
 	const [pauseDismissed, setPauseDismissed] = useState(false);
 	const fileInput = useRef<HTMLInputElement>(null);
-	const bottom = useRef<HTMLDivElement>(null);
 	const acceptsPdf = agent?.uploads === "material";
 
+	// Chat scroll: follow new content only while pinned to the bottom (like a terminal).
+	const scroller = useRef<HTMLElement>(null);
+	const content = useRef<HTMLDivElement>(null);
+	/** Follow mode: on while at the bottom, off once the user scrolls up. */
+	const pinned = useRef(true);
+	const lastTop = useRef(0);
+	const [atBottom, setAtBottom] = useState(true);
+	const isAtBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+	const scrollToBottom = useCallback((smooth: boolean) => {
+		pinned.current = true;
+		const el = scroller.current;
+		if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+	}, []);
+	const onChatScroll = () => {
+		const el = scroller.current;
+		if (!el) return;
+		const bottomNow = isAtBottom(el);
+		if (bottomNow) pinned.current = true;
+		else if (el.scrollTop < lastTop.current - 1) pinned.current = false; // the user scrolled up
+		lastTop.current = el.scrollTop;
+		setAtBottom(bottomNow);
+	};
+	useLayoutEffect(() => {
+		const el = scroller.current;
+		if (el && pinned.current) el.scrollTop = el.scrollHeight;
+	}, [items, running]);
+	// Content that grows after render (images, KaTeX, cards) while pinned.
 	useEffect(() => {
-		bottom.current?.scrollIntoView({ block: "end" });
-	}, [items]);
+		const el = content.current;
+		if (!el) return;
+		const ro = new ResizeObserver(() => {
+			const s = scroller.current;
+			if (s && pinned.current) s.scrollTop = s.scrollHeight;
+		});
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, []);
+	// A new agent turn (any trigger) jumps to the bottom and re-pins.
+	const wasRunning = useRef(running);
+	useEffect(() => {
+		if (running && !wasRunning.current) scrollToBottom(true);
+		wasRunning.current = running;
+	}, [running, scrollToBottom]);
+	// Another chat starts at the bottom.
+	useEffect(() => {
+		pinned.current = true;
+	}, [e.chatId]);
+	// End (outside text fields) scrolls to the bottom.
+	useEffect(() => {
+		const onKey = (ev: globalThis.KeyboardEvent) => {
+			if (ev.key !== "End" || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+			const t = ev.target as HTMLElement | null;
+			if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+			ev.preventDefault();
+			scrollToBottom(true);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [scrollToBottom]);
 
 	const { addToast, pauseOver } = e;
 	useEffect(() => {
@@ -384,6 +439,7 @@ export function App() {
 
 	// A new chat / agent switch / seeded start drops a running recording (P5).
 	const newChat = () => {
+		pinned.current = true;
 		cancel();
 		e.newChat();
 	};
@@ -393,12 +449,14 @@ export function App() {
 			setDrillRequest((n) => n + 1);
 			return;
 		}
+		pinned.current = true;
 		cancel();
 		e.switchAgent(name);
 	};
 	/** Reopen a saved chat from the Chattar panel; confirm when a turn is running. */
 	const openChat = (id: string) => {
 		if (running && !window.confirm("En tur pågår i chatten. Avbryta den och öppna en annan chatt?")) return;
+		pinned.current = true;
 		cancel();
 		e.openChat(id);
 	};
@@ -461,6 +519,7 @@ export function App() {
 	const engineSwitchTo = e.switchTo;
 	const switchTo = useCallback(
 		(seed: SessionSeed) => {
+			pinned.current = true;
 			cancel();
 			engineSwitchTo(seed);
 		},
@@ -565,12 +624,20 @@ export function App() {
 				<GraphPane version={e.graphVersion} connected={connected} running={running} onStart={startSeededNow} drillRequest={drillRequest} />
 				<div className="chat">
 					<IdleContext.Provider value={!running && connected}>
-						<main>
-							{items.map((item, i) => (
-								<Item key={i} item={item} h={handlers} activeDone={doneActive?.index === i ? doneActive.id : undefined} superseded={superseded.get(i)} />
-							))}
-							{running && <div className="working">…</div>}
-							<div ref={bottom} />
+						<main ref={scroller} onScroll={onChatScroll}>
+							<div ref={content} className="chat-content">
+								{items.map((item, i) => (
+									<Item key={i} item={item} h={handlers} activeDone={doneActive?.index === i ? doneActive.id : undefined} superseded={superseded.get(i)} />
+								))}
+								{running && <div className="working">…</div>}
+							</div>
+							{!atBottom && (
+								<div className="jump-wrap">
+									<button className="jump-bottom" onClick={() => scrollToBottom(true)} title="Till botten (End)">
+										↓
+									</button>
+								</div>
+							)}
 						</main>
 					</IdleContext.Provider>
 

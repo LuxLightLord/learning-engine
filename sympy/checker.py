@@ -467,24 +467,28 @@ def check(spec, answer):
 # ---------- preview / validate ----------
 
 
+# Preview shows polynomials from lowest to highest exponent.
+ORDER = "rev-lex"
+
+
 def latex_of(type_, text, spec=None):
     if type_ == "text":
         return None
     if type_ == "limit":
         if is_dne(text):
             return r"\text{existerar ej}"
-        return sp.latex(parse(text))
+        return sp.latex(parse(text), order=ORDER)
     if type_ == "interval":
-        return sp.latex(parse_interval(text))
+        return sp.latex(parse_interval(text), order=ORDER)
     if type_ in ("tuple", "set"):
         items = parse_list(text)
-        inner = ", ".join(sp.latex(x) for x in items)
+        inner = ", ".join(sp.latex(x, order=ORDER) for x in items)
         return rf"\left({inner}\right)" if type_ == "tuple" else rf"\left\{{{inner}\right\}}"
     if type_ == "ode":
         spec = spec or {}
         var, fname, _f = ode_parts(spec)
-        return f"{fname} = " + sp.latex(ode_answer(spec, text))
-    return sp.latex(parse(strip_lhs(text, None) if "=" in normalize(text) else text))
+        return f"{fname} = " + sp.latex(ode_answer(spec, text), order=ORDER)
+    return sp.latex(parse(strip_lhs(text, None) if "=" in normalize(text) else text), order=ORDER)
 
 
 def validate(spec):
