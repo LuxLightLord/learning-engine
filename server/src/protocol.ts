@@ -218,6 +218,8 @@ export interface MemorizeSettings {
 	groups: string[];
 	/** "Använd vanliga filtret": false = only the ticked groups (the other choices are kept). */
 	use_filter: boolean;
+	/** The scheduler driving the queue (Plans/sm2-switch.md); both update on every review. */
+	scheduler: "sm2" | "fsrs";
 }
 
 /** A card group (Plans/card-groups.md) with its card count. */

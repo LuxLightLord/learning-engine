@@ -6,7 +6,8 @@
     "dev": "node dev.mjs",
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
-    "migrate": "tsx src/migrate.ts"
+    "migrate": "tsx src/migrate.ts",
+    "backfill-sm2": "tsx src/memorize/backfillSm2.ts"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.5.0",

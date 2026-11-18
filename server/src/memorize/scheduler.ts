@@ -1,5 +1,8 @@
 /**
- * Memorera scheduler (Plans/memorera.md §3): ts-fsrs (FSRS-7) with Lin_Alg's rules on top, ported from
+ * Memorera scheduler (Plans/memorera.md §3, Plans/sm2-switch.md): two schedulers run in parallel on every
+ * review, SM-2 (sm2.ts, a port of Lin_Alg) and ts-fsrs (FSRS-7); the global setting `scheduler` (default
+ * SM-2) picks the one that drives the queue (`sched(card, algo)`: due dates, learned/unlocked, button waits,
+ * forecast). The queue rules are ported from
  * Lin_Alg's spaced_repetition.py: review due dates at local midnight (Europe/Stockholm), ladder unlocking,
  * "recall twice" (1 min → 1 h learning steps for a card another card builds on), next_card mixing, the
  * daily new-card limit, the new-card plan and the waits shown on the grade buttons.
@@ -11,6 +14,7 @@
  * Hard on a new card stays in learning: 1.5 min (30.5 min for a prerequisite card) in ts-fsrs v6.
  */
 import { DefaultScheduler } from "ts-fsrs";
+import type { Sm2Card } from "./sm2.ts";
 
 export const FSRS_VERSION = "FSRS-7" as const;
 export const TZ = "Europe/Stockholm";
@@ -169,36 +173,69 @@ export async function previewDue(cfg: FsrsConfig, fsrs: FsrsCard | null, now: nu
 
 export type QueueKind = "new" | "learning" | "review";
 
-/** A card as the queue sees it. */
-export interface QCard {
-	id: string;
+/** The active scheduler (Plans/sm2-switch.md): both states update on every review, this one drives the queue. */
+export type Algo = "sm2" | "fsrs";
+export const ALGOS: readonly Algo[] = ["sm2", "fsrs"];
+
+/** A card's two schedule states (prereq: another card builds on it; FSRS's 1 h step needs it). */
+export interface SchedState {
 	fsrs: FsrsCard | null;
+	sm2: Sm2Card | null;
+	prereq?: boolean;
+}
+
+/** The active scheduler's view of a card; null = new in that scheduler. */
+export interface Sched {
+	due: number;
+	kind: "learning" | "review";
+	/** In the 1 h second recall of a prerequisite card: not pulled ahead. */
+	stepped: boolean;
+	/** Last review (ms). */
+	last: number;
+}
+
+const ms = (s: string | null | undefined) => (s ? new Date(s).getTime() : 0);
+
+export function sched(c: SchedState, algo: Algo): Sched | null {
+	if (algo === "sm2") {
+		const s = c.sm2;
+		if (!s) return null;
+		return { due: ms(s.due), kind: s.reps > 0 ? "review" : "learning", stepped: s.reps === 0 && !!s.stepped, last: ms(s.last) };
+	}
+	const f = c.fsrs;
+	if (!f) return null;
+	return {
+		due: ms(f.dueAt),
+		kind: f.state === STATE.Review ? "review" : "learning",
+		stepped: !!c.prereq && f.state === STATE.Learning && (f.learningStep ?? 0) >= 1,
+		last: ms(f.lastReviewAt),
+	};
+}
+
+/** A card as the queue sees it. */
+export interface QCard extends SchedState {
+	id: string;
 	introduced_at: string | null;
 	paused_until: string | null;
 	after_id: string | null;
-	/** Another card builds on this one (learning steps 1m, 1h). */
+	/** Another card builds on this one ("recall twice"). */
 	prereq: boolean;
 }
 
-export function kindOf(fsrs: FsrsCard | null): QueueKind {
-	if (!fsrs) return "new";
-	return fsrs.state === STATE.Review ? "review" : "learning";
+export function kindOf(c: SchedState, algo: Algo): QueueKind {
+	return sched(c, algo)?.kind ?? "new";
 }
-
-const due = (c: QCard) => new Date(c.fsrs!.dueAt).getTime();
-const ms = (s: string | null) => (s ? new Date(s).getTime() : 0);
 
 export const isPaused = (c: QCard, now: number) => ms(c.paused_until) > now;
 
-/** A card with after_id is introduced only once that card is learned (state Review). fsrsOf: any card's state. */
-export function unlocked(c: QCard, fsrsOf: (id: string) => FsrsCard | null | undefined): boolean {
-	if (!c.after_id) return true;
-	return fsrsOf(c.after_id)?.state === STATE.Review;
-}
+/** Any card's schedule states (ladder unlocking also looks at cards outside the filter). */
+export type StateOf = (id: string) => SchedState | null | undefined;
 
-/** In the second learning step (the 1 h recall of a prerequisite card): not pulled ahead. */
-function stepped(c: QCard): boolean {
-	return c.prereq && c.fsrs?.state === STATE.Learning && (c.fsrs.learningStep ?? 0) >= 1;
+/** A card with after_id is introduced only once that card is learned (a review) in the active scheduler. */
+export function unlocked(c: QCard, stateOf: StateOf, algo: Algo): boolean {
+	if (!c.after_id) return true;
+	const s = stateOf(c.after_id);
+	return !!s && kindOf(s, algo) === "review";
 }
 
 /** Cards introduced today (all cards: the daily limit is global). */
@@ -208,9 +245,12 @@ export function newToday(introduced: (string | null)[], now: number): number {
 }
 
 /** Cards from earlier days reviewed today (of the given cards). */
-export function reviewedToday(cards: QCard[], now: number): number {
+export function reviewedToday(cards: QCard[], now: number, algo: Algo): number {
 	const today = dayStart(now);
-	return cards.filter((c) => c.fsrs && ms(c.introduced_at) < today && today <= ms(c.fsrs.lastReviewAt)).length;
+	return cards.filter((c) => {
+		const s = sched(c, algo);
+		return s && ms(c.introduced_at) < today && today <= s.last;
+	}).length;
 }
 
 export interface QueueInput {
@@ -222,8 +262,8 @@ export interface QueueInput {
 	newDone: number;
 	/** Kinds of the cards reviewed last (newest last). */
 	recent: QueueKind[];
-	/** fsrs state of any card (ladder unlocking also looks at cards outside the filter). */
-	fsrsOf: (id: string) => FsrsCard | null | undefined;
+	stateOf: StateOf;
+	algo: Algo;
 }
 
 export interface QueueCounts {
@@ -239,19 +279,26 @@ export interface QueueCounts {
 	freshUnlocked: number;
 }
 
+/** Started cards (in the active scheduler) with their schedule. */
+const withSched = (cards: QCard[], algo: Algo) =>
+	cards.flatMap((c) => {
+		const s = sched(c, algo);
+		return s ? [{ c, s }] : [];
+	});
+
 export function counts(q: QueueInput): QueueCounts {
 	const active = q.cards.filter((c) => !isPaused(c, q.now));
-	const started = active.filter((c) => c.fsrs);
-	const fresh = active.filter((c) => !c.fsrs);
-	const freshUnlocked = fresh.filter((c) => unlocked(c, q.fsrsOf)).length;
+	const started = withSched(active, q.algo);
+	const fresh = active.filter((c) => !sched(c, q.algo));
+	const freshUnlocked = fresh.filter((c) => unlocked(c, q.stateOf, q.algo)).length;
 	return {
-		due: started.filter((c) => due(c) <= q.now).length,
+		due: started.filter((x) => x.s.due <= q.now).length,
 		newLeft: Math.min(Math.max(0, q.newLimit - q.newDone), freshUnlocked),
-		learned: q.cards.filter((c) => c.fsrs?.state === STATE.Review).length,
+		learned: q.cards.filter((c) => kindOf(c, q.algo) === "review").length,
 		total: q.cards.length,
 		locked: fresh.length - freshUnlocked,
 		paused: q.cards.filter((c) => isPaused(c, q.now)).length,
-		nextDue: started.length ? Math.min(...started.map(due)) : null,
+		nextDue: started.length ? Math.min(...started.map((x) => x.s.due)) : null,
 		freshUnlocked,
 	};
 }
@@ -264,21 +311,21 @@ export function counts(q: QueueInput): QueueCounts {
  */
 export function nextCard(q: QueueInput): QCard | undefined {
 	const cards = q.cards.filter((c) => !isPaused(c, q.now));
-	const started = cards.filter((c) => c.fsrs);
-	const dueNow = started.filter((c) => due(c) <= q.now).sort((a, b) => due(a) - due(b));
-	const learning = dueNow.filter((c) => kindOf(c.fsrs) === "learning");
-	const reviews = dueNow.filter((c) => kindOf(c.fsrs) === "review");
-	const fresh = cards.filter((c) => !c.fsrs && unlocked(c, q.fsrsOf));
+	const started = withSched(cards, q.algo);
+	const dueNow = started.filter((x) => x.s.due <= q.now).sort((a, b) => a.s.due - b.s.due);
+	const learning = dueNow.filter((x) => x.s.kind === "learning").map((x) => x.c);
+	const reviews = dueNow.filter((x) => x.s.kind === "review").map((x) => x.c);
+	const fresh = cards.filter((c) => !sched(c, q.algo) && unlocked(c, q.stateOf, q.algo));
 	const newLeft = Math.min(Math.max(0, q.newLimit - q.newDone), fresh.length);
 	if (learning.length && (!q.recent.slice(-2).includes("learning") || !(reviews.length || newLeft))) return learning[0];
 	if (reviews.length && newLeft) {
-		const newTurn = q.newDone < reviewedToday(cards, q.now);
+		const newTurn = q.newDone < reviewedToday(cards, q.now, q.algo);
 		return newTurn ? fresh[0] : reviews[0];
 	}
 	if (reviews.length) return reviews[0];
 	if (newLeft) return fresh[0];
-	const soon = started.filter((c) => kindOf(c.fsrs) === "learning" && !stepped(c) && due(c) <= q.now + LEARN_AHEAD_MS);
-	return soon.sort((a, b) => due(a) - due(b))[0];
+	const soon = started.filter((x) => x.s.kind === "learning" && !x.s.stepped && x.s.due <= q.now + LEARN_AHEAD_MS);
+	return soon.sort((a, b) => a.s.due - b.s.due)[0]?.c;
 }
 
 /**
@@ -294,8 +341,8 @@ export function introDays(freshGroups: string[], todayLeft: number, perDay: numb
 	return last;
 }
 
-/** Days from today until the card is next shown (0 = today, overdue included); pauses count. */
-export function dueDay(c: QCard, now: number): number {
-	const at = Math.max(due(c), ms(c.paused_until));
+/** Days from today until a started card is next shown (0 = today, overdue included); pauses count. */
+export function dueDay(c: QCard, now: number, algo: Algo): number {
+	const at = Math.max(sched(c, algo)?.due ?? now, ms(c.paused_until));
 	return Math.max(0, calendarDays(now, at));
 }

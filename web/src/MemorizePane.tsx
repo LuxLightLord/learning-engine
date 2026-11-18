@@ -9,8 +9,8 @@ import type { RequestPhoneToken, SubscribePhone } from "./PhotoDrop.tsx";
 import type { ChatItem } from "./useEngine.ts";
 
 /**
- * The Memorera card pane (Plans/memorera.md §2.2, §5.2): header (counts, Filter, Nya kort per dag, paused cards,
- * FSRS note), the card, Pausa / Fel i kortet / Grupper (Plans/card-groups.md), the done state and Översikt (forecast, new-card plan, card list).
+ * The Memorera card pane (Plans/memorera.md §2.2, §5.2): header (counts, Filter, Nya kort per dag, Schemaläggning
+ * SM-2/FSRS (Plans/sm2-switch.md), paused cards, scheduler note), the card, Pausa / Fel i kortet / Grupper (Plans/card-groups.md), the done state and Översikt (forecast, new-card plan, card list).
  * The server picks the next card; the current card id is kept in sessionStorage so a reload keeps it.
  * A hand-in's result comes from this tab's chat (grade_card details); a turn that ends without it = interrupted.
  */
@@ -290,8 +290,15 @@ export function MemorizePane({
 								onKeyDown={(ev) => ev.key === "Enter" && savePerDay()}
 							/>
 						</label>
+						<label title="Vilken schemaläggning som styr kön (båda uppdateras vid varje repetition)">
+							Schemaläggning{" "}
+							<select value={state.settings.scheduler} onChange={(ev) => void putSettings({ scheduler: ev.target.value as MemorizeSettings["scheduler"] })}>
+								<option value="sm2">SM-2 (Lin_Alg)</option>
+								<option value="fsrs">FSRS</option>
+							</select>
+						</label>
 						{state.counts.paused_all > 0 && <button onClick={() => void unpause()}>Ta tillbaka pausade kort ({state.counts.paused_all})</button>}
-						<span className="muted" title="FSRS-7; anpassas automatiskt från 1000 repetitioner">
+						<span className="muted" title={state.settings.scheduler === "fsrs" ? "FSRS-7; anpassas automatiskt från 1000 repetitioner" : undefined}>
 							{state.fsrs_note}
 						</span>
 						{state.fsrs_error && <span className="preview-error" title={state.fsrs_error}>⚠ Anpassning misslyckades</span>}
@@ -372,7 +379,7 @@ export function MemorizePane({
 								<ForecastChart data={overview} />
 								<div className="muted small">
 									Bara repetitioner som redan är schemalagda i filtret: nya kort du lär dig framöver tillkommer. Kort som sitter bra får hamna efter tentan
-									(FSRS känner inte till tentadatumet).
+									(schemaläggningen känner inte till tentadatumet).
 									{overview.later > 0 && ` Ytterligare ${overview.later} kort repeteras senare än så.`}
 								</div>
 								{overview.plan.length > 0 && (

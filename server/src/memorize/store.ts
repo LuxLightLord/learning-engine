@@ -9,7 +9,10 @@ import { supabase } from "../supabase.ts";
 import { type AnswerSpec, type AnswerType, checkAnswer } from "../sympy/checker.ts";
 import { ToolError } from "../tools/util.ts";
 import type { CardGroupInfo, CardKind, KindGroup, MemorizeCardView, MemorizeFilters, MemorizeOverview, MemorizeSettings, MemorizeState } from "../protocol.ts";
+import { type Sm2Card, sm2Preview, sm2Review } from "./sm2.ts";
 import {
+	type Algo,
+	ALGOS,
 	calendarDays,
 	counts as queueCounts,
 	dayStart,
@@ -29,7 +32,8 @@ import {
 	type QCard,
 	type QueueKind,
 	review,
-	STATE,
+	sched,
+	type SchedState,
 	unlocked,
 } from "./scheduler.ts";
 
@@ -81,6 +85,8 @@ export interface CardRow {
 	points: number;
 	job_id: string | null;
 	fsrs: FsrsCard | null;
+	/** SM-2 state (Plans/sm2-switch.md); null = new. */
+	sm2: Sm2Card | null;
 	introduced_at: string | null;
 	paused_until: string | null;
 	created_at: string;
@@ -201,6 +207,7 @@ export async function getSettings(): Promise<MemorizeSettings> {
 		retention: typeof v.retention === "number" && v.retention > 0.5 && v.retention < 1 ? v.retention : DEFAULT_RETENTION,
 		groups: Array.isArray(v.groups) ? v.groups.filter((x) => typeof x === "string" && isUuid(x)) : [],
 		use_filter: v.use_filter !== false,
+		scheduler: v.scheduler === "fsrs" ? "fsrs" : "sm2",
 	};
 }
 
@@ -239,6 +246,10 @@ export async function putSettings(patch: Partial<MemorizeSettings>): Promise<Mem
 	if (patch.use_filter !== undefined) {
 		if (typeof patch.use_filter !== "boolean") throw new ToolError("use_filter must be true or false.");
 		next.use_filter = patch.use_filter;
+	}
+	if (patch.scheduler !== undefined) {
+		if (!(ALGOS as readonly unknown[]).includes(patch.scheduler)) throw new ToolError(`scheduler must be ${ALGOS.join(" or ")}.`);
+		next.scheduler = patch.scheduler;
 	}
 	await writeSetting("memorize", next);
 	return next;
@@ -579,29 +590,40 @@ export async function selection(settings?: MemorizeSettings): Promise<Selection>
 const qcard = (c: CardRow, prereq: Set<string>): QCard => ({
 	id: c.id,
 	fsrs: c.fsrs,
+	sm2: c.sm2,
 	introduced_at: c.introduced_at,
 	paused_until: c.paused_until,
 	after_id: c.after_id,
 	prereq: prereq.has(c.id),
 });
 
-/** Kinds of the last two reviews (any card): learning cards get every third slot. */
-async function recentKinds(): Promise<QueueKind[]> {
-	const rows = await q<{ fsrs_before: FsrsCard | null }[]>(
-		supabase.from("card_reviews").select("fsrs_before").order("reviewed_at", { ascending: false }).limit(2),
+/** Kinds of the last two reviews (any card) in the active scheduler: learning cards get every third slot. */
+async function recentKinds(algo: Algo): Promise<QueueKind[]> {
+	const rows = await q<{ fsrs_before: FsrsCard | null; sm2_before: Sm2Card | null }[]>(
+		supabase.from("card_reviews").select("fsrs_before, sm2_before").order("reviewed_at", { ascending: false }).limit(2),
 		"card_reviews",
 	);
-	return rows.reverse().map((r) => kindOf(r.fsrs_before));
+	return rows.reverse().map((r) => kindOf({ fsrs: r.fsrs_before, sm2: r.sm2_before }, algo));
 }
+
+/** Due time per grade in the active scheduler (the waits on the grade buttons). */
+async function dueByGrade(c: CardRow, algo: Algo, cfg: FsrsConfig, now: number, prereq: boolean): Promise<Record<Grade, number>> {
+	return algo === "sm2" ? sm2Preview(c.sm2, now, prereq) : previewDue(cfg, c.fsrs, now, prereq);
+}
+
+/** Started in the active scheduler. */
+const started = (c: SchedState, algo: Algo) => sched(c, algo) !== null;
 
 // ---------- the page state ----------
 
 async function cardView(c: CardRow, sel: Selection, cfg: FsrsConfig, now: number): Promise<MemorizeCardView> {
 	const item = sel.graph.items.find((i) => i.id === c.item_id);
 	const topic = sel.graph.topics.find((t) => t.id === item?.topic_id);
-	const dues = await previewDue(cfg, c.fsrs, now, sel.prereq.has(c.id));
+	const algo = sel.settings.scheduler;
+	const isNew = !started(c, algo);
+	const dues = await dueByGrade(c, algo, cfg, now, sel.prereq.has(c.id));
 	const waits = Object.fromEntries(GRADES.map((g) => [g, describeWait(dues[g], now)])) as Record<Grade, string>;
-	const caption = [topic?.name, item?.name, c.source, c.fsrs ? null : "nytt kort"].filter(Boolean).join(" · ");
+	const caption = [topic?.name, item?.name, c.source, isNew ? "nytt kort" : null].filter(Boolean).join(" · ");
 	return {
 		id: c.id,
 		kind: c.kind,
@@ -613,7 +635,7 @@ async function cardView(c: CardRow, sel: Selection, cfg: FsrsConfig, now: number
 		source: c.source,
 		write: c.write,
 		points: c.points,
-		isNew: !c.fsrs,
+		isNew,
 		check: c.check_spec?.parts?.length && !c.write ? c.check_spec.parts.map((p) => ({ label: p.label, answer_type: p.answer_type })) : null,
 		waits,
 		item: item?.name ?? "?",
@@ -622,7 +644,8 @@ async function cardView(c: CardRow, sel: Selection, cfg: FsrsConfig, now: number
 	};
 }
 
-export function fsrsNote(f: FsrsSetting): string {
+export function fsrsNote(f: FsrsSetting, algo: Algo = "fsrs"): string {
+	if (algo === "sm2") return "SM-2: ny Bra 1 d, Lätt 4 d";
 	if (!f.params || !f.fitted_at) return "FSRS-parametrar: standard";
 	return `FSRS-parametrar: anpassade ${localDay(new Date(f.fitted_at).getTime())}, ${f.reviews_at_fit} repetitioner`;
 }
@@ -631,7 +654,8 @@ export function fsrsNote(f: FsrsSetting): string {
 export async function memorizeState(current?: string): Promise<MemorizeState> {
 	const now = Date.now();
 	const sel = await selection();
-	const [fs, recent] = await Promise.all([getFsrsSetting(), recentKinds()]);
+	const algo = sel.settings.scheduler;
+	const [fs, recent] = await Promise.all([getFsrsSetting(), recentKinds(algo)]);
 	const cfg: FsrsConfig = { weights: fs.params, retention: sel.settings.retention };
 	const byId = new Map(sel.all.map((c) => [c.id, c]));
 	const input = {
@@ -643,13 +667,14 @@ export async function memorizeState(current?: string): Promise<MemorizeState> {
 			now,
 		),
 		recent,
-		fsrsOf: (id: string) => byId.get(id)?.fsrs,
+		stateOf: (id: string) => byId.get(id),
+		algo,
 	};
 	const k = queueCounts(input);
 	let pick: CardRow | undefined;
 	if (current && isUuid(current)) {
 		const c = sel.cards.find((x) => x.id === current);
-		if (c && !isPaused(qcard(c, sel.prereq), now) && (c.fsrs || unlocked(qcard(c, sel.prereq), input.fsrsOf))) pick = c;
+		if (c && !isPaused(qcard(c, sel.prereq), now) && (started(c, algo) || unlocked(qcard(c, sel.prereq), input.stateOf, algo))) pick = c;
 	}
 	if (!pick) {
 		const n = nextCard(input);
@@ -668,7 +693,7 @@ export async function memorizeState(current?: string): Promise<MemorizeState> {
 					raise_limit: k.newLeft === 0 && k.freshUnlocked > 0,
 					paused: k.paused,
 				},
-		fsrs_note: fsrsNote(fs),
+		fsrs_note: fsrsNote(fs, algo),
 		fsrs_error: fs.last_result && !fs.last_result.ok ? fs.last_result.message : null,
 	};
 }
@@ -684,16 +709,18 @@ export interface ReviewInput {
 }
 
 /** POST /api/memorize/review: schedule the card, log the review. Returns the stored review id. */
-export async function applyReview(input: ReviewInput, now = Date.now()): Promise<{ review_id: string; fsrs: FsrsCard }> {
+export async function applyReview(input: ReviewInput, now = Date.now()): Promise<{ review_id: string; fsrs: FsrsCard; sm2: Sm2Card }> {
 	if (![1, 2, 3, 4].includes(input.rating)) throw new ToolError("rating must be 1–4.");
 	if (input.auto_result && !["correct", "incorrect", "undecided", "overridden"].includes(input.auto_result)) throw new ToolError("Invalid auto_result.");
 	if (input.graded_problem_id && !isUuid(input.graded_problem_id)) throw new ToolError("Invalid graded_problem_id.");
 	const card = await getCard(input.card_id);
 	const prereq = (await q<{ id: string }[]>(supabase.from("cards").select("id").eq("after_id", card.id).limit(1), "cards")).length > 0;
 	const cfg = await fsrsConfig();
+	// Both schedulers update on every review (Plans/sm2-switch.md); the setting only picks the active one.
 	const fsrs = await review(cfg, card.fsrs, input.rating as Grade, now, prereq);
+	const sm2 = sm2Review(card.sm2, input.rating as Grade, now, prereq);
 	const at = new Date(now).toISOString();
-	await updateCard(card.id, { fsrs, introduced_at: card.introduced_at ?? at, paused_until: null });
+	await updateCard(card.id, { fsrs, sm2, introduced_at: card.introduced_at ?? at, paused_until: null });
 	const row = await q<{ id: string }>(
 		supabase
 			.from("card_reviews")
@@ -701,6 +728,7 @@ export async function applyReview(input: ReviewInput, now = Date.now()): Promise
 				card_id: card.id,
 				rating: input.rating,
 				fsrs_before: card.fsrs,
+				sm2_before: card.sm2,
 				reviewed_at: at,
 				answer: input.answer?.trim() || null,
 				auto_result: input.auto_result ?? null,
@@ -710,7 +738,7 @@ export async function applyReview(input: ReviewInput, now = Date.now()): Promise
 			.single(),
 		"card_reviews",
 	);
-	return { review_id: row.id, fsrs };
+	return { review_id: row.id, fsrs, sm2 };
 }
 
 /** Pausa kortet till imorgon (schedule unchanged). */
@@ -727,7 +755,7 @@ export async function unpauseAll(): Promise<number> {
 
 /** Reset a card's schedule (edit_card with reset_schedule): it is new again. */
 export async function resetSchedule(cardId: string): Promise<void> {
-	await updateCard(cardId, { fsrs: null, introduced_at: null, paused_until: null });
+	await updateCard(cardId, { fsrs: null, sm2: null, introduced_at: null, paused_until: null });
 }
 
 // ---------- overview ----------
@@ -751,14 +779,15 @@ const OTHER_COURSE = "Övrigt";
 export async function memorizeOverview(horizon: number): Promise<MemorizeOverview> {
 	const now = Date.now();
 	const sel = await selection();
+	const algo = sel.settings.scheduler;
 	const byId = new Map(sel.all.map((c) => [c.id, c]));
-	const fsrsOf = (id: string) => byId.get(id)?.fsrs;
+	const stateOf = (id: string) => byId.get(id);
 	const days = Array.from({ length: horizon }, (_, i) => dayLabel(dayStart(now, i) + 3_600_000, now));
 	const forecast = days.map((day) => ({ day, counts: {} as Partial<Record<KindGroup, number>> }));
 	let later = 0;
 	for (const c of sel.cards) {
-		if (!c.fsrs) continue;
-		const d = dueDay(qcard(c, sel.prereq), now);
+		if (!started(c, algo)) continue;
+		const d = dueDay(qcard(c, sel.prereq), now, algo);
 		if (d < horizon) {
 			const g = GROUP_OF[c.kind];
 			forecast[d]!.counts[g] = (forecast[d]!.counts[g] ?? 0) + 1;
@@ -784,7 +813,7 @@ export async function memorizeOverview(horizon: number): Promise<MemorizeOvervie
 		now,
 	);
 	const todayLeft = Math.max(0, sel.settings.new_per_day - newDone);
-	const fresh = sel.cards.filter((c) => !c.fsrs);
+	const fresh = sel.cards.filter((c) => !started(c, algo));
 	const last = introDays(
 		fresh.map((c) => sel.courseOf.get(c.id) ?? OTHER_COURSE),
 		todayLeft,
@@ -806,15 +835,16 @@ export async function memorizeOverview(horizon: number): Promise<MemorizeOvervie
 		const item = sel.graph.items.find((i) => i.id === c.item_id);
 		const topic = sel.graph.topics.find((t) => t.id === item?.topic_id);
 		let status: string;
-		if (!c.fsrs) status = unlocked(qcard(c, sel.prereq), fsrsOf) ? "nytt" : "låst tills föregående steg sitter";
+		const s = sched(c, algo);
+		if (!s) status = unlocked(qcard(c, sel.prereq), stateOf, algo) ? "nytt" : "låst tills föregående steg sitter";
 		else {
-			const due = new Date(c.fsrs.dueAt).getTime();
 			const paused = c.paused_until && new Date(c.paused_until).getTime() > now ? " · pausat till imorgon" : "";
-			const when = due <= now ? "nu" : `om ${describeWait(due, now)}`;
-			status =
-				c.fsrs.state === STATE.Review
-					? `repeteras ${when} · stabilitet ${c.fsrs.stability.toFixed(1)} d · svårighet ${c.fsrs.difficulty.toFixed(1)}${paused}`
-					: `inlärning, ${when}${paused}`;
+			const when = s.due <= now ? "nu" : `om ${describeWait(s.due, now)}`;
+			const detail =
+				algo === "sm2"
+					? `intervall ${c.sm2!.interval} d · ease ${c.sm2!.ease.toFixed(2).replace(".", ",")}`
+					: `stabilitet ${c.fsrs!.stability.toFixed(1)} d · svårighet ${c.fsrs!.difficulty.toFixed(1)}`;
+			status = s.kind === "review" ? `repeteras ${when} · ${detail}${paused}` : `inlärning, ${when}${paused}`;
 		}
 		return { id: c.id, prompt: clip(c.prompt, 140), kind: KIND_SV[c.kind], topic: topic?.name ?? "?", item: item?.name ?? "?", status };
 	});

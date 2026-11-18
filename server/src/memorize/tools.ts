@@ -18,7 +18,7 @@ import { type AnswerSpec, validateSpec } from "../sympy/checker.ts";
 import { buildSpec, type SpecInput, specSchema } from "../teaching/tools.ts";
 import type { ToolContext } from "../tools/registry.ts";
 import { ok, stringEnum, ToolError } from "../tools/util.ts";
-import { STATE } from "./scheduler.ts";
+import { type Algo, STATE } from "./scheduler.ts";
 import {
 	addToGroup,
 	CARD_KINDS,
@@ -33,6 +33,7 @@ import {
 	findCard,
 	findGroup,
 	getCard,
+	getSettings,
 	groupCount,
 	groupsOfCards,
 	type GroupRow,
@@ -63,24 +64,30 @@ export interface CardScope {
 	group_id?: string | null;
 }
 
-function statusOf(c: CardRow): string {
+/** Schedule status in the active scheduler (Plans/sm2-switch.md). */
+function statusOf(c: CardRow, algo: Algo): string {
+	if (algo === "sm2") {
+		if (!c.sm2) return "new";
+		if (c.sm2.reps > 0) return `learned (interval ${c.sm2.interval} d, ease ${c.sm2.ease.toFixed(2)}, ${c.sm2.reviews} reviews, ${c.sm2.lapses} lapses)`;
+		return `in learning (${c.sm2.reviews} reviews)`;
+	}
 	if (!c.fsrs) return "new";
 	if (c.fsrs.state === STATE.Review) return `learned (stability ${c.fsrs.stability.toFixed(1)} d, ${c.fsrs.reps} reviews, ${c.fsrs.lapses} lapses)`;
 	return `in learning (${c.fsrs.reps} reviews)`;
 }
 
-function cardLine(c: CardRow, itemName?: string, groups?: string[]): string {
+function cardLine(c: CardRow, algo: Algo, itemName?: string, groups?: string[]): string {
 	return [
-		`- [${c.id}] ${KIND_SV[c.kind]} (${c.kind}) · pos ${c.position} · ${fmtP(c.points)} p${c.write ? " · write" : ""}${c.check_spec ? " · SymPy" : ""}${c.after_id ? ` · after [${c.after_id}]` : ""} · ${statusOf(c)}${groups?.length ? ` · groups: ${groups.join(", ")}` : ""}`,
+		`- [${c.id}] ${KIND_SV[c.kind]} (${c.kind}) · pos ${c.position} · ${fmtP(c.points)} p${c.write ? " · write" : ""}${c.check_spec ? " · SymPy" : ""}${c.after_id ? ` · after [${c.after_id}]` : ""} · ${statusOf(c, algo)}${groups?.length ? ` · groups: ${groups.join(", ")}` : ""}`,
 		`  ${itemName ? `${itemName}: ` : ""}${clip(c.prompt, 160)}`,
 	].join("\n");
 }
 
-function fullCard(c: CardRow): string {
+function fullCard(c: CardRow, algo: Algo): string {
 	return [
 		`Card [${c.id}] · ${KIND_SV[c.kind]} (${c.kind}) · position ${c.position} · ${fmtP(c.points)} p · write: ${c.write}${c.after_id ? ` · after [${c.after_id}]` : ""}`,
 		`Source: ${c.source ?? "–"}`,
-		`Schedule: ${statusOf(c)}${c.paused_until ? ` · paused until ${c.paused_until}` : ""}`,
+		`Schedule: ${statusOf(c, algo)}${c.paused_until ? ` · paused until ${c.paused_until}` : ""}`,
 		"",
 		"## Prompt",
 		c.prompt,
@@ -215,6 +222,7 @@ export const listCards = defineTool({
 		if (group && n > 0) head += ` in group ${group.name}`;
 		const cards = (await cardsOfItems(itemIds)).filter((c) => !inGroup || inGroup.has(c.id));
 		const groupsOf = await groupNames(cards.map((c) => c.id));
+		const algo = (await getSettings()).scheduler;
 		const name = (id: string) => items.find((i) => i.id === id)?.name ?? id;
 		const out = [`${head}: ${cards.length} cards.`];
 		const byItem = new Map<string, CardRow[]>();
@@ -222,7 +230,7 @@ export const listCards = defineTool({
 		for (const id of itemIds) {
 			const cs = byItem.get(id);
 			if (!cs?.length) continue;
-			out.push("", `## ${name(id)} [${id}]`, ...cs.map((c) => cardLine(c, undefined, groupsOf.get(c.id))));
+			out.push("", `## ${name(id)} [${id}]`, ...cs.map((c) => cardLine(c, algo, undefined, groupsOf.get(c.id))));
 		}
 		if (!p.item && !group && itemIds.length) {
 			const without = itemIds.filter((id) => !byItem.has(id));
@@ -248,9 +256,10 @@ export const getCardTool = defineTool({
 			),
 			groupNames([c.id]),
 		]);
+		const algo = (await getSettings()).scheduler;
 		return ok(
 			[
-				fullCard(c),
+				fullCard(c, algo),
 				"",
 				`Item: ${item.name} [${item.id}] (${item.kind})`,
 				`Groups: ${groups.get(c.id)?.join(", ") || "–"}`,
@@ -559,7 +568,7 @@ export const startCardGrading = defineTool({
 		const out = [
 			`Grading run [${run.id}] · card hand-in · ${subject.code}`,
 			"",
-			fullCard(c),
+			fullCard(c, (await getSettings()).scheduler),
 			"",
 			`## Item: ${item.name} [${item.id}] (${item.kind})`,
 			...LEVELS.map((l) => `Level ${levelLabel(l)}: ${fmtLevel(row(l))}`),
@@ -660,5 +669,5 @@ export const MEMORIZE_TOOL_FACTORIES: [string, (ctx: ToolContext) => ToolDefinit
 /** Re-run of a card job: its own never-reviewed cards are replaced (cards already studied are kept). */
 export async function clearJobCards(jobId: string): Promise<void> {
 	if (!isUuid(jobId)) return;
-	await q(supabase.from("cards").delete().eq("job_id", jobId).is("fsrs", null), "cards");
+	await q(supabase.from("cards").delete().eq("job_id", jobId).is("fsrs", null).is("sm2", null), "cards");
 }
