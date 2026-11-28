@@ -163,6 +163,18 @@ function isInterrupted(events: ChatEvent[]): boolean {
 	return lastPrompt > lastDone;
 }
 
+/**
+ * The chat's current role (Plans/resume-switched-role.md): the last non-resumed `started` event (role
+ * switches log one), else the start role. Resumed ones are skipped: older resumes logged the start role.
+ */
+function currentRole(events: ChatEvent[], startRole: string): string {
+	for (let i = events.length - 1; i >= 0; i--) {
+		const ev = events[i];
+		if (ev.kind === "server" && ev.msg.type === "started" && !ev.msg.resumed) return ev.msg.agent;
+	}
+	return startRole;
+}
+
 /** A chat was deleted (DELETE /api/chats/:id): a connection that has it open drops it. */
 export function chatDeleted(id: string): void {
 	openChats.get(id)?.closeChat({ type: "chat_deleted" });
@@ -541,15 +553,17 @@ class Connection {
 			await this.start(fallbackAgent);
 			return;
 		}
+		// The role of the latest session (a Drilla / Till tentan switch changes it), not the start role.
+		const role = currentRole(chat.events, chat.meta.agent);
 		let def: AgentDefinition;
 		try {
-			def = loadAgent(chat.meta.agent);
+			def = loadAgent(role);
 			if (!def.chat) throw new AgentLoadError([`Agent/${def.name}.md has chat: false (job role, not a chat role)`]);
 		} catch (err) {
 			// The chat's role can't be loaded any more: show why, then start a new chat (plan: overview item 1).
 			if (!(err instanceof AgentLoadError)) throw err;
-			this.send({ type: "error", message: `Could not reopen the chat (agent ${chat.meta.agent})`, problems: err.problems });
-			await this.start(fallbackAgent === chat.meta.agent ? "Extractor" : fallbackAgent);
+			this.send({ type: "error", message: `Could not reopen the chat (agent ${role})`, problems: err.problems });
+			await this.start(fallbackAgent === role ? "Extractor" : fallbackAgent);
 			return;
 		}
 		const session = await this.openSession(def, chat.meta.sessions.at(-1));
