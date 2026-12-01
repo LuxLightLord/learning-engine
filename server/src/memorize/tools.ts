@@ -39,6 +39,7 @@ import {
 	type GroupRow,
 	insertCard,
 	KIND_SV,
+	ladderReference,
 	listGroups,
 	removeFromGroup,
 	renameGroup,
@@ -78,12 +79,13 @@ function statusOf(c: CardRow, algo: Algo): string {
 
 function cardLine(c: CardRow, algo: Algo, itemName?: string, groups?: string[]): string {
 	return [
-		`- [${c.id}] ${KIND_SV[c.kind]} (${c.kind}) · pos ${c.position} · ${fmtP(c.points)} p${c.write ? " · write" : ""}${c.check_spec ? " · SymPy" : ""}${c.after_id ? ` · after [${c.after_id}]` : ""} · ${statusOf(c, algo)}${groups?.length ? ` · groups: ${groups.join(", ")}` : ""}`,
+		`- [${c.id}] ${KIND_SV[c.kind]} (${c.kind}) · pos ${c.position} · ${fmtP(c.points)} p${c.write ? " · write" : ""}${c.check_spec ? " · SymPy" : ""}${c.reference ? " · ref" : ""}${c.after_id ? ` · after [${c.after_id}]` : ""} · ${statusOf(c, algo)}${groups?.length ? ` · groups: ${groups.join(", ")}` : ""}`,
 		`  ${itemName ? `${itemName}: ` : ""}${clip(c.prompt, 160)}`,
 	].join("\n");
 }
 
-function fullCard(c: CardRow, algo: Algo): string {
+/** borrowed: the ladder proof card's reference shown when the card has none (get_card; Plans/memorera-references.md). */
+function fullCard(c: CardRow, algo: Algo, borrowed?: { reference: string; from: string } | null): string {
 	return [
 		`Card [${c.id}] · ${KIND_SV[c.kind]} (${c.kind}) · position ${c.position} · ${fmtP(c.points)} p · write: ${c.write}${c.after_id ? ` · after [${c.after_id}]` : ""}`,
 		`Source: ${c.source ?? "–"}`,
@@ -94,7 +96,11 @@ function fullCard(c: CardRow, algo: Algo): string {
 		"",
 		"## Answer",
 		c.answer,
-		...(c.reference ? ["", "## Reference", c.reference] : []),
+		...(c.reference
+			? ["", "## Reference", c.reference]
+			: borrowed
+				? ["", `## Reference (borrowed from the proof card [${borrowed.from}]; edit that card to change it)`, borrowed.reference]
+				: []),
 		...(c.check_spec?.parts?.length
 			? ["", "## SymPy check", ...c.check_spec.parts.map((p) => `- ${p.label ?? "(no label)"}: ${p.answer_type} ${JSON.stringify(p.spec)} · expected ${p.expected}`)]
 			: []),
@@ -102,6 +108,9 @@ function fullCard(c: CardRow, algo: Algo): string {
 }
 
 // ---------- shared validation ----------
+
+const REFERENCE_DESC =
+	"The course's own version, with its location: the definition / theorem (+ proof) / formula / method text from the sources. Leave empty on ladder statement / proof_steps cards (they show the proof card's reference).";
 
 const checkSchema = Type.Object(
 	{
@@ -186,7 +195,7 @@ export const listCards = defineTool({
 	name: "list_cards",
 	label: "List cards",
 	description:
-		"List the Memorera cards of an item, a topic or a subject (its course content items), with id, kind, position, points, write/SymPy, ladder link (after), schedule status and card groups. Give at most one of item, topic, subject. group (name or id): only the cards of that card group; alone it lists the whole group (any course), with item/topic/subject only the group's cards there.",
+		"List the Memorera cards of an item, a topic or a subject (its course content items), with id, kind, position, points, write/SymPy, ref (has its own reference), ladder link (after), schedule status and card groups. Give at most one of item, topic, subject. group (name or id): only the cards of that card group; alone it lists the whole group (any course), with item/topic/subject only the group's cards there.",
 	parameters: Type.Object({
 		item: Type.Optional(Type.String({ description: "Item id or name" })),
 		topic: Type.Optional(Type.String({ description: "Topic id or name" })),
@@ -248,18 +257,19 @@ export const getCardTool = defineTool({
 	async execute(_id, p) {
 		const c = await getCard(p.card_id);
 		const item = await resolveItem(c.item_id);
-		const [reviews, graded, groups] = await Promise.all([
+		const [reviews, graded, groups, borrowed] = await Promise.all([
 			q<{ id: string }[]>(supabase.from("card_reviews").select("id").eq("card_id", c.id), "card_reviews"),
 			q<{ id: string; points: number; max_points: number; graded_at: string }[]>(
 				supabase.from("graded_problems").select("id, points, max_points, graded_at").eq("card_id", c.id).order("graded_at"),
 				"graded_problems",
 			),
 			groupNames([c.id]),
+			c.reference ? null : ladderReference(c),
 		]);
 		const algo = (await getSettings()).scheduler;
 		return ok(
 			[
-				fullCard(c, algo),
+				fullCard(c, algo, borrowed),
 				"",
 				`Item: ${item.name} [${item.id}] (${item.kind})`,
 				`Groups: ${groups.get(c.id)?.join(", ") || "–"}`,
@@ -275,7 +285,7 @@ function buildCreateCard(ctx: ToolContext) {
 		kind: kindSchema,
 		prompt: Type.String({ description: "Swedish, Markdown + LaTeX" }),
 		answer: Type.String({ description: "Swedish, Markdown + LaTeX: exactly what a grader expects" }),
-		reference: Type.Optional(Type.String({ description: "The course's own version (proof cards: the course proof, with its location)" })),
+		reference: Type.Optional(Type.String({ description: REFERENCE_DESC })),
 		source: Type.Optional(Type.String({ description: 'Course reference, e.g. "PB1 Sats 9.3"' })),
 		check: Type.Optional(checkSchema),
 		write: Type.Boolean({ description: "Written on paper (whole proofs, long definitions); a hand-in to the Grader is possible" }),
@@ -347,7 +357,7 @@ export const editCard = defineTool({
 		kind: Type.Optional(kindSchema),
 		prompt: Type.Optional(Type.String()),
 		answer: Type.Optional(Type.String()),
-		reference: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+		reference: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: REFERENCE_DESC })),
 		source: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 		check: Type.Optional(Type.Union([checkSchema, Type.Null()])),
 		write: Type.Optional(Type.Boolean()),

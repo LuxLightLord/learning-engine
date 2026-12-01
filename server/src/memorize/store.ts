@@ -143,6 +143,26 @@ export async function prerequisiteCardIds(): Promise<Set<string>> {
 	return new Set(rows.map((r) => r.after_id!).filter(Boolean));
 }
 
+/**
+ * The card's reference: its own, else borrowed down its ladder (Plans/memorera-references.md R2):
+ * the card with after_id = this card, then the one after that (up to 2 steps). from = the card it came from.
+ * Queries the cards table directly, so the proof card is found even when the filter hides it.
+ */
+export async function ladderReference(c: Pick<CardRow, "id" | "reference">): Promise<{ reference: string; from: string } | null> {
+	if (c.reference) return { reference: c.reference, from: c.id };
+	let ids = [c.id];
+	for (let step = 0; step < 2 && ids.length; step++) {
+		const next = await q<{ id: string; reference: string | null }[]>(
+			supabase.from("cards").select("id, reference, position, created_at").in("after_id", ids).order("position").order("created_at"),
+			"cards",
+		);
+		const hit = next.find((n) => n.reference);
+		if (hit) return { reference: hit.reference!, from: hit.id };
+		ids = next.map((n) => n.id);
+	}
+	return null;
+}
+
 // ---------- SymPy check of a card ----------
 
 /** Run the checker on the card's own expected answers; an error message unless every part is correct. */
@@ -631,7 +651,7 @@ async function cardView(c: CardRow, sel: Selection, cfg: FsrsConfig, now: number
 		caption,
 		prompt: c.prompt,
 		answer: c.answer,
-		reference: c.reference,
+		reference: (await ladderReference(c))?.reference ?? null,
 		source: c.source,
 		write: c.write,
 		points: c.points,
