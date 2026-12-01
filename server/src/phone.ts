@@ -105,7 +105,7 @@ button:disabled{opacity:.5}#s{min-height:1.5em}.ok{color:#73c991}.err{color:#f77
 <h1>${esc(what)}</h1>
 <form id="f">
 ${picker}
-<input type="file" name="photos" accept="image/*" capture="environment" multiple required>
+<input type="file" name="photos" accept="image/*" multiple required>
 <button type="submit">Skicka</button>
 <div id="s"></div>
 </form>
