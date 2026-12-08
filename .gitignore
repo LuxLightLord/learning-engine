@@ -4,3 +4,4 @@ dist/
 *.log
 .sessions/
 .cache/
+__pycache__/
