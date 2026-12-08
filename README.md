@@ -4,6 +4,8 @@ An AI tutoring system that turns a university course into a knowledge graph, the
 grades me through it, all the way to the exam. I built it for my own studies at Chalmers University of Technology
 and use it daily for TMA976 (Mathematical Analysis, continuation).
 
+![Course graph and Teacher chat](docs/images/course-graph.png)
+
 > The UI and all learning content are in **Swedish** by design (lectures at Chalmers are in Swedish).
 > Code, docs and agent instructions are in English.
 
@@ -21,6 +23,10 @@ and use it daily for TMA976 (Mathematical Analysis, continuation).
 Also: a course graph view (topics laid out by dependency, with mastery, exam weight and open difficulties per node),
 Swedish speech-to-text for thinking aloud while solving ("Thoughtbox", sent to the agent with the answer), local
 spell-checking, a break reminder, and state shared between my desktop and laptop.
+
+| | |
+|---|---|
+| ![Exercise card](docs/images/exercise-card.png) | ![Memorera](docs/images/memorera.png) |
 
 ## Architecture
 
