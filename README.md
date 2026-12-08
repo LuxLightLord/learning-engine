@@ -99,11 +99,6 @@ an Anthropic account, a Supabase project, Python with SymPy and a clone of the v
 Windows paths. See [docs/setup.md](docs/setup.md). Feature reference: [docs/features.md](docs/features.md);
 internals (layout, agent definitions): [docs/internals.md](docs/internals.md).
 
-## Status
-
-In daily use by one user (me) for one course so far. Planned: a **Planner** role for self-study outside a course.
-Tests cover the SymPy checker and the flashcard scheduler; the rest is verified by use.
-
 ## License
 
 MIT © 2026 Leo Bergenholtz. See [LICENSE](LICENSE).
