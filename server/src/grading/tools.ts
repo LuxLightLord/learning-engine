@@ -7,8 +7,8 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { getSubject, getSubjectById, loadGraph, q, resolveItem, resolveTopic } from "../graph/store.ts";
-import { difficultiesOf, type Level, LEVELS, localDate, masteryOf } from "../mastery/store.ts";
-import { fmtLevel, levelLabel } from "../mastery/tools.ts";
+import { difficultiesOf, type Level, localDate, masteryOf } from "../mastery/store.ts";
+import { fmtLevels } from "../mastery/tools.ts";
 import { emitPauseChanged } from "../pause.ts";
 import type { GradingResultData, GradingSummaryData, ImageAttachment, MockCardData, WrittenProblem } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
@@ -110,7 +110,7 @@ export const startTentaCheck = defineTool({
 			const d = diffs.filter((x) => x.item_id === id);
 			out.push(
 				`- [${id}] ${n.item(id)}`,
-				...LEVELS.map((l) => `  Level ${levelLabel(l)}: ${fmtLevel(row(l))}`),
+				...fmtLevels(row, "  "),
 				`  Open difficulties: ${d.length ? d.map((x) => `[${x.id}] ${x.text} (${localDate(x.created_at)})`).join("; ") : "–"}`,
 			);
 		}
@@ -132,7 +132,7 @@ export const getTopicExamProblems = defineTool({
 	name: "get_topic_exam_problems",
 	label: "Get topic exam problems",
 	description:
-		"For the tenta check of a teaching run: the past exam problems of the run's course (non-reserved exams) with at least one part tagged with an item of the run's lesson plan (skipped items excluded). Grouped per problem: exam id, exam label, problem number, stem, total points, which plan items it covers, seen (whether any of its parts was already asked as an exercise or graded, in any run), and all parts (exam part id, part, points, text, tagged items, answer, short solution excerpt). Unseen problems first, then by how many plan items they cover.",
+		"For the tenta check of a teaching run: the past exam problems of the run's course (non-reserved exams) with at least one part tagged with an item of the run's lesson plan (skipped items excluded). Grouped per problem: exam id, exam label, problem number, stem, total points, which plan items it covers, seen (whether any of its parts was already asked as an exercise or graded, in any run), and all parts (exam part id, part, points, text, tagged items, answer). The official solutions come with ask_written for the chosen problems. Unseen problems first, then by how many plan items they cover.",
 	parameters: Type.Object({ teaching_run_id: Type.String() }),
 	async execute(_id, p) {
 		const run = await getActiveTeachingRun(p.teaching_run_id);
@@ -210,7 +210,6 @@ export const getTopicExamProblems = defineTool({
 					`Items: ${x.problem_items.map((t) => n.item(t.item_id)).join(", ") || "–"}`,
 					`Text: ${x.text_sv}`,
 					`Answer: ${x.answer_sv ?? "–"}`,
-					`Solution (excerpt): ${clip(x.solution_sv, 500) || "–"}`,
 				);
 			}
 		}

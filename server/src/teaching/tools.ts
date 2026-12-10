@@ -84,7 +84,7 @@ export const startTeaching = defineTool({
 	name: "start_teaching",
 	label: "Start teaching",
 	description:
-		"Start (or resume) teaching one topic of a subject. Returns the run id; the latest finished calibration (summary + date); the previous finished teaching run's summary; the scope (the topic's items + transitive prerequisites, with levels, open difficulties and exam-part counts); the lesson plan with statuses; all item summaries; the running notes since the last item summary; the drills linked to the run (items, cards per level, right/wrong); and the latest tenta check graded by the Grader (points and feedback per problem), when no item was completed after it.",
+		"Start (or resume) teaching one topic of a subject. Returns, in this order: the run id; the latest finished calibration (summary + date); the previous finished teaching run's summary; the lesson plan with statuses; all item summaries; the running notes since the last item summary; the drills linked to the run (items, cards per level, right/wrong); the latest tenta check graded by the Grader (points and feedback per problem), when no item was completed after it; the next step; and the scope (the topic's items with levels, open difficulties and exam-part counts, plus their transitive prerequisites in short form: levels and open difficulties; use get_item for details).",
 	parameters: Type.Object({
 		subject: Type.String({ description: "Course code, e.g. TMA976" }),
 		topic: Type.String({ description: "Topic id or name" }),
@@ -115,8 +115,6 @@ export const startTeaching = defineTool({
 			"",
 			"## Previous teaching run",
 			prev ? `Finished ${localDate(prev.finished_at ?? prev.updated_at)} (${prev.outcome ?? "?"}):\n${prev.summary ?? "(no summary)"}` : "None.",
-			"",
-			...(await formatScope(sc)),
 			"",
 			"## Lesson plan",
 			...fmtPlan(run.plan, n.item),
@@ -159,6 +157,7 @@ export const startTeaching = defineTool({
 				out.push("Next: the tenta check. The user starts it with Till tentan (the Grader picks and grades it); end your turn with at most one short sentence.");
 			}
 		}
+		out.push("", ...(await formatScope(sc, { compactPrerequisites: true })));
 		// details: tenta_ready → the web shows a Till tentan box (a resumed run needs a button too).
 		return ok(out.join("\n"), tentaReady ? { tenta_ready: true, run_id: run.id, subject, topic } : undefined);
 	},

@@ -67,6 +67,20 @@ export function fmtLevel(row: MasteryRow | undefined): string {
 	return `${v} (${row.basis} ${localDate(row.assessed_at)}${row.note ? `: ${row.note}` : ""})`;
 }
 
+/** Level lines with consecutive identical levels grouped: "Level 1–3 (känner till/förstår/kan tillämpa): yes (tested …: note)". */
+export function fmtLevels(row: (l: Level) => MasteryRow | undefined, indent = ""): string[] {
+	const out: string[] = [];
+	let start = 0;
+	for (let i = 1; i <= LEVELS.length; i++) {
+		if (i < LEVELS.length && fmtLevel(row(LEVELS[i]!)) === fmtLevel(row(LEVELS[start]!))) continue;
+		const ls = LEVELS.slice(start, i);
+		const label = ls.length === 1 ? levelLabel(ls[0]!) : `${ls[0]}–${ls.at(-1)} (${ls.map((l) => LEVEL_SV[l]).join("/")})`;
+		out.push(`${indent}Level ${label}: ${fmtLevel(row(ls[0]!))}`);
+		start = i;
+	}
+	return out;
+}
+
 function fmtAttempt(a: Attempt, itemName: (id: string) => string): string {
 	const answer = a.flagged
 		? `FLAGGED${a.flag_comment ? ` ("${a.flag_comment}")` : ""}, excluded`
@@ -136,7 +150,7 @@ export async function topicScope(subjectCode: string, topicRef: string): Promise
 }
 
 /** Scope listing: per item kind, topic, role, depth, summary, prerequisites, levels, open difficulties, exam parts (reserved exams excluded). */
-export async function formatScope(sc: TopicScope): Promise<string[]> {
+export async function formatScope(sc: TopicScope, opts: { compactPrerequisites?: boolean } = {}): Promise<string[]> {
 	const ids = sc.scope.map((i) => i.id);
 	const [mastery, diffs, parts] = await Promise.all([masteryOf(ids), difficultiesOf(ids, true), unreservedExamParts(ids)]);
 	const ownIds = new Set(sc.own.map((i) => i.id));
@@ -145,20 +159,31 @@ export async function formatScope(sc: TopicScope): Promise<string[]> {
 		`Scope: ${sc.scope.length} items (${sc.own.length} ${sc.layer === "course" ? "content items in the topic" : "items of this start-layer topic"}, ${sc.scope.length - sc.own.length} prerequisites).`,
 		`Top items (start here): ${sc.top.map((i) => i.name).join(", ") || "–"}`,
 		"",
-		"## Items (top-down; depth 0 = the topic's own items)",
+		opts.compactPrerequisites
+			? "## Items (top-down; depth 0 = the topic's own items; prerequisites in short form, details with get_item)"
+			: "## Items (top-down; depth 0 = the topic's own items)",
 	];
 	for (const i of sc.scope) {
 		const t = sc.topics.find((x) => x.id === i.topic_id)?.name ?? "?";
 		const req = sc.edges.filter((e) => e.item_id === i.id).map((e) => name(e.prerequisite_id));
 		const row = (l: Level) => mastery.find((m) => m.item_id === i.id && m.level === l);
 		const d = diffs.filter((x) => x.item_id === i.id);
+		const openDiffs = d.length ? d.map((x) => `[${x.id}] ${x.text} (${localDate(x.created_at)})`).join("; ") : "–";
+		if (opts.compactPrerequisites && !ownIds.has(i.id)) {
+			const levels = LEVELS.map((l) => {
+				const r = row(l);
+				return `${l}: ${r ? (r.reached ? (r.basis === "tested" ? "yes" : "inferred") : "no") : "untested"}`;
+			}).join(", ");
+			out.push(`- [${i.id}] ${i.name} · topic ${t} · prerequisite · levels ${levels} · open difficulties: ${openDiffs}`);
+			continue;
+		}
 		const role = ownIds.has(i.id) ? (sc.layer === "course" ? "content" : "topic item (start layer)") : "prerequisite";
 		out.push(
 			`- [${i.id}] ${i.name} · ${i.kind} (${KIND_SV[i.kind]}) · topic ${t} · ${role} · depth ${sc.depth.get(i.id) ?? "?"}`,
 			`  Summary: ${oneLine(i.summary) || "–"}`,
 			`  Requires: ${req.join(", ") || "–"}`,
-			...LEVELS.map((l) => `  Level ${levelLabel(l)}: ${fmtLevel(row(l))}`),
-			`  Open difficulties: ${d.length ? d.map((x) => `[${x.id}] ${x.text} (${localDate(x.created_at)})`).join("; ") : "–"}`,
+			...fmtLevels(row, "  "),
+			`  Open difficulties: ${openDiffs}`,
 			`  Tagged exam parts: ${parts.filter((x) => x.item_id === i.id).length}`,
 		);
 	}

@@ -716,9 +716,15 @@ export const setWeekItems = defineTool({
 
 // ---------- reading the graph ----------
 
-/** Compact topics → items listing (also used in job prompts). */
-export async function graphListing(subjectCode?: string): Promise<string> {
-	const { topics, items } = await loadGraph();
+/**
+ * Compact topics → items listing (also used in job prompts, without opts: full lines).
+ * overview: item lines without summary and requires. topic: only that topic (full lines).
+ */
+export async function graphListing(subjectCode?: string, opts: { overview?: boolean; topic?: string } = {}): Promise<string> {
+	const { topics: allTopics, items } = await loadGraph();
+	const only = opts.topic ? await resolveTopic(opts.topic) : undefined;
+	const topics = only ? allTopics.filter((t) => t.id === only.id) : allTopics;
+	const overview = !only && !!opts.overview;
 	const edges = await allEdges();
 	const name = (id: string) => items.find((i) => i.id === id)?.name ?? "?";
 	let roleOf: Map<string, string> | undefined;
@@ -736,8 +742,16 @@ export async function graphListing(subjectCode?: string): Promise<string> {
 			const pre = edges.filter((e) => e.item_id === i.id).map((e) => name(e.prerequisite_id));
 			const role = roleOf?.get(i.id) === "prerequisite" ? " · prerequisite" : "";
 			const aka = i.aliases.length ? ` (aka ${i.aliases.join(", ")})` : "";
-			out.push(`- [${i.id}] ${i.name}${aka} · ${i.kind}${role} — ${firstLine(i.summary)}${pre.length ? ` — requires: ${pre.join(", ")}` : ""}`);
+			out.push(
+				overview
+					? `- [${i.id}] ${i.name}${aka} · ${i.kind}${role}`
+					: `- [${i.id}] ${i.name}${aka} · ${i.kind}${role} — ${firstLine(i.summary)}${pre.length ? ` — requires: ${pre.join(", ")}` : ""}`,
+			);
 		}
+	}
+	if (only && subjectCode && out.length === 0) return `Topic "${only.name}" has no items linked to ${normCode(subjectCode)}.`;
+	if (out.length > 0 && overview) {
+		out.unshift("Overview (no summaries or prerequisites). list_graph with topic gives a topic's items in full; get_item gives one item.");
 	}
 	if (out.length === 0) return subjectCode ? `No items linked to ${normCode(subjectCode)} yet.` : "The knowledge graph is empty.";
 	return out.join("\n");
@@ -747,10 +761,13 @@ export const listGraph = defineTool({
 	name: "list_graph",
 	label: "List graph",
 	description:
-		"Compact list of the knowledge graph: topics → items (id, name, kind, one-line summary, prerequisite names). With subject: only items linked to that subject.",
-	parameters: Type.Object({ subject: Type.Optional(Type.String({ description: "Course code (optional)" })) }),
+		"The knowledge graph. Without topic: a compact overview, i.e. topics → items (id, name, aliases, kind, role), no summaries. With topic: that topic's items in full (one-line summary, prerequisite names). With subject: only items linked to that subject.",
+	parameters: Type.Object({
+		subject: Type.Optional(Type.String({ description: "Course code (optional)" })),
+		topic: Type.Optional(Type.String({ description: "Topic id or name: list only this topic, with summaries and prerequisites" })),
+	}),
 	async execute(_id, p) {
-		return ok(await graphListing(p.subject));
+		return ok(await graphListing(p.subject, p.topic ? { topic: p.topic } : { overview: true }));
 	},
 });
 

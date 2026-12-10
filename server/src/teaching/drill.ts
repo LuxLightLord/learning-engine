@@ -7,7 +7,7 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { graphStructure } from "../graph/course.ts";
 import { type Item, q, resolveItem, resolveTopic, unreservedExamParts } from "../graph/store.ts";
-import { fmtLevel, levelLabel } from "../mastery/tools.ts";
+import { fmtLevels, levelLabel } from "../mastery/tools.ts";
 import { difficultiesOf, type Level, LEVELS, localDate, masteryOf } from "../mastery/store.ts";
 import { supabase } from "../supabase.ts";
 import { ok, stringEnum, ToolError } from "../tools/util.ts";
@@ -155,7 +155,7 @@ export const startDrill = defineTool({
 				`### [${it.id}] ${it.name} · ${it.kind} (${KIND_SV[it.kind] ?? it.kind}) · topic ${topicName(it.topic_id)}`,
 				`Summary: ${clip(it.summary, 800) || "–"}`,
 				...(teaching ? [`Just taught (teaching summary${t ? `, ${localDate(t.created_at)}` : ""}): ${t ? t.text : "–"}`] : []),
-				...LEVELS.map((l) => `Level ${levelLabel(l)}: ${fmtLevel(row(it.id, l))}`),
+				...fmtLevels((l) => row(it.id, l)),
 				`Open difficulties: ${d.length ? d.map((x) => `[${x.id}] ${x.text} (${localDate(x.created_at)})`).join("; ") : "–"}`,
 				`Tagged exam parts: ${parts.filter((x) => x.item_id === it.id).length}`,
 				`Recent attempts (last ${RECENT}, any run, newest first):`,

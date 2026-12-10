@@ -10,8 +10,8 @@ import { getSubject, getSubjectById, type Item, isUuid, loadGraph, q, resolveIte
 import { createGradingRun, getGradedProblem, getGradingRun, insertGradedProblem, recomputeRunTotals, updateGradedProblem, updateGradingRun } from "../grading/store.ts";
 import { notifyQueueChanged } from "../jobs/signals.ts";
 import { getJob } from "../jobs/store.ts";
-import { difficultiesOf, type Level, LEVELS, localDate, masteryOf } from "../mastery/store.ts";
-import { fmtLevel, levelLabel } from "../mastery/tools.ts";
+import { difficultiesOf, type Level, localDate, masteryOf } from "../mastery/store.ts";
+import { fmtLevels } from "../mastery/tools.ts";
 import type { CardGradingData } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
 import { type AnswerSpec, validateSpec } from "../sympy/checker.ts";
@@ -581,7 +581,7 @@ export const startCardGrading = defineTool({
 			fullCard(c, (await getSettings()).scheduler),
 			"",
 			`## Item: ${item.name} [${item.id}] (${item.kind})`,
-			...LEVELS.map((l) => `Level ${levelLabel(l)}: ${fmtLevel(row(l))}`),
+			...fmtLevels(row),
 			`Open difficulties: ${diffs.length ? diffs.map((d) => `[${d.id}] ${d.text} (${localDate(d.created_at)})`).join("; ") : "–"}`,
 			"",
 			`## Earlier gradings of this card (${earlier.length})`,
