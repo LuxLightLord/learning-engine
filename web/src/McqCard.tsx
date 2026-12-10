@@ -16,7 +16,7 @@ export const fmtPoints = (n: number) => `${String(n).replace(".", ",")} p`;
 export function typingInField(): boolean {
 	const el = document.activeElement as HTMLElement | null;
 	if (!el) return false;
-	if (el.tagName === "TEXTAREA" || el.isContentEditable) return true;
+	if (el.tagName === "TEXTAREA" || el.tagName === "MATH-FIELD" || el.isContentEditable) return true;
 	return el.tagName === "INPUT" && (el as HTMLInputElement).type !== "range";
 }
 

@@ -23,6 +23,7 @@ import * as chats from "./chats/store.ts";
 import { onGraphChanged } from "./events.ts";
 import { getPauseState, onPauseChanged, setThreshold, takePause } from "./pause.ts";
 import { previewAnswer } from "./sympy/checker.ts";
+import { latexToSympy } from "./sympy/latex.ts";
 import type { ToolUi } from "./tools/registry.ts";
 import { AgentLoadError, type AgentDefinition, loadAgent } from "./vault/agents.ts";
 import { getSyncStatus, onSyncStatus } from "./vault/sync.ts";
@@ -437,7 +438,7 @@ class Connection {
 					break;
 				}
 				case "preview_request": {
-					const r = await previewAnswer(msg.answer_type, msg.text);
+					const r = await previewAnswer(msg.answer_type, latexToSympy(msg.answer_type, msg.text));
 					this.send("error" in r ? { type: "preview", id: msg.id, latex: null, error: r.error } : { type: "preview", id: msg.id, latex: r.latex });
 					break;
 				}

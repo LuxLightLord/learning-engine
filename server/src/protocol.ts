@@ -67,7 +67,7 @@ export type ClientMessage =
 	| ({ type: "mcq_answer"; id: string } & McqAnswer)
 	/** Answer to an open exercise card. answers null = "Vet inte" (whole card); a null element = an empty part. */
 	| ({ type: "exercise_answer"; id: string } & ExerciseAnswer)
-	/** Live preview of an exercise answer (rendered by SymPy). */
+	/** Live preview of an exercise answer: text = the field's LaTeX, converted to SymPy syntax and rendered by SymPy ("Tolkat som:"). */
 	| { type: "preview_request"; id: string; answer_type: ExerciseAnswerType; text: string }
 	/** Pause reminder: threshold in points per hour (integer ≥ 1). */
 	| { type: "pause_set_threshold"; threshold: number }
@@ -115,7 +115,7 @@ export interface ExerciseCard {
 }
 
 export interface ExerciseAnswer {
-	/** Calculator-style text per part; null = "Vet inte" (whole card); a null element = that part left empty. */
+	/** LaTeX per part (from the math fields; "dne" = Existerar ej); text parts are Markdown. null = "Vet inte" (whole card); a null element = that part left empty. */
 	answers: (string | null)[] | null;
 	/** Thoughtbox text (spoken or typed reasoning); null = none. */
 	thoughts: string | null;
@@ -493,7 +493,7 @@ export type ServerMessage =
 	| { type: "phone_token"; target: PhoneTarget; url: string | null; qr_svg: string | null; error?: string }
 	/** Photos sent from the phone page (downscaled), for the token's target. */
 	| { type: "phone_upload"; target: PhoneTarget; problem?: number; images: ImageAttachment[] }
-	/** Answer preview: LaTeX (null for type text) or a parse error. */
+	/** Answer preview: SymPy's interpretation as LaTeX (null for type text) or a parse error. */
 	| { type: "preview"; id: string; latex: string | null; error?: string }
 	/** The chat continues in a fresh session (switch: next item, drill, back to the Teacher); earlier messages are no longer in context. */
 	| { type: "context_reset"; label: string }

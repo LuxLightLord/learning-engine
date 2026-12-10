@@ -207,6 +207,13 @@ button.icon { padding: 2px 8px; }
 .exercise-input { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
 .exercise-input input, .exercise-input textarea { flex: 1; background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 8px; font: 1em ui-monospace, monospace; }
 .exercise-input .chip { cursor: pointer; color: var(--text); }
+.math-input { flex: 1; display: flex; gap: 4px; align-items: stretch; min-width: 0; }
+.math-input math-field { flex: 1; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 4px 8px; font-size: 1.15em; --caret-color: var(--accent); --selection-background-color: #3a4a6b; --contains-highlight-background-color: #2a2d35; --placeholder-color: #888; --placeholder-opacity: 0.7; }
+.math-input math-field:focus-within { outline: none; border-color: var(--accent); }
+.math-input math-field::part(virtual-keyboard-toggle) { display: none; }
+.math-kbd-toggle { padding: 0 8px; background: transparent; color: var(--muted); border: 1px solid #444; border-radius: 6px; cursor: pointer; }
+.math-kbd-toggle:hover { color: var(--text); }
+.given-answer .md { display: inline-block; }
 .exercise-input .chip.active { border-color: var(--accent); color: var(--accent); }
 .exercise-preview { min-height: 1.8em; margin-top: 6px; padding: 4px 10px; background: #1b1c20; border-radius: 6px; }
 .preview-error { color: var(--err); }

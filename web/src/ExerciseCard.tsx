@@ -3,12 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import type { ExerciseAnswer, ExerciseAnswerType, ExerciseResultPart } from "../../server/src/protocol.ts";
 import { isRecordingInto, stop, useDictation } from "./dictation.ts";
 import { Markdown } from "./Markdown.tsx";
+import { MathField } from "./MathField.tsx";
 import { fmtPoints, typingInField } from "./McqCard.tsx";
 import { Thoughtbox, thoughtsOf, useThoughtbox } from "./Thoughtbox.tsx";
 import type { ExercisePart } from "./useEngine.ts";
 
 const PREVIEW_DEBOUNCE_MS = 300;
 const DNE = "dne";
+const DNE_LATEX = String.raw`\text{existerar ej}`;
 
 export type Preview = { text: string; latex: string | null; error?: string };
 export type RequestPreview = (type: ExerciseAnswerType, text: string) => Promise<{ latex: string | null; error?: string }>;
@@ -18,13 +20,20 @@ function Tex({ latex }: { latex: string }) {
 	return <span className="tex" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+/** A given answer after answering (L8): LaTeX via KaTeX ("dne" = existerar ej), text parts as Markdown. */
+export function GivenAnswer({ type, answer }: { type: ExerciseAnswerType | undefined; answer: string }) {
+	if (type === "text") return <Markdown text={answer} />;
+	return <Tex latex={answer.trim() === DNE ? DNE_LATEX : answer} />;
+}
+
+/** Placeholders: LaTeX for the math fields, plain text for the text field. */
 const PLACEHOLDER: Record<ExerciseAnswerType, string> = {
-	expression: "t.ex. x^2/2 + sqrt(x)",
-	ode: "t.ex. C1 e^x + C2 e^(-x)",
-	tuple: "t.ex. (1, -2)",
-	set: "t.ex. {-1, 3}",
-	limit: "t.ex. 1/2, oo eller -oo",
-	interval: "t.ex. [-1, 1) U (2, oo)",
+	expression: String.raw`\text{t.ex. }\frac{x^2}{2}+\sqrt{x}`,
+	ode: String.raw`\text{t.ex. }C_1e^x+C_2e^{-x}`,
+	tuple: String.raw`\text{t.ex. }(1,-2)`,
+	set: String.raw`\text{t.ex. }\lbrace-1,3\rbrace`,
+	limit: String.raw`\text{t.ex. }\frac{1}{2}\text{, }\infty\text{ eller }-\infty`,
+	interval: String.raw`\text{t.ex. }[-1,1)\cup(2,\infty)`,
 	text: "Ditt svar",
 };
 
@@ -35,7 +44,10 @@ export function partReady(type: ExerciseAnswerType, text: string, preview: Previ
 	return !!preview && preview.text === t && !preview.error;
 }
 
-/** One answer field: optional label, input (textarea for text), "Existerar ej" for limit, debounced live preview. */
+/**
+ * One answer field: optional label, MathLive field (LaTeX; textarea for text), "Existerar ej" for limit (L6: the
+ * value "dne", shown as \text{existerar ej}), debounced live preview of SymPy's interpretation ("Tolkat som:").
+ */
 export function AnswerField({
 	label,
 	type,
@@ -55,7 +67,7 @@ export function AnswerField({
 	preview: Preview | undefined;
 	onPreview: (p: Preview | undefined) => void;
 	onEnter: () => void;
-	inputRef: (el: HTMLInputElement | HTMLTextAreaElement | null) => void;
+	inputRef: (el: { focus(): void } | null) => void;
 	autoFocus: boolean;
 	requestPreview: RequestPreview;
 }) {
@@ -93,20 +105,14 @@ export function AnswerField({
 				{isText ? (
 					<textarea ref={inputRef} value={text} onChange={(ev) => onText(ev.target.value)} placeholder={PLACEHOLDER.text} rows={2} autoFocus={autoFocus} />
 				) : (
-					<input
-						ref={inputRef}
-						type="text"
-						value={text}
-						onChange={(ev) => onText(ev.target.value)}
-						onKeyDown={(ev) => {
-							if (ev.key === "Enter" && !ev.nativeEvent.isComposing) {
-								ev.preventDefault();
-								onEnter();
-							}
-						}}
+					<MathField
+						fieldRef={inputRef}
+						value={trimmed === DNE ? DNE_LATEX : text}
+						onChange={onText}
+						onEnter={onEnter}
 						placeholder={PLACEHOLDER[type]}
-						spellCheck={false}
 						autoFocus={autoFocus}
+						replaceOnType={trimmed === DNE}
 					/>
 				)}
 				{type === "limit" && (
@@ -123,7 +129,10 @@ export function AnswerField({
 						preview.error ? (
 							<span className="preview-error small">{preview.error}</span>
 						) : preview.latex ? (
-							<Tex latex={preview.latex} />
+							<>
+								<span className="muted small">Tolkat som: </span>
+								<Tex latex={preview.latex} />
+							</>
 						) : null
 					) : (
 						<span className="muted small">…</span>
@@ -137,7 +146,7 @@ export function AnswerField({
 const checkedBy = (c: ExerciseResultPart["checked_by"]) => (c === "sympy" ? "SymPy" : "AI");
 
 /** One part's row after answering (multi-part cards): label, answer, ✓/✗/Rättas…, who checked, key, note. */
-function PartResult({ p }: { p: ExerciseResultPart }) {
+function PartResult({ p, type }: { p: ExerciseResultPart; type: ExerciseAnswerType | undefined }) {
 	const mark =
 		p.status === "correct"
 			? { text: "✓", cls: "right" }
@@ -154,7 +163,7 @@ function PartResult({ p }: { p: ExerciseResultPart }) {
 						<Markdown text={p.label} />
 					</div>
 				)}
-				{p.answer !== null ? <code>{p.answer}</code> : <span className="muted">vet inte</span>}
+				{p.answer !== null ? <GivenAnswer type={type} answer={p.answer} /> : <span className="muted">vet inte</span>}
 				{mark && <span className={`mcq-verdict ${mark.cls}`}>{mark.text}</span>}
 				{p.checked_by && <span className="muted small">rättad av {checkedBy(p.checked_by)}</span>}
 			</div>
@@ -188,7 +197,7 @@ export function ExerciseCard({
 	const [showSolution, setShowSolution] = useState(false);
 	const [showThoughts, setShowThoughts] = useState(false);
 	const [finishing, setFinishing] = useState(false);
-	const fields = useRef<(HTMLInputElement | HTMLTextAreaElement | null)[]>([]);
+	const fields = useRef<({ focus(): void } | null)[]>([]);
 	const tb = useThoughtbox(part.id);
 	const d = useDictation();
 	const statusRef = useRef(part.status);
@@ -305,7 +314,7 @@ export function ExerciseCard({
 							{single.answer !== null && (
 								<div className="exercise-given">
 									<span className="muted">Ditt svar: </span>
-									<code>{single.answer}</code>
+									<GivenAnswer type={part.parts[0]?.answer_type} answer={single.answer} />
 								</div>
 							)}
 							{single.note && <div className="muted small">{single.note}</div>}
@@ -315,7 +324,7 @@ export function ExerciseCard({
 							</div>
 						</>
 					) : (
-						r.parts.map((p, i) => <PartResult key={i} p={p} />)
+						r.parts.map((p, i) => <PartResult key={i} p={p} type={part.parts[i]?.answer_type} />)
 					)}
 					<button className="mcq-why-toggle" onClick={() => setShowSolution((s) => !s)}>
 						{showSolution ? "Dölj lösning" : "Visa lösning"}

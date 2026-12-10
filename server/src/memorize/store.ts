@@ -7,6 +7,7 @@ import { graphStructure } from "../graph/course.ts";
 import { getSubjectById, isUuid, type Item, listSubjects, loadGraph, q, type Subject, type Topic } from "../graph/store.ts";
 import { supabase } from "../supabase.ts";
 import { type AnswerSpec, type AnswerType, checkAnswer } from "../sympy/checker.ts";
+import { latexToSympy } from "../sympy/latex.ts";
 import { ToolError } from "../tools/util.ts";
 import type { CardGroupInfo, CardKind, KindGroup, MemorizeCardView, MemorizeFilters, MemorizeOverview, MemorizeSettings, MemorizeState } from "../protocol.ts";
 import { type Sm2Card, sm2Preview, sm2Review } from "./sm2.ts";
@@ -176,7 +177,7 @@ export async function validateCheck(parts: CheckPart[]): Promise<string | undefi
 
 export type CheckOutcome = { result: "correct" | "incorrect" | "undecided"; parts: { result: "correct" | "incorrect" | "undecided"; note: string }[] };
 
-/** POST /api/memorize/check: per part the SymPy verdict; overall incorrect if any part is, undecided if any is. */
+/** POST /api/memorize/check (answers = the fields' LaTeX, converted here): per part the SymPy verdict; overall incorrect if any part is, undecided if any is. */
 export async function checkCard(cardId: string, answers: (string | null)[]): Promise<CheckOutcome> {
 	const card = await getCard(cardId);
 	const parts = card.check_spec?.parts ?? [];
@@ -185,7 +186,7 @@ export async function checkCard(cardId: string, answers: (string | null)[]): Pro
 	const res = await Promise.all(
 		parts.map((p, i) => {
 			const a = answers[i]?.trim();
-			return a ? checkAnswer(p.spec, a) : Promise.resolve({ result: "incorrect" as const, note: "tomt" });
+			return a ? checkAnswer(p.spec, latexToSympy(p.spec.type, a)) : Promise.resolve({ result: "incorrect" as const, note: "tomt" });
 		}),
 	);
 	const result = res.some((r) => r.result === "incorrect") ? "incorrect" : res.some((r) => r.result === "undecided") ? "undecided" : "correct";

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ImageAttachment, MemorizeCardView, MemorizeCheckResult } from "../../server/src/protocol.ts";
-import { AnswerField, partReady, type Preview, type RequestPreview } from "./ExerciseCard.tsx";
+import { AnswerField, GivenAnswer, partReady, type Preview, type RequestPreview } from "./ExerciseCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { fmtPoints, typingInField } from "./McqCard.tsx";
 import { PhotoDrop, type RequestPhoneToken, type SubscribePhone } from "./PhotoDrop.tsx";
@@ -60,7 +60,7 @@ export function MemorizeCard({
 	const [checkError, setCheckError] = useState<string | undefined>();
 	const [photos, setPhotos] = useState<ImageAttachment[]>([]);
 	const [showRef, setShowRef] = useState(false);
-	const inputs = useRef<(HTMLInputElement | HTMLTextAreaElement | null)[]>([]);
+	const inputs = useRef<({ focus(): void } | null)[]>([]);
 
 	const handedIn = grading.status !== "none";
 	const locked = grading.status === "grading";
@@ -137,6 +137,15 @@ export function MemorizeCard({
 	});
 
 	const given = check?.answers.filter((a): a is string => !!a) ?? [];
+	/** The typed answers rendered (L8), "; " between parts. */
+	const givenView = (check?.answers ?? [])
+		.flatMap((a, i) => (a ? [{ a, type: fields[i]?.answer_type }] : []))
+		.map((x, k) => (
+			<span key={k} className="given-answer">
+				{k > 0 && "; "}
+				<GivenAnswer type={x.type} answer={x.a} />
+			</span>
+		));
 
 	return (
 		<div className="mcq memorize-card">
@@ -196,10 +205,10 @@ export function MemorizeCard({
 					) : check.result === "correct" ? (
 						<span className="mcq-verdict right">Rätt!</span>
 					) : check.result === "incorrect" ? (
-						<span className="mcq-verdict wrong">{given.length ? <>Fel — du skrev <code>{given.join("; ")}</code></> : "Inget svar."}</span>
+						<span className="mcq-verdict wrong">{given.length ? <>Fel — du skrev {givenView}</> : "Inget svar."}</span>
 					) : (
 						<span className="mcq-verdict dontknow">
-							SymPy kunde inte avgöra <code>{given.join("; ")}</code>: bedöm själv.
+							SymPy kunde inte avgöra {givenView}: bedöm själv.
 						</span>
 					)}
 				</div>

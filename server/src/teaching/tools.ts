@@ -13,6 +13,7 @@ import { gradedProblemsOfRun, latestFinishedTentaCheck } from "../grading/store.
 import type { ExerciseResult, ExerciseResultPart } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
 import { ANSWER_TYPES, type AnswerSpec, type AnswerType, checkAnswer, validateSpec } from "../sympy/checker.ts";
+import { latexToSympy } from "../sympy/latex.ts";
 import type { ToolContext, ToolUi } from "../tools/registry.ts";
 import { ok, stringEnum, ToolError } from "../tools/util.ts";
 import {
@@ -547,7 +548,7 @@ function buildAskExercise(ctx: ToolContext) {
 					: await Promise.all(
 							texts.map(async (text, i): Promise<AttemptPart> => {
 								if (text === null) return { answer: null, correct: null, checked_by: null, note: null };
-								const check = await checkAnswer(keys[i]!.spec, text);
+								const check = await checkAnswer(keys[i]!.spec, latexToSympy(keys[i]!.spec.type, text));
 								const decided = check.result !== "undecided";
 								return { answer: text, correct: decided ? check.result === "correct" : null, checked_by: decided ? "sympy" : null, note: check.note };
 							}),
