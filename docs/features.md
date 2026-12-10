@@ -67,9 +67,8 @@ items' sources (`Plans/teaching-flow.md`): an explanation first (it waits for yo
 The topic ends with a tenta check graded by the Grader (**Till tentan**, see below); back in the Teacher
 (**Tillbaka till Teachern**) it marks the node done or reopens weak items. The Teacher prompt includes a one-shot example (`examples: [_TeacherExample]`).
 
-- **Exercise card**: the problem, a calculator-style answer field (`x^2/2 + sqrt(x)`, `e^(2x)`,
-  `ln x`, `pi`, `oo`, `C1`, …; write `sin(x)cos(x)` with parentheses) with a live rendered
-  preview from SymPy, **Existerar ej** for limits, **Vet inte** and **Svara** (needs an answer that
+- **Exercise card**: the problem, a math answer field per part (see **Matte-inmatning**) with a live
+  "Tolkat som:" preview from SymPy, **Existerar ej** for limits, **Vet inte** and **Svara** (needs an answer that
   parses). Keys: `Enter` = Svara. Afterwards: right/wrong, the
   answer, how it was checked (SymPy/AI) and **Visa lösning**.
 - Answers are checked by the SymPy helper (`sympy/`): expressions, ODE solutions (substitution +
@@ -85,52 +84,32 @@ The topic ends with a tenta check graded by the Grader (**Till tentan**, see bel
   (`teaching_notes`): close the tab any time and press Starta to resume, on either machine. Exercises
   and attempts are stored in `exercises` / `exercise_attempts`; done topics in `topic_progress`.
 
-## Röst (diktering och Tankar)
+## Matte-inmatning
 
-Speech-to-text in the web app (Swedish). No spoken replies.
+Math is typed WYSIWYG, like in Desmos (design: `Plans/live-math-typing.md` in the vault). Library: MathLive
+(fields) and TipTap (the editor around them).
 
-- **Setup:** `DEEPGRAM_API_KEY` in `Engine/.env` (console.deepgram.com; also on the laptop, in its own
-  `.env`) and migration `0006_thoughts.sql`. Without the key everything else works and the mic shows
-  an error toast. Allow mic access in the browser the first time.
-- **🎤 in the composer** (next to 📎): dictate into the chat box. Finished phrases are inserted at the
-  cursor while you speak; the current phrase is shown in grey. Click again to stop.
-- **Tankar (Thoughtbox)** on every open MCQ and exercise card: speak or type your reasoning while you
-  solve. It's sent to the agent with the answer (Svara / Vet inte; a running recording is finished
-  first) and stored with the attempt (`quiz_attempts.thoughts` / `exercise_attempts.thoughts`). The
-  Quizzer and the Teacher use it as evidence and comment briefly when it shows something. Answered
-  cards show it under **Dina tankar**.
-- **Keys:** `Alt+M` starts recording into the open card's Thoughtbox, or the chat box if no card is
-  open, and stops a running recording. `Alt+N` cancels and removes the text of that recording (if you
-  typed in the field meanwhile, nothing is removed).
-- Audio goes from the browser via the Engine server (`/ws/stt`, the key stays on the server) to
-  Deepgram (Nova-3, `language=sv`). Cost: about $0.46 per hour of recording, silence included, so
-  stop the mic when you're done. `STT_DEBUG=1` logs the stream on the server console.
-
-## Svensk stavningskontroll
-
-Spelling and grammar help in the **Thoughtbox** and the **chat box**. Nothing is changed automatically:
-you see underlines and pick a fix yourself.
-
-- **LanguageTool (desktop):** a local LanguageTool server checks the text ~1 s after you stop typing or
-  dictating. Spelling errors get a red wavy underline, grammar errors a blue one (whitespace, typography
-  and style are skipped). Click an underlined word to open a popup with the message, up to 3
-  suggestions, **Ignorera** (this spot only, until the text there changes) and, for spelling,
-  **Lägg till i ordlista**. Escape or a click outside closes it.
-- **Install:** download `https://languagetool.org/download/LanguageTool-stable.zip` (~250 MB, needs
-  Java 17+) and unzip it so that `E:\Learning\LanguageTool\languagetool-server.jar` exists. Then set
-  `LANGUAGETOOL_DIR=E:\Learning\LanguageTool` in `Engine/.env` (optional `LANGUAGETOOL_PORT`, default
-  8081).
-- **Auto-start:** when the Engine server starts and LanguageTool isn't reachable, it launches it in the
-  background (log: `<LANGUAGETOOL_DIR>/server.log`). LanguageTool **keeps running until reboot**: it
-  survives Engine restarts and Ctrl+C. It uses ~0.5–1 GB of RAM. To stop it, kill the `java` process.
-- **Fallback (e.g. the laptop without LanguageTool):** the fields use the browser's own spellcheck
-  (`lang="sv"`). In Chrome turn on Swedish under `chrome://settings/languages` → Spell check (Edge:
-  `edge://settings/languages`; Firefox needs the Swedish dictionary add-on). While LanguageTool is
-  reachable the browser spellcheck is off in those fields, so you don't get two sets of underlines.
-- **Word list:** `Engine/languagetool-words.txt` (one word per line, tracked in git so the laptop gets
-  it). Words in it are never flagged, regardless of capitalisation.
-- **Privacy:** everything runs locally. Nothing leaves the machine; it's free and has no rate limits.
-  Swedish grammar coverage in LanguageTool is modest; spelling is the strong part.
+- **Answer fields** (exercise cards, Memorera SymPy cards): the whole field is a math field. `/` makes a
+  fraction, `^` goes up, `sqrt` → √, `pi` → π, arrow keys move through the formula. The field sends
+  LaTeX; the server converts it to SymPy syntax (`server/src/sympy/latex.ts`, tests:
+  `npx tsx src/sympy/latex.test.ts` in `server/`) and the preview shows **Tolkat som:** (SymPy's
+  reading) or the parse error. Enter = next field / Svara. Attempts store the LaTeX.
+- **Chat box, Tankar (Thoughtbox) and text answers**: a text editor with **inline math boxes**. Open a
+  box with `Ctrl+M`, by typing `$` (AltGr+4) or with **∑**; leave it with `→` at its end, `Esc`, `Enter`
+  or `$`. A box not being edited shows as rendered math; click it (or move into it with ←/→) to edit.
+  A literal dollar: type `$`, then Backspace on the empty box. Pasted text stays plain text (`$…$` in it
+  is not converted). Sent and stored as Markdown with `$…$`. In the chat, Enter sends (Enter inside a
+  math box only leaves it) and Shift+Enter makes a new line; in Tankar and text answers Enter makes a
+  new line.
+- **⌨** shows/hides the on-screen math keyboard (hidden by default).
+- **Tankar (Thoughtbox)** on every open MCQ and exercise card: type your reasoning while you solve. It's
+  sent to the agent with the answer (Svara / Vet inte) and stored with the attempt
+  (`quiz_attempts.thoughts` / `exercise_attempts.thoughts`, migration `0006_thoughts.sql`). The Quizzer
+  and the Teacher use it as evidence and comment briefly when it shows something. Answered cards show
+  it under **Dina tankar**.
+- **Spelling:** the editors use the browser's own spellcheck (`lang="sv"`). In Chrome turn on Swedish
+  under `chrome://settings/languages` → Spell check (Edge: `edge://settings/languages`; Firefox needs
+  the Swedish dictionary add-on).
 
 ## Drill (Driller)
 

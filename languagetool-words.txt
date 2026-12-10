@@ -1,6 +1,0 @@
-arctan
-cos
-ln
-oo
-SGV
-xi

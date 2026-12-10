@@ -1,8 +1,8 @@
 import katex from "katex";
 import { useEffect, useRef, useState } from "react";
 import type { ExerciseAnswer, ExerciseAnswerType, ExerciseResultPart } from "../../server/src/protocol.ts";
-import { isRecordingInto, stop, useDictation } from "./dictation.ts";
 import { Markdown } from "./Markdown.tsx";
+import { MathEditor } from "./MathEditor.tsx";
 import { MathField } from "./MathField.tsx";
 import { fmtPoints, typingInField } from "./McqCard.tsx";
 import { Thoughtbox, thoughtsOf, useThoughtbox } from "./Thoughtbox.tsx";
@@ -27,7 +27,7 @@ export function GivenAnswer({ type, answer }: { type: ExerciseAnswerType | undef
 	return <Tex latex={answer.trim() === DNE ? DNE_LATEX : answer} />;
 }
 
-/** Placeholders: LaTeX for the math fields, plain text for the text field. */
+/** Placeholders: LaTeX for the math fields, plain text for the text field (a MathEditor). */
 const PLACEHOLDER: Record<ExerciseAnswerType, string> = {
 	expression: String.raw`\text{t.ex. }\frac{x^2}{2}+\sqrt{x}`,
 	ode: String.raw`\text{t.ex. }C_1e^x+C_2e^{-x}`,
@@ -46,7 +46,7 @@ export function partReady(type: ExerciseAnswerType, text: string, preview: Previ
 }
 
 /**
- * One answer field: optional label, MathLive field (LaTeX; textarea for text), "Existerar ej" for limit (L6: the
+ * One answer field: optional label, MathLive field (LaTeX; a MathEditor with `$…$` math for text), "Existerar ej" for limit (L6: the
  * value "dne", shown as \text{existerar ej}), debounced live preview of SymPy's interpretation ("Tolkat som:").
  */
 export function AnswerField({
@@ -108,7 +108,7 @@ export function AnswerField({
 			)}
 			<div className="exercise-input">
 				{isText ? (
-					<textarea ref={inputRef} value={text} onChange={(ev) => onText(ev.target.value)} placeholder={PLACEHOLDER.text} rows={2} autoFocus={autoFocus} />
+					<MathEditor editorRef={inputRef} value={text} setValue={onText} placeholder={PLACEHOLDER.text} minRows={2} maxRows={10} autoFocus={autoFocus} />
 				) : (
 					<MathField
 						fieldRef={inputRef}
@@ -201,13 +201,10 @@ export function ExerciseCard({
 	const [previews, setPreviews] = useState<(Preview | undefined)[]>(() => part.parts.map(() => undefined));
 	const [showSolution, setShowSolution] = useState(false);
 	const [showThoughts, setShowThoughts] = useState(false);
-	const [finishing, setFinishing] = useState(false);
 	const fields = useRef<({ focus(): void } | null)[]>([]);
 	const tb = useThoughtbox(part.id);
-	const d = useDictation();
 	const statusRef = useRef(part.status);
 	statusRef.current = part.status;
-	const busy = finishing || (d.status === "stopping" && d.targetId === tb.target.id);
 	const open = part.status === "open";
 
 	const setText = (i: number, t: string) => setTexts((xs) => xs.map((x, j) => (j === i ? t : x)));
@@ -215,24 +212,17 @@ export function ExerciseCard({
 
 	const anyFilled = texts.some((t) => t.trim().length > 0);
 	const allReady = part.parts.every((p, i) => partReady(p.answer_type, texts[i] ?? "", previews[i]));
-	const canSubmit = open && !busy && anyFilled && allReady;
+	const canSubmit = open && anyFilled && allReady;
 
-	/** P1: a running Thoughtbox recording is stopped (last final text awaited) before sending. */
-	const answer = async (a: Omit<ExerciseAnswer, "thoughts">) => {
-		if (finishing) return;
-		if (isRecordingInto(tb.target.id)) {
-			setFinishing(true);
-			await stop();
-			setFinishing(false);
-		}
+	const answer = (a: Omit<ExerciseAnswer, "thoughts">) => {
 		if (statusRef.current !== "open") return;
 		onAnswer(part.id, { ...a, thoughts: thoughtsOf(tb) });
 	};
 	const submit = () => {
 		if (!canSubmit) return;
-		void answer({ answers: texts.map((t) => t.trim() || null) });
+		answer({ answers: texts.map((t) => t.trim() || null) });
 	};
-	const dontKnow = () => open && !busy && void answer({ answers: null });
+	const dontKnow = () => open && answer({ answers: null });
 	const enterIn = (i: number) => {
 		if (i < n - 1) fields.current[i + 1]?.focus();
 		else submit();
@@ -293,14 +283,12 @@ export function ExerciseCard({
 							requestPreview={requestPreview}
 						/>
 					))}
-					<Thoughtbox tb={tb} disabled={busy} />
+					<Thoughtbox tb={tb} />
 					<div className="mcq-actions">
 						<button className="send" disabled={!canSubmit} onClick={submit}>
-							{busy ? "…" : "Svara"}
+							Svara
 						</button>
-						<button onClick={dontKnow} disabled={busy}>
-							{busy ? "…" : "Vet inte"}
-						</button>
+						<button onClick={dontKnow}>Vet inte</button>
 					</div>
 				</>
 			)}
@@ -346,7 +334,11 @@ export function ExerciseCard({
 							<button className="mcq-why-toggle" onClick={() => setShowThoughts((s) => !s)}>
 								{showThoughts ? "Dölj tankar" : "Dina tankar"}
 							</button>
-							{showThoughts && <div className="mcq-why thoughts-text">{a.thoughts}</div>}
+							{showThoughts && (
+								<div className="mcq-why thoughts-text">
+									<Markdown text={a.thoughts} />
+								</div>
+							)}
 						</>
 					)}
 				</div>

@@ -28,7 +28,6 @@ import type { ToolUi } from "./tools/registry.ts";
 import { AgentLoadError, type AgentDefinition, loadAgent } from "./vault/agents.ts";
 import { getSyncStatus, onSyncStatus } from "./vault/sync.ts";
 import { jobRunner } from "./jobs/runner.ts";
-import { attachStt } from "./stt.ts";
 import { createPhoneToken, downscaleForModel, revokePhoneTokens } from "./phone.ts";
 import { examLabel, finishFreeRuns, getExam, getMockRun, mockProblems, mockTimer, updateGradingRun } from "./grading/store.ts";
 import { cardLabel, getCard } from "./memorize/store.ts";
@@ -733,19 +732,13 @@ class Connection {
 	}
 }
 
-/**
- * WebSockets on the HTTP server, routed by path: /ws = chat, /ws/stt = speech-to-text (one socket per
- * recording). Two WebSocketServers with `path` on one server don't coexist in `ws` (the first rejects
- * the other's upgrades), so both run with noServer.
- */
+/** The chat WebSocket on the HTTP server (/ws; other upgrade paths are rejected). */
 export function attachWebSocket(server: Server): void {
 	const chat = new WebSocketServer({ noServer: true });
-	const stt = new WebSocketServer({ noServer: true });
 	chat.on("connection", (ws) => new Connection(ws));
-	stt.on("connection", (ws) => attachStt(ws));
 	server.on("upgrade", (req, socket, head) => {
 		const { pathname } = new URL(req.url ?? "/", "http://localhost");
-		const wss = pathname === "/ws" ? chat : pathname === "/ws/stt" ? stt : undefined;
+		const wss = pathname === "/ws" ? chat : undefined;
 		if (!wss) return void socket.destroy();
 		wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 	});

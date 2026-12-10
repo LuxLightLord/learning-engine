@@ -11,7 +11,6 @@ import type {
 	SessionSeed,
 	WrittenAnswer,
 } from "../../server/src/protocol.ts";
-import { cancel, currentTarget, getDictationState, openCardTarget, setDictationNotifier, start, stop } from "./dictation.ts";
 import { ChatsPanel } from "./ChatsPanel.tsx";
 import { DifficultySelect, difficultyFromSv } from "./DrillPicker.tsx";
 import { ExerciseCard } from "./ExerciseCard.tsx";
@@ -409,40 +408,13 @@ export function App({ page = "main" }: { page?: Page }) {
 		return () => window.removeEventListener("keydown", onKey);
 	}, [scrollToBottom]);
 
-	const { addToast, pauseOver } = e;
+	const { pauseOver } = e;
 	useEffect(() => {
 		if (!pauseOver) setPauseDismissed(false);
 	}, [pauseOver]);
-	useEffect(() => setDictationNotifier(addToast), [addToast]);
 
-	// Dictation hotkeys (capture phase): Alt+M = stop the running recording, else start into the open
-	// card's Thoughtbox (the chat box has no dictation since the math editor); Alt+N = cancel and remove the recording's text.
-	useEffect(() => {
-		const onKey = (ev: globalThis.KeyboardEvent) => {
-			if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.repeat) return;
-			if (ev.code === "KeyM") {
-				ev.preventDefault();
-				if (getDictationState().status !== "idle") void stop();
-				else {
-					const t = openCardTarget();
-					if (t) void start(t);
-				}
-			} else if (ev.code === "KeyN") {
-				ev.preventDefault();
-				const t = currentTarget();
-				if (!t) return;
-				cancel();
-				t.undo();
-			}
-		};
-		window.addEventListener("keydown", onKey, true);
-		return () => window.removeEventListener("keydown", onKey, true);
-	}, []);
-
-	// A new chat / agent switch / seeded start drops a running recording (P5).
 	const newChat = () => {
 		pinned.current = true;
-		cancel();
 		e.newChat();
 	};
 	const switchAgent = (name: string) => {
@@ -452,20 +424,17 @@ export function App({ page = "main" }: { page?: Page }) {
 			return;
 		}
 		pinned.current = true;
-		cancel();
 		e.switchAgent(name);
 	};
 	/** Reopen a saved chat from the Chattar panel; confirm when a turn is running. */
 	const openChat = (id: string) => {
 		if (running && !window.confirm("En tur pågår i chatten. Avbryta den och öppna en annan chatt?")) return;
 		pinned.current = true;
-		cancel();
 		e.openChat(id);
 	};
 	const engineStartSeeded = e.startSeeded;
 	const startSeededNow = useCallback(
 		(seed: SessionSeed) => {
-			cancel();
 			engineStartSeeded(seed);
 		},
 		[engineStartSeeded],
@@ -510,12 +479,11 @@ export function App({ page = "main" }: { page?: Page }) {
 		},
 		[running, startSeededNow],
 	);
-	/** Role switch within the chat (item-done box, drill bar); drops a running recording. */
+	/** Role switch within the chat (item-done box, drill bar). */
 	const engineSwitchTo = e.switchTo;
 	const switchTo = useCallback(
 		(seed: SessionSeed) => {
 			pinned.current = true;
-			cancel();
 			engineSwitchTo(seed);
 		},
 		[engineSwitchTo],
@@ -527,7 +495,6 @@ export function App({ page = "main" }: { page?: Page }) {
 	const cardSubmit = useCallback(
 		(cardId: string, images: ImageAttachment[], text: string) => {
 			pinned.current = true;
-			cancel();
 			engineCardSubmit(cardId, images, text);
 		},
 		[engineCardSubmit],

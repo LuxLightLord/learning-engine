@@ -88,7 +88,7 @@ export interface McqCard {
 export interface McqAnswer {
 	answer_index: number | null;
 	confidence: number | null;
-	/** Thoughtbox text (spoken or typed reasoning); null = none. */
+	/** Thoughtbox text (typed reasoning); null = none. */
 	thoughts: string | null;
 }
 
@@ -117,7 +117,7 @@ export interface ExerciseCard {
 export interface ExerciseAnswer {
 	/** LaTeX per part (from the math fields; "dne" = Existerar ej); text parts are Markdown. null = "Vet inte" (whole card); a null element = that part left empty. */
 	answers: (string | null)[] | null;
-	/** Thoughtbox text (spoken or typed reasoning); null = none. */
+	/** Thoughtbox text (typed reasoning); null = none. */
 	thoughts: string | null;
 }
 
@@ -358,17 +358,6 @@ export interface MockPanelData {
 		grade_estimate: string | null;
 	}[];
 }
-
-// ---------- speech-to-text (WebSocket /ws/stt, one socket = one recording) ----------
-
-/** Browser → server: binary audio chunks (WebM/Opus), plus this text message to finish. */
-export type SttClientMessage = { type: "stop" };
-
-/** Server → browser. closed: Deepgram finished after stop (all finals sent). */
-export type SttServerMessage =
-	| { type: "transcript"; text: string; is_final: boolean }
-	| { type: "closed" }
-	| { type: "error"; message: string };
 
 // ---------- course graph (GET /api/course-graph) ----------
 

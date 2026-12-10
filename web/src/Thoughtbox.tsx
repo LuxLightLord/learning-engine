@@ -1,63 +1,26 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { cancel, isRecordingInto, registerCardTarget, useDictation } from "./dictation.ts";
-import { MicButton } from "./MicButton.tsx";
-import { SpellField } from "./SpellField.tsx";
-import { useTextTarget } from "./useTextTarget.ts";
+import { useRef, useState } from "react";
+import { MathEditor } from "./MathEditor.tsx";
 
-const MAX_ROWS = 10;
-
-/** State of a card's Thoughtbox, owned by the card (it reads the latest text after stop()). */
-export function useThoughtbox(cardId: string) {
+/** State of a card's Thoughtbox, owned by the card. */
+export function useThoughtbox(_cardId: string) {
 	const [value, setValue] = useState("");
-	const ref = useRef<HTMLTextAreaElement>(null);
-	const { target, latest } = useTextTarget(`thoughts:${cardId}`, ref, value, setValue);
-	return { value, setValue, ref, target, latest };
+	const latest = useRef(value);
+	latest.current = value;
+	return { value, setValue, latest };
 }
 export type ThoughtboxState = ReturnType<typeof useThoughtbox>;
 
-/** Thoughts as sent with the answer: trimmed, empty → null (P2). */
+/** Thoughts as sent with the answer: trimmed, empty → null (P2). Markdown with `$…$` math. */
 export const thoughtsOf = (tb: ThoughtboxState): string | null => tb.latest.current.trim() || null;
 
-/**
- * "Tankar" on an open card: an always-visible text area with 🎤 (W4). While mounted it is the open-card
- * target for Alt+M (newest card wins). Unmounting (the card was answered/aborted) cancels its recording (P5).
- */
+/** "Tankar" on an open card: an always-visible math editor (Plans/live-math-typing.md, phase 3). Enter = new line. */
 export function Thoughtbox({ tb, disabled }: { tb: ThoughtboxState; disabled?: boolean }) {
-	const d = useDictation();
-	const { target, ref, value, setValue } = tb;
-
-	useEffect(() => {
-		const off = registerCardTarget(target);
-		return () => {
-			off();
-			if (isRecordingInto(target.id)) cancel();
-		};
-	}, [target]);
-
-	// Auto-grow from 3 up to ~10 rows.
-	useLayoutEffect(() => {
-		const el = ref.current;
-		if (!el) return;
-		const line = parseFloat(getComputedStyle(el).lineHeight) || 20;
-		el.style.height = "auto";
-		el.style.height = `${Math.min(el.scrollHeight + 2, line * MAX_ROWS + 18)}px`;
-	}, [value, ref]);
-
-	const mine = d.status !== "idle" && d.targetId === target.id;
 	return (
 		<div className="thoughtbox">
 			<div className="thoughtbox-head">
 				<span className="muted small">Tankar</span>
-				<MicButton target={target} disabled={disabled} />
 			</div>
-			<SpellField
-				textareaRef={ref}
-				value={value}
-				setValue={setValue}
-				placeholder="Tänk högt (valfritt): tala med 🎤 / Alt+M eller skriv"
-				rows={3}
-			/>
-			{mine && d.interim && <div className="interim">{d.interim}</div>}
+			<MathEditor value={tb.value} setValue={tb.setValue} placeholder="Tänk högt (valfritt), Ctrl+M för matte" minRows={3} maxRows={10} disabled={disabled} />
 		</div>
 	);
 }

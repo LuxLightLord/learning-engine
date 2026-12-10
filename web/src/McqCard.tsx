@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type { McqAnswer } from "../../server/src/protocol.ts";
-import { isRecordingInto, stop, useDictation } from "./dictation.ts";
 import { Markdown } from "./Markdown.tsx";
 import { Thoughtbox, thoughtsOf, useThoughtbox } from "./Thoughtbox.tsx";
 import type { McqPart } from "./useEngine.ts";
@@ -30,31 +29,21 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 	const [confidence, setConfidence] = useState<number | null>(null);
 	const [showWhy, setShowWhy] = useState(false);
 	const [showThoughts, setShowThoughts] = useState(false);
-	const [finishing, setFinishing] = useState(false);
 	const tb = useThoughtbox(part.id);
-	const d = useDictation();
 	const statusRef = useRef(part.status);
 	statusRef.current = part.status;
 	const open = part.status === "open";
-	const busy = finishing || (d.status === "stopping" && d.targetId === tb.target.id);
-	const canSubmit = open && !busy && selected !== null && (!part.confidence || confidence !== null);
+	const canSubmit = open && selected !== null && (!part.confidence || confidence !== null);
 
-	/** P1: a running Thoughtbox recording is stopped (last final text awaited) before sending. */
-	const answer = async (a: Omit<McqAnswer, "thoughts">) => {
-		if (finishing) return;
-		if (isRecordingInto(tb.target.id)) {
-			setFinishing(true);
-			await stop();
-			setFinishing(false);
-		}
+	const answer = (a: Omit<McqAnswer, "thoughts">) => {
 		if (statusRef.current !== "open") return;
 		onAnswer(part.id, { ...a, thoughts: thoughtsOf(tb) });
 	};
 	const submit = () => {
 		if (!canSubmit) return;
-		void answer({ answer_index: selected, confidence: part.confidence ? confidence : null });
+		answer({ answer_index: selected, confidence: part.confidence ? confidence : null });
 	};
-	const dontKnow = () => open && !busy && void answer({ answer_index: null, confidence: null });
+	const dontKnow = () => open && answer({ answer_index: null, confidence: null });
 
 	useEffect(() => {
 		if (!open) return;
@@ -116,7 +105,7 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 
 			{open && (
 				<>
-					<Thoughtbox tb={tb} disabled={busy} />
+					<Thoughtbox tb={tb} />
 					{part.confidence && (
 						<div className="mcq-confidence">
 							<span>Säkerhet</span>
@@ -135,11 +124,9 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 					)}
 					<div className="mcq-actions">
 						<button className="send" disabled={!canSubmit} onClick={submit}>
-							{busy ? "…" : "Svara"}
+							Svara
 						</button>
-						<button onClick={dontKnow} disabled={busy}>
-							{busy ? "…" : "Vet inte"}
-						</button>
+						<button onClick={dontKnow}>Vet inte</button>
 					</div>
 				</>
 			)}
@@ -171,7 +158,11 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 							<button className="mcq-why-toggle" onClick={() => setShowThoughts((s) => !s)}>
 								{showThoughts ? "Dölj tankar" : "Dina tankar"}
 							</button>
-							{showThoughts && <div className="mcq-why thoughts-text">{a.thoughts}</div>}
+							{showThoughts && (
+								<div className="mcq-why thoughts-text">
+									<Markdown text={a.thoughts} />
+								</div>
+							)}
 						</>
 					)}
 				</div>

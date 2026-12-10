@@ -258,7 +258,7 @@ function buildAskMcq(ctx: ToolContext) {
 		name: "ask_mcq",
 		label: "Ask MCQ",
 		description:
-			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and, in calibration runs, a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. The card has a Thoughtbox where the user may speak or type their reasoning; it is returned as thoughts. Returns the choice (or "vet inte"), the confidence (calibration runs only) and right/wrong. The attempt is stored. The card shows the points. The options are shuffled before they are shown; the result names the options by text and by their shown letter.',
+			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and, in calibration runs, a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. The card has a Thoughtbox where the user may type their reasoning; it is returned as thoughts. Returns the choice (or "vet inte"), the confidence (calibration runs only) and right/wrong. The attempt is stored. The card shows the points. The options are shuffled before they are shown; the result names the options by text and by their shown letter.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The calibration, teaching or drill run (from start_calibration / start_teaching / start_drill)" }),
 			item: Type.String({ description: "Item id or name that the question tests" }),

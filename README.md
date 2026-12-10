@@ -21,8 +21,8 @@ and use it daily for TMA976 (Mathematical Analysis, continuation).
 | Memorize | **CardMaker** | Flashcards generated from the knowledge graph (definitions, theorems, step-by-step proof ladders, formulas), scheduled with FSRS (parameters fitted on my review log) or SM-2. |
 
 Also: a course graph view (topics laid out by dependency, with mastery, exam weight and open difficulties per node),
-Swedish speech-to-text for thinking aloud while solving ("Thoughtbox", sent to the agent with the answer), local
-spell-checking, a break reminder, and state shared between my desktop and laptop.
+Desmos-like math typing in answer fields, the chat and a "Thoughtbox" for thinking aloud while solving (sent to the
+agent with the answer), a break reminder, and state shared between my desktop and laptop.
 
 | | |
 |---|---|
@@ -80,7 +80,7 @@ It replaces an earlier single-course Streamlit app of mine for linear algebra.
 ## Tech stack
 
 Node 24 · TypeScript · Express + ws · pi SDK · React 19 + Vite · React Flow + dagre · KaTeX · Supabase (Postgres) ·
-Python + SymPy · mupdf · sharp · ts-fsrs · Deepgram (speech-to-text) · LanguageTool (local).
+Python + SymPy · mupdf · sharp · ts-fsrs · MathLive · TipTap.
 
 ## Repository layout
 

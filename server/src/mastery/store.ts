@@ -37,7 +37,7 @@ export interface Attempt {
 	correct: boolean | null;
 	flagged: boolean;
 	flag_comment: string | null;
-	/** Thoughtbox text (spoken or typed reasoning); null = none. */
+	/** Thoughtbox text (typed reasoning); null = none. */
 	thoughts: string | null;
 	asked_at: string;
 	answered_at: string;

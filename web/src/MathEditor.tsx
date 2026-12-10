@@ -20,7 +20,7 @@ import type { EditorView } from "@tiptap/pm/view";
 import { EditorContent, useEditor } from "@tiptap/react";
 import katex from "katex";
 import { MathfieldElement } from "mathlive";
-import { type CSSProperties, useEffect, useRef } from "react";
+import { type CSSProperties, type Ref, useEffect, useImperativeHandle, useRef } from "react";
 import { toggleMathKeyboard } from "./MathField.tsx";
 import { parseMarkdown, serializeDoc } from "./mathMarkdown.ts";
 
@@ -297,6 +297,8 @@ export function MathEditor({
 	maxRows = 10,
 	disabled,
 	className,
+	autoFocus,
+	editorRef,
 }: {
 	/** Markdown with `$…$`. */
 	value: string;
@@ -310,6 +312,9 @@ export function MathEditor({
 	maxRows?: number;
 	disabled?: boolean;
 	className?: string;
+	autoFocus?: boolean;
+	/** focus() puts the caret at the end. */
+	editorRef?: Ref<{ focus(): void } | null>;
 }) {
 	const last = useRef(value);
 	const cb = useRef({ setValue, onPaste });
@@ -330,6 +335,7 @@ export function MathEditor({
 		],
 		content: parseMarkdown(value),
 		editable: !disabled,
+		autofocus: autoFocus ? "end" : false,
 		editorProps: {
 			attributes: { lang: "sv", spellcheck: "true", class: "math-editor-content" },
 			handlePaste: (view, ev) => {
@@ -350,6 +356,8 @@ export function MathEditor({
 			cb.current.setValue(md);
 		},
 	});
+
+	useImperativeHandle(editorRef, () => ({ focus: () => editor?.commands.focus("end") }), [editor]);
 
 	// Controlled value: set from outside (clearing after send, reset) only when it differs from what we produced.
 	useEffect(() => {
