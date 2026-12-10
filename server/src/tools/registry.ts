@@ -12,19 +12,35 @@ import { REVIEW_TOOL_FACTORIES, REVIEW_TOOLS } from "../graph/review.ts";
 import { GRADING_TOOL_FACTORIES, GRADING_TOOLS } from "../grading/tools.ts";
 import { MEMORIZE_TOOL_FACTORIES, MEMORIZE_TOOLS } from "../memorize/tools.ts";
 import type { ExerciseAnswer, ExerciseCard, ExerciseResult, McqAnswer, McqCard, McqResult, WrittenAnswer, WrittenCard } from "../protocol.ts";
+import type { CardTool } from "../chats/cards.ts";
+
+/** What a card needs to be finished after a restart (Plans/card-restore.md §B): saved with the card. */
+export interface CardRestore {
+	tool: CardTool;
+	/** The tool's finish state (finishMcq / finishExercise / finishWritten). */
+	state: unknown;
+	askedAt: Date;
+}
+
+/** Times of a card answer; restored: answered after a restart (answer_ms is stored as null). */
+export interface FinishOpts {
+	askedAt: Date;
+	answeredAt: Date;
+	restored: boolean;
+}
 
 /** Interactive UI of a chat session (provided by the WebSocket connection). */
 export interface ToolUi {
 	/** Show a card and wait for the answer. Rejects on abort (signal), socket close or chat replaced. */
-	askMcq(card: McqCard, signal?: AbortSignal): Promise<McqAnswer>;
+	askMcq(card: McqCard, signal: AbortSignal | undefined, restore: CardRestore): Promise<McqAnswer>;
 	/** Show the result on an answered card. */
 	showResult(id: string, result: McqResult): void;
 	/** Show an exercise card and wait for the answer (same rejection rules as askMcq). */
-	askExercise(card: ExerciseCard, signal?: AbortSignal): Promise<ExerciseAnswer>;
+	askExercise(card: ExerciseCard, signal: AbortSignal | undefined, restore: CardRestore): Promise<ExerciseAnswer>;
 	/** Show (or update, after judge_exercise) the result on an exercise card. */
 	showExerciseResult(id: string, result: ExerciseResult): void;
 	/** Show the Grader's tenta card and wait for the photos (same rejection rules as askMcq). */
-	askWritten(card: WrittenCard, signal?: AbortSignal): Promise<WrittenAnswer>;
+	askWritten(card: WrittenCard, signal: AbortSignal | undefined, restore: CardRestore): Promise<WrittenAnswer>;
 	/** A free grading run was opened in this chat (closed when a new chat starts). */
 	trackFreeRun?(runId: string): void;
 }

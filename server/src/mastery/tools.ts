@@ -21,9 +21,10 @@ import {
 } from "../graph/store.ts";
 import { emitGraphChanged } from "../events.ts";
 import { emitPauseChanged } from "../pause.ts";
-import { cardDifficulty, DIFFICULTY_SV, DIFFICULTY_SV_VALUES, getAnyActiveRun, getAnyRun, attemptRunColumns, runColumns } from "../teaching/store.ts";
+import { type AnyRun, cardDifficulty, DIFFICULTY_SV, DIFFICULTY_SV_VALUES, getAnyActiveRun, getAnyRun, attemptRunColumns, runColumns } from "../teaching/store.ts";
+import type { DrillDifficulty, McqAnswer } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
-import type { ToolContext } from "../tools/registry.ts";
+import type { FinishOpts, ToolContext, ToolUi } from "../tools/registry.ts";
 import { ok, stringEnum, ToolError } from "../tools/util.ts";
 import { KIND_SV, renderNotes } from "../vault/knowledge.ts";
 import {
@@ -302,61 +303,105 @@ function buildAskMcq(ctx: ToolContext) {
 
 			const slider = run.kind === "calibration";
 			const askedAt = new Date();
+			const state: McqState = {
+				run_id: run.run.id,
+				item_id: item.id,
+				item_name: item.name,
+				level,
+				question: p.question,
+				shown,
+				shownKey,
+				explanation: p.explanation,
+				points: p.points,
+				difficulty,
+				slider,
+				run_kind: run.kind,
+			};
 			let answer;
 			try {
-				answer = await ctx.ui.askMcq({ id: toolCallId, question: p.question, options: shown, confidence: slider, points: p.points }, signal);
+				answer = await ctx.ui.askMcq({ id: toolCallId, question: p.question, options: shown, confidence: slider, points: p.points }, signal, {
+					tool: "ask_mcq",
+					state,
+					askedAt,
+				});
 			} catch (err) {
-				throw new ToolError(`The card was not answered: ${(err as Error).message} No attempt was stored.`);
+				throw new ToolError(mcqNotAnswered((err as Error).message));
 			}
-			const answeredAt = new Date();
-			const idx = answer.answer_index;
-			if (idx !== null && (!Number.isInteger(idx) || idx < 0 || idx >= shown.length)) throw new ToolError("Invalid answer from the UI.");
-			const conf = slider ? answer.confidence : null;
-			if (conf !== null && (!Number.isInteger(conf) || conf < 0 || conf > 100)) throw new ToolError("Invalid confidence from the UI.");
-			const correct = idx === null ? null : idx === shownKey;
-			const thoughts = normalizeThoughts(answer.thoughts);
-
-			let attemptId = "?";
-			try {
-				const row = await q<{ id: string }>(
-					supabase
-						.from("quiz_attempts")
-						.insert({
-							...attemptRunColumns(run),
-							item_id: item.id,
-							level,
-							question: p.question,
-							options: shown,
-							correct_index: shownKey,
-							explanation: p.explanation,
-							answer_index: idx,
-							confidence: idx === null ? null : conf,
-							correct,
-							thoughts,
-							points: p.points,
-							...(difficulty ? { difficulty } : {}),
-							asked_at: askedAt.toISOString(),
-							answered_at: answeredAt.toISOString(),
-							answer_ms: answeredAt.getTime() - askedAt.getTime(),
-						})
-						.select("id")
-						.single(),
-					"quiz_attempts",
-				);
-				attemptId = row.id;
-				emitPauseChanged();
-			} finally {
-				ctx.ui.showResult(toolCallId, { correct_index: shownKey, explanation: p.explanation, item: item.name, level });
-			}
-
-			const head = `Attempt [${attemptId}] · ${item.name} · level ${levelLabel(level)}${difficulty ? ` · ${DIFFICULTY_SV[difficulty]}` : ""}: `;
-			const th = thoughts ? ` · thoughts: "${clip(thoughts, 4000)}"` : " · no thoughts";
-			const reminder = run.kind === "calibration" ? "" : COMMENT_REMINDER;
-			const key = `key "${clip(shown[shownKey], 120)}", shown as ${letter(shownKey)}`;
-			if (idx === null) return ok(`${head}VET INTE (the user doesn't know; ${key})${th}.${reminder}`);
-			return ok(`${head}chose "${clip(shown[idx], 120)}" (shown as ${letter(idx)})${slider ? ` · confidence ${conf ?? "?"} %` : ""} · ${correct ? "RIGHT" : `WRONG (${key})`}${th}.${reminder}`);
+			return finishMcq(toolCallId, state, answer, ctx.ui, { askedAt, answeredAt: new Date(), restored: false });
 		},
 	});
+}
+
+/** ask_mcq's state between showing the card and finishing it (saved for card restore; contains the key). */
+export interface McqState {
+	run_id: string;
+	item_id: string;
+	item_name: string;
+	level: Level;
+	question: string;
+	shown: string[];
+	shownKey: number;
+	explanation: string;
+	points: number;
+	difficulty: DrillDifficulty | null;
+	slider: boolean;
+	run_kind: AnyRun["kind"];
+}
+
+/** ask_mcq's error text when the card was not answered (Stop, chat closed). */
+export const mcqNotAnswered = (reason: string) => `The card was not answered: ${reason} No attempt was stored.`;
+
+/** ask_mcq's second half: validate the answer, store the attempt, show the result on the card, return the tool result. */
+export async function finishMcq(cardId: string, s: McqState, answer: McqAnswer, ui: ToolUi, opts: FinishOpts) {
+	const run = await getAnyActiveRun(s.run_id);
+	const { shown, shownKey, slider, difficulty, level } = s;
+	const { askedAt, answeredAt } = opts;
+	const idx = answer.answer_index;
+	if (idx !== null && (!Number.isInteger(idx) || idx < 0 || idx >= shown.length)) throw new ToolError("Invalid answer from the UI.");
+	const conf = slider ? answer.confidence : null;
+	if (conf !== null && (!Number.isInteger(conf) || conf < 0 || conf > 100)) throw new ToolError("Invalid confidence from the UI.");
+	const correct = idx === null ? null : idx === shownKey;
+	const thoughts = normalizeThoughts(answer.thoughts);
+
+	let attemptId = "?";
+	try {
+		const row = await q<{ id: string }>(
+			supabase
+				.from("quiz_attempts")
+				.insert({
+					...attemptRunColumns(run),
+					item_id: s.item_id,
+					level,
+					question: s.question,
+					options: shown,
+					correct_index: shownKey,
+					explanation: s.explanation,
+					answer_index: idx,
+					confidence: idx === null ? null : conf,
+					correct,
+					thoughts,
+					points: s.points,
+					...(difficulty ? { difficulty } : {}),
+					asked_at: askedAt.toISOString(),
+					answered_at: answeredAt.toISOString(),
+					answer_ms: opts.restored ? null : answeredAt.getTime() - askedAt.getTime(),
+				})
+				.select("id")
+				.single(),
+			"quiz_attempts",
+		);
+		attemptId = row.id;
+		emitPauseChanged();
+	} finally {
+		ui.showResult(cardId, { correct_index: shownKey, explanation: s.explanation, item: s.item_name, level });
+	}
+
+	const head = `Attempt [${attemptId}] · ${s.item_name} · level ${levelLabel(level)}${difficulty ? ` · ${DIFFICULTY_SV[difficulty]}` : ""}: `;
+	const th = thoughts ? ` · thoughts: "${clip(thoughts, 4000)}"` : " · no thoughts";
+	const reminder = s.run_kind === "calibration" ? "" : COMMENT_REMINDER;
+	const key = `key "${clip(shown[shownKey], 120)}", shown as ${letter(shownKey)}`;
+	if (idx === null) return ok(`${head}VET INTE (the user doesn't know; ${key})${th}.${reminder}`);
+	return ok(`${head}chose "${clip(shown[idx], 120)}" (shown as ${letter(idx)})${slider ? ` · confidence ${conf ?? "?"} %` : ""} · ${correct ? "RIGHT" : `WRONG (${key})`}${th}.${reminder}`);
 }
 
 // ---------- set_mastery ----------

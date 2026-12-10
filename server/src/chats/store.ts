@@ -7,6 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import path from "node:path";
 import { config } from "../config.ts";
 import type { ChatEvent, ChatSummary } from "../protocol.ts";
+import { deleteCardsFile } from "./cards.ts";
 
 const CHATS_DIR = path.join(config.sessionsDir, "chats");
 const TITLE_MAX = 80;
@@ -149,7 +150,7 @@ export function readChat(id: string): { meta: ChatMeta; events: ChatEvent[] } | 
 	return { meta, events };
 }
 
-/** Removes meta, transcript and every pi session file of the chat. Returns false if unknown. */
+/** Removes meta, transcript, saved cards and every pi session file of the chat. Returns false if unknown. */
 export function deleteChat(id: string): boolean {
 	const b = deltaBuf.get(id);
 	if (b) {
@@ -161,6 +162,7 @@ export function deleteChat(id: string): boolean {
 	const root = path.resolve(config.sessionsDir) + path.sep;
 	for (const f of meta.sessions) if (path.resolve(f).startsWith(root)) rmSync(f, { force: true });
 	rmSync(eventsPath(id), { force: true });
+	deleteCardsFile(id);
 	rmSync(metaPath(id), { force: true });
 	lastMetaWrite.delete(id);
 	return true;

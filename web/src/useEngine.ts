@@ -261,26 +261,31 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 	}
 }
 
-/** Cards that can no longer be answered (chat closed / turn interrupted). */
-function abortOpenCards(items: ChatItem[]): ChatItem[] {
+/** Cards that can no longer be answered (chat closed / turn interrupted); keep: restored cards that stay open. */
+function abortOpenCards(items: ChatItem[], keep: ReadonlySet<string> = new Set()): ChatItem[] {
 	return items.map((x) =>
 		x.role === "assistant"
 			? {
 					...x,
 					parts: x.parts.map((p) =>
-						(p.kind === "mcq" || p.kind === "exercise") && p.status !== "done"
-							? { ...p, status: "aborted" as const }
-							: p.kind === "written" && p.status === "open"
+						(p.kind === "mcq" || p.kind === "exercise" || p.kind === "written") && keep.has(p.id) && p.status === "open"
+							? p
+							: (p.kind === "mcq" || p.kind === "exercise") && p.status !== "done"
 								? { ...p, status: "aborted" as const }
-								: p,
+								: p.kind === "written" && p.status === "open"
+									? { ...p, status: "aborted" as const }
+									: p,
 					),
 				}
 			: x,
 	);
 }
 
-/** Rebuild a resumed chat from its saved transcript. */
-function replayHistory(events: ChatEvent[], interrupted: boolean): ChatItem[] {
+/**
+ * Rebuild a resumed chat from its saved transcript. restored: open cards the server restored (Plans/card-restore.md §E):
+ * they stay open, every other open card is aborted, and no notice is added.
+ */
+function replayHistory(events: ChatEvent[], interrupted: boolean, restored: string[] = []): ChatItem[] {
 	let items: ChatItem[] = [];
 	for (const ev of events) {
 		if (ev.kind === "server") items = reduceItems(items, ev.msg);
@@ -296,7 +301,8 @@ function replayHistory(events: ChatEvent[], interrupted: boolean): ChatItem[] {
 			items = updateExercise(items, ev.id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p));
 		}
 	}
-	if (interrupted) items = [...abortOpenCards(items), { role: "notice", text: INTERRUPTED_NOTICE }];
+	if (interrupted && restored.length) items = abortOpenCards(items, new Set(restored));
+	else if (interrupted) items = [...abortOpenCards(items), { role: "notice", text: INTERRUPTED_NOTICE }];
 	return items;
 }
 
@@ -393,8 +399,9 @@ export function useEngine(page: Page = "main") {
 					setRunning(true);
 					break;
 				case "history":
-					setItems(replayHistory(msg.events, msg.interrupted));
-					setRunning(false);
+					setItems(replayHistory(msg.events, msg.interrupted, msg.restored));
+					// Restored cards: the turn is still running (Stop shown, input locked) until its done.
+					setRunning(msg.interrupted && !!msg.restored?.length);
 					break;
 				case "chat_saved":
 					rememberChat(msg.chat_id);

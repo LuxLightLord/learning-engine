@@ -447,8 +447,11 @@ export type ServerMessage =
 	| { type: "started"; agent: string; model: string; thinking: string; tools: string[]; uploads?: "material"; auto_prompt?: string; chat_id: string | null; resumed?: boolean }
 	/** A prompt the server sent by itself in a running chat (drill_next); shown as a small system line. */
 	| { type: "auto_prompt"; text: string }
-	/** Replay of a resumed chat's transcript. interrupted: the last turn never finished. */
-	| { type: "history"; events: ChatEvent[]; interrupted: boolean }
+	/**
+	 * Replay of a resumed chat's transcript. interrupted: the last turn never finished. restored: ids of the open cards
+	 * that were restored and can be answered (Plans/card-restore.md); they stay open, no notice.
+	 */
+	| { type: "history"; events: ChatEvent[]; interrupted: boolean; restored?: string[] }
 	/** The chat got its files (first prompt): the client remembers the id for auto-resume. */
 	| { type: "chat_saved"; chat_id: string }
 	/** Another tab resumed this chat: this connection's chat was closed. */

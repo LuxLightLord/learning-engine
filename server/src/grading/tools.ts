@@ -10,7 +10,7 @@ import { getSubject, getSubjectById, loadGraph, q, resolveItem, resolveTopic } f
 import { difficultiesOf, type Level, localDate, masteryOf } from "../mastery/store.ts";
 import { fmtLevels } from "../mastery/tools.ts";
 import { emitPauseChanged } from "../pause.ts";
-import type { GradingResultData, GradingSummaryData, ImageAttachment, MockCardData, WrittenProblem } from "../protocol.ts";
+import type { GradingResultData, GradingSummaryData, ImageAttachment, MockCardData, WrittenAnswer, WrittenProblem } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
 import { getActiveTeachingRun, type TeachingRun } from "../teaching/store.ts";
 import type { ToolContext } from "../tools/registry.ts";
@@ -279,41 +279,60 @@ function buildAskWritten(ctx: ToolContext) {
 				official.push(officialSolution(parts));
 			}
 
+			const state: WrittenState = { run_id: run.id, shown, official };
 			let answer;
 			try {
-				answer = await ctx.ui.askWritten({ id: toolCallId, run_id: run.id, problems: shown }, signal);
+				answer = await ctx.ui.askWritten({ id: toolCallId, run_id: run.id, problems: shown }, signal, { tool: "ask_written", state, askedAt: new Date() });
 			} catch (err) {
-				throw new ToolError(`The card was not answered: ${(err as Error).message}`);
+				throw new ToolError(writtenNotAnswered((err as Error).message));
 			}
-			if (!Array.isArray(answer.problems) || answer.problems.length !== shown.length) throw new ToolError("The UI sent an answer for the wrong number of problems.");
-
-			const content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] = [];
-			const head = [`Tenta card handed in (grading run [${run.id}]). Grade each problem with grade_problem right after reading it.`];
-			content.push({ type: "text", text: head.join("\n") });
-			let photo = 0;
-			for (const [i, wp] of shown.entries()) {
-				const imgs: ImageAttachment[] | null = answer.problems[i]!.images;
-				const ref = wp.generated ? "generated (pass text + solution to grade_problem)" : `exam_id ${wp.exam_id}, number ${wp.number}`;
-				const lines = [
-					"",
-					`## Problem ${i + 1}: ${wp.label} · ${fmtP(wp.points)} p · ref: ${ref}`,
-					...fmtProblemForModel(wp),
-					...(official[i] ? ["", "Official answer and solution (for grading only):", official[i]!] : []),
-					"",
-					imgs === null || imgs.length === 0
-						? "Handed in: VET INTE (nothing handed in). Grade it with transcription null and 0 points."
-						: `Handed in: ${imgs.length} photo${imgs.length > 1 ? "s" : ""} (photo ${photo + 1}${imgs.length > 1 ? `–${photo + imgs.length}` : ""}), below.`,
-				];
-				content.push({ type: "text", text: lines.join("\n") });
-				for (const img of imgs ?? []) {
-					photo++;
-					content.push({ type: "text", text: `Problem ${i + 1}, photo ${photo}:` });
-					content.push({ type: "image", data: img.data, mimeType: img.mimeType });
-				}
-			}
-			return { content, details: undefined };
+			return finishWritten(state, answer);
 		},
 	});
+}
+
+/** ask_written's state between showing the card and finishing it (saved for card restore; contains the official solutions). */
+export interface WrittenState {
+	run_id: string;
+	shown: WrittenProblem[];
+	official: (string | null)[];
+}
+
+/** ask_written's error text when the card was not answered (Stop, chat closed). */
+export const writtenNotAnswered = (reason: string) => `The card was not answered: ${reason}`;
+
+/** ask_written's second half: the photos, labelled per problem, with the official solutions. */
+export async function finishWritten(s: WrittenState, answer: WrittenAnswer) {
+	const run = await getGradingRun(s.run_id);
+	if (run.status === "finished") throw new ToolError("This tenta check is already finished.");
+	const { shown, official } = s;
+	if (!Array.isArray(answer.problems) || answer.problems.length !== shown.length) throw new ToolError("The UI sent an answer for the wrong number of problems.");
+
+	const content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] = [];
+	const head = [`Tenta card handed in (grading run [${run.id}]). Grade each problem with grade_problem right after reading it.`];
+	content.push({ type: "text", text: head.join("\n") });
+	let photo = 0;
+	for (const [i, wp] of shown.entries()) {
+		const imgs: ImageAttachment[] | null = answer.problems[i]!.images;
+		const ref = wp.generated ? "generated (pass text + solution to grade_problem)" : `exam_id ${wp.exam_id}, number ${wp.number}`;
+		const lines = [
+			"",
+			`## Problem ${i + 1}: ${wp.label} · ${fmtP(wp.points)} p · ref: ${ref}`,
+			...fmtProblemForModel(wp),
+			...(official[i] ? ["", "Official answer and solution (for grading only):", official[i]!] : []),
+			"",
+			imgs === null || imgs.length === 0
+				? "Handed in: VET INTE (nothing handed in). Grade it with transcription null and 0 points."
+				: `Handed in: ${imgs.length} photo${imgs.length > 1 ? "s" : ""} (photo ${photo + 1}${imgs.length > 1 ? `–${photo + imgs.length}` : ""}), below.`,
+		];
+		content.push({ type: "text", text: lines.join("\n") });
+		for (const img of imgs ?? []) {
+			photo++;
+			content.push({ type: "text", text: `Problem ${i + 1}, photo ${photo}:` });
+			content.push({ type: "image", data: img.data, mimeType: img.mimeType });
+		}
+	}
+	return { content, details: undefined };
 }
 
 // ---------- show_mock ----------

@@ -238,8 +238,11 @@ Chats are saved locally and survive a restart (design: `Plans/chat-persistence.m
   (`localStorage` `engine.chat`). The agent keeps its context; the chat looks as before. The agent note
   (prompt, model, tools) is re-read from the vault. **New chat**, an agent switch and a seeded start
   begin a fresh chat. A chat is saved from its first message on; empty chats are not saved.
-- **Interrupted turns:** if the Engine (or the page) stopped mid-turn, open cards show as aborted and a
-  notice says the last turn was interrupted. Nothing is sent until you write.
+- **Open cards survive:** an open card (MCQ, exercise, tenta card) survives a restart or reload and can be
+  answered when the chat is reopened; the agent then continues its turn. Only Stop cancels it
+  (design: `Plans/card-restore.md`).
+- **Interrupted turns:** if the Engine (or the page) stopped mid-turn without such a card, open cards show
+  as aborted and a notice says the last turn was interrupted. Nothing is sent until you write.
 - **Chattar** (header): saved chats, newest first, filter by agent, search in titles, click to reopen.
   🗑 deletes a chat **permanently** (transcript + its pi session files).
 - The same chat open in two tabs: the newer tab takes over, the older one starts a new chat.

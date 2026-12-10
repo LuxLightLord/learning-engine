@@ -20,16 +20,22 @@ import type {
 import { findSubject, getSubjectById, isUuid, loadGraph, resolveTopic } from "./graph/store.ts";
 import { DIFFICULTY_SV, DRILL_DIFFICULTIES, findActiveTeachingRun } from "./teaching/store.ts";
 import * as chats from "./chats/store.ts";
+import * as cards from "./chats/cards.ts";
+import type { CardKind } from "./chats/cards.ts";
+import { finishMcq, mcqNotAnswered, type McqState } from "./mastery/tools.ts";
+import { exerciseNotAnswered, type ExerciseState, finishExercise } from "./teaching/tools.ts";
+import { finishWritten, writtenNotAnswered, type WrittenState } from "./grading/tools.ts";
+import { getAnyActiveRun } from "./teaching/store.ts";
 import { onGraphChanged } from "./events.ts";
 import { getPauseState, onPauseChanged, setThreshold, takePause } from "./pause.ts";
 import { previewAnswer } from "./sympy/checker.ts";
 import { latexToSympy } from "./sympy/latex.ts";
-import type { ToolUi } from "./tools/registry.ts";
+import type { CardRestore, ToolUi } from "./tools/registry.ts";
 import { AgentLoadError, type AgentDefinition, loadAgent } from "./vault/agents.ts";
 import { getSyncStatus, onSyncStatus } from "./vault/sync.ts";
 import { jobRunner } from "./jobs/runner.ts";
 import { createPhoneToken, downscaleForModel, revokePhoneTokens } from "./phone.ts";
-import { examLabel, finishFreeRuns, getExam, getMockRun, mockProblems, mockTimer, updateGradingRun } from "./grading/store.ts";
+import { examLabel, finishFreeRuns, getExam, getGradingRun, getMockRun, mockProblems, mockTimer, updateGradingRun } from "./grading/store.ts";
 import { cardLabel, getCard } from "./memorize/store.ts";
 
 /** Role that receives final import reports in its open chats. */
@@ -227,7 +233,41 @@ function translate(event: AgentSessionEvent): ServerMessage | undefined {
 	}
 }
 
-type CardKind = "mcq" | "exercise" | "written";
+type AgentMsg = AgentSession["messages"][number];
+type ToolResultMsg = Extract<AgentMsg, { role: "toolResult" }>;
+
+/** Why a card was not answered when the user pressed Stop (the tools' error text carries it). */
+const STOPPED = "Stopped by the user before the card was answered.";
+
+/** An open card: live (a tool waits for resolve/reject) or restored after a restart (Plans/card-restore.md §C). */
+type PendingCard =
+	| { kind: CardKind; resolve: (a: unknown) => void; reject: (e: Error) => void; restored?: undefined }
+	| { kind: CardKind; restored: CardRestore };
+
+/** A tool result in pi's shape (text and image content; same as pi builds for a tool's return or throw). */
+function toolResultMessage(id: string, name: string, result: { content: unknown; details?: unknown }, isError: boolean): ToolResultMsg {
+	return { role: "toolResult", toolCallId: id, toolName: name, content: result.content, details: result.details, isError, timestamp: Date.now() } as ToolResultMsg;
+}
+
+/** The tool's own "not answered" text for a restored card that the user stopped. */
+function notAnsweredText(restore: CardRestore, reason: string): string {
+	if (restore.tool === "ask_mcq") return mcqNotAnswered(reason);
+	if (restore.tool === "ask_exercise") return exerciseNotAnswered(reason, (restore.state as ExerciseState).exercise_id);
+	return writtenNotAnswered(reason);
+}
+
+/** A saved card can still be finished: its run is still active (tenta check: not finished). */
+async function cardStillValid(c: cards.SavedCard): Promise<boolean> {
+	try {
+		const runId = (c.state as { run_id?: unknown } | null)?.run_id;
+		if (typeof runId !== "string") return false;
+		if (c.tool === "ask_written") return (await getGradingRun(runId)).status !== "finished";
+		await getAnyActiveRun(runId);
+		return true;
+	} catch {
+		return false;
+	}
+}
 
 class Connection {
 	private session: AgentSession | undefined;
@@ -236,18 +276,33 @@ class Connection {
 	/** Saved chat of this connection (undefined until the first prompt). */
 	private chatId: string | undefined;
 	/** Open cards (MCQ / exercise / tenta card) waiting for an answer, by card id. */
-	private readonly pending = new Map<string, { kind: CardKind; resolve: (a: unknown) => void; reject: (e: Error) => void }>();
+	private readonly pending = new Map<string, PendingCard>();
 	/** Free grading runs opened in this chat (closed when a new chat starts). */
 	private freeRuns: string[] = [];
+	/** Restored cards are open: the turn waits for their answers (no pi run is active). */
+	private restoring = false;
+	/** The restored turn continues (session.agent.prompt with the tool results; no pi run, so isStreaming stays false). */
+	private continuing = false;
+	/** The user pressed Stop in this turn: a card rejected by the abort drops its saved state. */
+	private userStop = false;
+	/** The restored turn's open calls in tool-call order, with their results once answered. */
+	private restoredCalls: { id: string; name: string; restore: CardRestore; result?: ToolResultMsg }[] = [];
 
-	/** Send a card and wait for its answer; rejects on Stop (signal), socket close or chat replaced. */
-	private ask<A>(kind: CardKind, id: string, msg: ServerMessage, signal?: AbortSignal): Promise<A> {
+	/** A turn is running: a pi run, open restored cards or their continuation. */
+	private isBusy(): boolean {
+		return !!this.session?.isStreaming || this.restoring || this.continuing;
+	}
+
+	/** Send a card and wait for its answer; rejects on Stop (signal), socket close or chat replaced. Saves the card for restore. */
+	private ask<A>(kind: CardKind, id: string, msg: ServerMessage, signal: AbortSignal | undefined, restore: CardRestore): Promise<A> {
 		return new Promise<A>((resolve, reject) => {
-			if (signal?.aborted) return reject(new Error("Stopped by the user before the card was answered."));
+			if (signal?.aborted) return reject(new Error(STOPPED));
 			if (this.ws.readyState !== this.ws.OPEN) return reject(new Error("The chat is closed."));
 			const onAbort = () => {
 				this.pending.delete(id);
-				reject(new Error("Stopped by the user before the card was answered."));
+				// Only Stop cancels a card for good; a dispose (new chat, switch, socket close) keeps it for restore.
+				if (this.userStop && this.chatId) cards.deleteCard(this.chatId, id);
+				reject(new Error(STOPPED));
 			};
 			signal?.addEventListener("abort", onAbort, { once: true });
 			this.pending.set(id, {
@@ -261,25 +316,120 @@ class Connection {
 					reject(e);
 				},
 			});
+			this.saveCard(kind, id, restore);
 			this.send(msg);
 		});
 	}
 
-	/** Resolve an open card with the user's answer. */
+	/** Save a card's state for restore (no chat or no session file: the card simply isn't restorable). */
+	private saveCard(kind: CardKind, id: string, restore: CardRestore): void {
+		const file = this.session?.sessionManager.getSessionFile();
+		if (!this.chatId || !file) return;
+		try {
+			cards.saveCard(this.chatId, { id, tool: restore.tool, kind, session_file: file, state: restore.state, asked_at: restore.askedAt.toISOString() });
+		} catch (err) {
+			console.warn(`[engine] saving card ${id}: ${(err as Error).message}`);
+		}
+	}
+
+	/** Resolve an open card with the user's answer (a restored card is finished here). Its saved state is deleted first. */
 	private answer(kind: CardKind, id: string, value: unknown): void {
 		const p = this.pending.get(id);
 		if (!p || p.kind !== kind) throw new Error("This card is no longer open.");
 		this.pending.delete(id);
-		p.resolve(value);
+		if (this.chatId) cards.deleteCard(this.chatId, id);
+		if (p.restored) void this.finishRestored(id, p.restored, value);
+		else p.resolve(value);
 	}
 
-	/** Interactive UI for this connection's chat sessions (ask_mcq, ask_exercise). */
+	/**
+	 * A restored card was answered: run the tool's second half, send its tool_end, and once every restored card has its
+	 * result, continue the turn with them (Plans/card-restore.md §C4).
+	 */
+	private async finishRestored(id: string, restore: CardRestore, value: unknown): Promise<void> {
+		const session = this.session;
+		const call = this.restoredCalls.find((c) => c.id === id);
+		if (!session || !call) return;
+		const opts = { askedAt: restore.askedAt, answeredAt: new Date(), restored: true };
+		let result: { content: unknown; details?: unknown };
+		let isError = false;
+		try {
+			if (restore.tool === "ask_mcq") result = await finishMcq(id, restore.state as McqState, value as McqAnswer, this.ui, opts);
+			else if (restore.tool === "ask_exercise") result = await finishExercise(id, restore.state as ExerciseState, value as ExerciseAnswer, this.ui, opts);
+			else result = await finishWritten(restore.state as WrittenState, value as WrittenAnswer);
+		} catch (err) {
+			// Same as pi's result for a thrown tool error.
+			result = { content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }], details: {} };
+			isError = true;
+		}
+		// The chat was closed, or Stop ended the restored turn, while the tool finished.
+		if (this.session !== session || !this.restoring || this.continuing || call.result) return;
+		call.result = toolResultMessage(id, call.name, result, isError);
+		this.sendToolEnd(call.result);
+		if (this.restoredCalls.every((c) => c.result)) await this.continueRestored(session);
+	}
+
+	/** tool_end for a result added outside a pi run (as translate() builds it from tool_execution_end). */
+	private sendToolEnd(r: ToolResultMsg): void {
+		const details = r.details;
+		this.send({
+			type: "tool_end",
+			id: r.toolCallId,
+			name: r.toolName,
+			isError: r.isError,
+			result: toolResultText(r),
+			...(details && typeof details === "object" ? { details } : {}),
+		});
+	}
+
+	/** All restored cards are answered: continue the turn with their results in tool-call order. */
+	private async continueRestored(session: AgentSession): Promise<void> {
+		const results = this.restoredCalls.map((c) => c.result!);
+		this.restoredCalls = [];
+		this.continuing = true;
+		this.userStop = false;
+		try {
+			await session.agent.prompt(results);
+		} catch (err) {
+			if (this.session === session) this.send({ type: "error", message: (err as Error).message ?? String(err) });
+		}
+		if (this.session !== session) return;
+		const last = [...session.messages].reverse().find((m) => m.role === "assistant");
+		this.restoring = false;
+		this.continuing = false;
+		this.send({ type: "done", aborted: last?.role === "assistant" && last.stopReason === "aborted" });
+	}
+
+	/**
+	 * Stop on restored cards before they were all answered (§C5): the unanswered ones get the tool's "Stopped by the
+	 * user" error (answered ones keep their real result), written to the session like a live Stop; no model request.
+	 */
+	private stopRestored(): void {
+		const session = this.session;
+		if (!session) return;
+		const calls = this.restoredCalls;
+		this.restoredCalls = [];
+		for (const c of calls) {
+			if (this.chatId) cards.deleteCard(this.chatId, c.id);
+			this.pending.delete(c.id);
+			if (c.result) continue;
+			c.result = toolResultMessage(c.id, c.name, { content: [{ type: "text", text: notAnsweredText(c.restore, STOPPED) }], details: {} }, true);
+			this.sendToolEnd(c.result);
+		}
+		const results = calls.map((c) => c.result!);
+		for (const r of results) session.sessionManager.appendMessage(r);
+		session.agent.state.messages = [...session.agent.state.messages, ...results];
+		this.restoring = false;
+		this.send({ type: "done", aborted: true });
+	}
+
+	/** Interactive UI for this connection's chat sessions (ask_mcq, ask_exercise, ask_written). */
 	private readonly ui: ToolUi = {
-		askMcq: (card: McqCard, signal?: AbortSignal) => this.ask<McqAnswer>("mcq", card.id, { type: "mcq", ...card }, signal),
+		askMcq: (card: McqCard, signal, restore) => this.ask<McqAnswer>("mcq", card.id, { type: "mcq", ...card }, signal, restore),
 		showResult: (id, result) => this.send({ type: "mcq_result", id, ...result }),
-		askExercise: (card: ExerciseCard, signal?: AbortSignal) => this.ask<ExerciseAnswer>("exercise", card.id, { type: "exercise", ...card }, signal),
+		askExercise: (card: ExerciseCard, signal, restore) => this.ask<ExerciseAnswer>("exercise", card.id, { type: "exercise", ...card }, signal, restore),
 		showExerciseResult: (id, result) => this.send({ type: "exercise_result", id, ...result }),
-		askWritten: (card: WrittenCard, signal?: AbortSignal) => this.ask<WrittenAnswer>("written", card.id, { type: "written", ...card }, signal),
+		askWritten: (card: WrittenCard, signal, restore) => this.ask<WrittenAnswer>("written", card.id, { type: "written", ...card }, signal, restore),
 		trackFreeRun: (id) => this.freeRuns.push(id),
 	};
 
@@ -380,16 +530,23 @@ class Connection {
 	}
 
 	private rejectPending(reason: string): void {
-		for (const p of this.pending.values()) p.reject(new Error(reason));
+		for (const p of this.pending.values()) if (!p.restored) p.reject(new Error(reason));
 		this.pending.clear();
 	}
 
+	/**
+	 * Close the pi session. It is disposed first (saving stops), then the open cards are rejected, so no error
+	 * result is saved and the cards stay restorable (Plans/card-restore.md §C2).
+	 */
 	private disposeSession(): void {
-		this.rejectPending("The chat was closed before the card was answered.");
 		this.unsubscribe?.();
 		this.unsubscribe = undefined;
 		this.session?.dispose();
 		this.session = undefined;
+		this.rejectPending("The chat was closed before the card was answered.");
+		this.restoring = false;
+		this.continuing = false;
+		this.restoredCalls = [];
 	}
 
 	private async onMessage(raw: string): Promise<void> {
@@ -422,7 +579,9 @@ class Connection {
 					await this.prompt(msg.text, msg.images ?? [], msg.files ?? [], msg.display_files ?? []);
 					break;
 				case "abort":
-					await this.session?.abort();
+					this.userStop = true;
+					if (this.restoring && !this.continuing) this.stopRestored();
+					else await this.session?.abort();
 					break;
 				case "jobs_start":
 					jobRunner.start();
@@ -486,7 +645,7 @@ class Connection {
 				this.send({ type: "error", message: (err as Error).message ?? String(err) });
 			}
 			// Let the UI leave the "running" state if the prompt never started a run.
-			if ((msg.type === "prompt" || msg.type === "drill_next" || msg.type === "mock_submit" || msg.type === "card_submit") && !this.session?.isStreaming) this.send({ type: "done", aborted: false });
+			if ((msg.type === "prompt" || msg.type === "drill_next" || msg.type === "mock_submit" || msg.type === "card_submit") && !this.isBusy()) this.send({ type: "done", aborted: false });
 		}
 	}
 
@@ -583,12 +742,45 @@ class Connection {
 			chat_id: chat.meta.id,
 			resumed: true,
 		});
-		this.send({ type: "history", events: chat.events, interrupted: isInterrupted(chat.events) });
+		const restored = await this.restorableCards(session, chat.meta.id);
+		if (this.session !== session) return; // replaced while checking
+		if (!restored) {
+			this.send({ type: "history", events: chat.events, interrupted: isInterrupted(chat.events) });
+			return;
+		}
+		this.send({ type: "history", events: chat.events, interrupted: true, restored: restored.map((c) => c.id) });
+		this.restoredCalls = restored.map((c) => ({ id: c.id, name: c.tool, restore: { tool: c.tool, state: c.state, askedAt: new Date(c.asked_at) } }));
+		for (const c of this.restoredCalls) this.pending.set(c.id, { kind: restored.find((x) => x.id === c.id)!.kind, restored: c.restore });
+		this.restoring = true;
+	}
+
+	/**
+	 * The saved cards that reopen the last turn (§C3), in tool-call order: the session ends with an assistant tool-use
+	 * message whose every call is a card saved for this session file and still valid. Otherwise undefined (today's behaviour).
+	 */
+	private async restorableCards(session: AgentSession, chatId: string): Promise<cards.SavedCard[] | undefined> {
+		try {
+			const last = session.messages.at(-1);
+			if (!last || last.role !== "assistant" || last.stopReason !== "toolUse") return undefined;
+			const calls = last.content.filter((c) => c.type === "toolCall");
+			if (calls.length === 0) return undefined;
+			const file = session.sessionManager.getSessionFile();
+			const out: cards.SavedCard[] = [];
+			for (const call of calls) {
+				const c = cards.getCard(chatId, call.id);
+				if (!c || !file || c.session_file !== file || c.tool !== call.name) return undefined;
+				out.push(c);
+			}
+			for (const c of out) if (!(await cardStillValid(c))) return undefined;
+			return out;
+		} catch {
+			return undefined;
+		}
 	}
 
 	private async prompt(text: string, images: { data: string; mimeType: string }[], files: string[], displayFiles: string[]): Promise<void> {
 		if (!this.session) throw new Error("No active chat. Start one first.");
-		if (this.session.isStreaming) throw new Error("The agent is still answering. Stop it or wait.");
+		if (this.isBusy()) throw new Error("The agent is still answering. Stop it or wait.");
 		this.ensureChat(text || displayFiles[0] || "(bild)");
 		revokePhoneTokens(this, (t) => t.kind === "composer");
 		this.log({ kind: "user", text, images, files: displayFiles });
@@ -599,7 +791,7 @@ class Connection {
 	/** Driller chats: "Nästa uppgift" (also skips an open follow-up question). The server composes the prompt. */
 	private drillNext(difficulty: DrillDifficulty): void {
 		if (!this.session || this.agentName !== SEED_AGENT.drill) throw new Error("Nästa uppgift only works in a Driller chat.");
-		if (this.session.isStreaming) throw new Error("The agent is still answering. Stop it or wait.");
+		if (this.isBusy()) throw new Error("The agent is still answering. Stop it or wait.");
 		if (!validDifficulty(difficulty)) throw new Error(`Unknown difficulty "${String(difficulty)}".`);
 		const text = `Nästa uppgift · nivå: ${DIFFICULTY_SV[difficulty]}`;
 		this.ensureChat(text);
@@ -617,7 +809,7 @@ class Connection {
 	 */
 	private async switchTo(seed: SessionSeed): Promise<void> {
 		if (seed?.kind !== "drill" && seed?.kind !== "teach" && seed?.kind !== "tenta") throw new Error("Switch: only to the Teacher, the Driller or the Grader's tenta check.");
-		if (this.session?.isStreaming) throw new Error("The agent is still answering. Stop it or wait.");
+		if (this.isBusy()) throw new Error("The agent is still answering. Stop it or wait.");
 		const { prompt, title, label } = await seedPrompt(seed);
 		this.send({ type: "context_reset", label });
 		await this.start(SEED_AGENT[seed.kind], prompt, { keepChat: true, title });
@@ -643,7 +835,7 @@ class Connection {
 	/** Provtenta "Lämna in": status submitted, then the Grader gets "Provtenta inlämnad" with the photos labelled per problem. */
 	private async mockSubmit(runId: string, problems: unknown): Promise<void> {
 		if (!this.session || this.agentName !== GRADER) throw new Error("Lämna in only works in the Grader's mock chat.");
-		if (this.session.isStreaming) throw new Error("The agent is still answering. Stop it or wait.");
+		if (this.isBusy()) throw new Error("The agent is still answering. Stop it or wait.");
 		const run = await getMockRun(runId);
 		if (run.status === "finished") throw new Error("Provtentan är redan rättad.");
 		const { problems: chosen } = await mockProblems(run);
@@ -725,6 +917,7 @@ class Connection {
 	private async run(text: string, images: { data: string; mimeType: string }[]): Promise<void> {
 		const session = this.session;
 		if (!session) throw new Error("No active chat. Start one first.");
+		this.userStop = false;
 		await session.prompt(text, {
 			images: images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType })),
 			expandPromptTemplates: false,

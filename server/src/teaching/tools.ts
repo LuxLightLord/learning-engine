@@ -10,11 +10,11 @@ import { COMMENT_REMINDER, formatScope, normalizeThoughts, topicScope } from "..
 import { localDate } from "../mastery/store.ts";
 import { emitPauseChanged } from "../pause.ts";
 import { gradedProblemsOfRun, latestFinishedTentaCheck } from "../grading/store.ts";
-import type { ExerciseResult, ExerciseResultPart } from "../protocol.ts";
+import type { DrillDifficulty, ExerciseAnswer, ExerciseResult, ExerciseResultPart } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
 import { ANSWER_TYPES, type AnswerSpec, type AnswerType, checkAnswer, previewVars, validateSpec } from "../sympy/checker.ts";
 import { latexToSympy } from "../sympy/latex.ts";
-import type { ToolContext, ToolUi } from "../tools/registry.ts";
+import type { FinishOpts, ToolContext, ToolUi } from "../tools/registry.ts";
 import { ok, stringEnum, ToolError } from "../tools/util.ts";
 import {
 	activeOrNewTeachingRun,
@@ -524,103 +524,126 @@ function buildAskExercise(ctx: ToolContext) {
 
 			const askedAt = new Date();
 			const cardParts = keys.map((k) => ({ label: k.label, answer_type: k.spec.type, ...previewVars(k.spec) }));
+			const state: ExerciseState = { run_id: run.run.id, exercise_id: exercise.id, item_name: item.name, keys, solution: p.solution, multi, difficulty, runCols };
 			let answer;
 			try {
-				answer = await ctx.ui.askExercise({ id: toolCallId, problem: p.problem, parts: cardParts, points }, signal);
+				answer = await ctx.ui.askExercise({ id: toolCallId, problem: p.problem, parts: cardParts, points }, signal, { tool: "ask_exercise", state, askedAt });
 			} catch (err) {
-				throw new ToolError(`The card was not answered: ${(err as Error).message} The exercise [${exercise.id}] was stored without an attempt.`);
+				throw new ToolError(exerciseNotAnswered((err as Error).message, exercise.id));
 			}
-			const answeredAt = new Date();
-			let texts: (string | null)[] | null = null;
-			if (answer.answers !== null) {
-				if (!Array.isArray(answer.answers) || answer.answers.length !== keys.length) {
-					throw new ToolError(`The UI sent ${Array.isArray(answer.answers) ? answer.answers.length : "no"} answers for ${keys.length} parts.`);
-				}
-				texts = answer.answers.map((a) => (a === null ? null : String(a).trim() || null));
-				if (texts.every((t) => t === null)) throw new ToolError("Empty answer from the UI.");
-			}
-			const thoughts = normalizeThoughts(answer.thoughts);
-
-			// Each non-empty part is checked separately (the helper queues the requests).
-			const parts: AttemptPart[] | null =
-				texts === null
-					? null
-					: await Promise.all(
-							texts.map(async (text, i): Promise<AttemptPart> => {
-								if (text === null) return { answer: null, correct: null, checked_by: null, note: null };
-								const check = await checkAnswer(keys[i]!.spec, latexToSympy(keys[i]!.spec.type, text));
-								const decided = check.result !== "undecided";
-								return { answer: text, correct: decided ? check.result === "correct" : null, checked_by: decided ? "sympy" : null, note: check.note };
-							}),
-						);
-			const summary = parts ? summarize(parts) : { answer: null, correct: null, checked_by: null, check_note: null };
-			const base: ResultBase = { keys: keys.map((k) => ({ label: k.label, display: k.display })), solution: p.solution, item: item.name };
-			let attemptId = "?";
-			try {
-				const row = await q<{ id: string }>(
-					supabase
-						.from("exercise_attempts")
-						.insert({
-							exercise_id: exercise.id,
-							...runCols,
-							answer: summary.answer,
-							confidence: null,
-							correct: summary.correct,
-							checked_by: summary.checked_by,
-							check_note: summary.check_note,
-							parts,
-							thoughts,
-							asked_at: askedAt.toISOString(),
-							answered_at: answeredAt.toISOString(),
-							answer_ms: answeredAt.getTime() - askedAt.getTime(),
-						})
-						.select("id")
-						.single(),
-					"exercise_attempts",
-				);
-				attemptId = row.id;
-				emitPauseChanged();
-			} finally {
-				ctx.ui.showExerciseResult(toolCallId, cardResult(base, parts));
-			}
-
-			const head = `Attempt [${attemptId}] · exercise [${exercise.id}] · ${item.name}${difficulty ? ` · ${DIFFICULTY_SV[difficulty]}` : ""}: `;
-			const thoughtsText = thoughts ? `thoughts: "${clip(thoughts, 4000)}"` : "no thoughts";
-			if (parts === null) return ok(`${head}VET INTE (the user doesn't know) · ${thoughtsText}.${COMMENT_REMINDER}`);
-			const keyText = (i: number) => {
-				const spec = keys[i]!.spec;
-				return spec.type === "text" ? spec.key : keys[i]!.display;
-			};
-			const pending = parts.map((x, i) => (x.answer !== null && x.checked_by === null ? i + 1 : 0)).filter((n) => n > 0);
-			const judgeCall = `call judge_exercise("${attemptId}", parts: [{part, correct, note}]) now`;
-
-			if (!multi) {
-				const x = parts[0]!;
-				const given = `answered "${clip(x.answer, 200)}"`;
-				if (x.checked_by !== null) return ok(`${head}${given} · ${x.correct ? "RIGHT" : "WRONG"} (SymPy: ${x.note}) · ${thoughtsText}.${COMMENT_REMINDER}`);
-				awaitingJudgement.set(attemptId, { cardId: toolCallId, ui: ctx.ui, base });
-				return ok(
-					`${head}${given} · NEEDS_JUDGEMENT (${x.note}) · ${thoughtsText}. Judge part 1 strictly against its key (${keyText(0)}) and ${judgeCall}; the card shows "Rättas…" until then.`,
-				);
-			}
-
-			const lines = parts.map((x, i) => {
-				const name = `- Part ${i + 1} (${keys[i]!.label}): `;
-				if (x.answer === null) return `${name}left empty (vet inte)`;
-				const given = `answered "${clip(x.answer, 200)}"`;
-				if (x.checked_by !== null) return `${name}${given} · ${x.correct ? "RIGHT" : "WRONG"} (SymPy: ${x.note})`;
-				return `${name}${given} · NEEDS_JUDGEMENT (${x.note}; key: ${keyText(i)})`;
-			});
-			const out = [`${head}${overallText(parts)}`, ...lines, `· ${thoughtsText}`];
-			if (pending.length) {
-				awaitingJudgement.set(attemptId, { cardId: toolCallId, ui: ctx.ui, base });
-				out.push(
-					`Judge part${pending.length > 1 ? "s" : ""} ${pending.join(", ")} strictly against ${pending.length > 1 ? "their keys" : "its key"} and ${judgeCall}; the card shows "Rättas…" on ${pending.length > 1 ? "those parts" : "that part"} until then.`,
-				);
-			} else out.push(COMMENT_REMINDER.trim());
-			return ok(out.join("\n"));
+			return finishExercise(toolCallId, state, answer, ctx.ui, { askedAt, answeredAt: new Date(), restored: false });
 		},
 	});
+}
+
+/** ask_exercise's state between showing the card and finishing it (saved for card restore; contains the keys). */
+export interface ExerciseState {
+	run_id: string;
+	exercise_id: string;
+	item_name: string;
+	keys: AnswerPartKey[];
+	solution: string;
+	multi: boolean;
+	difficulty: DrillDifficulty | null;
+	runCols: { drill_run_id: string } | { teaching_run_id: string };
+}
+
+/** ask_exercise's error text when the card was not answered (Stop, chat closed). */
+export const exerciseNotAnswered = (reason: string, exerciseId: string) =>
+	`The card was not answered: ${reason} The exercise [${exerciseId}] was stored without an attempt.`;
+
+/** ask_exercise's second half: check the parts, store the attempt, show the result on the card, return the tool result. */
+export async function finishExercise(cardId: string, s: ExerciseState, answer: ExerciseAnswer, ui: ToolUi, opts: FinishOpts) {
+	const { keys, multi, difficulty, runCols } = s;
+	const { askedAt, answeredAt } = opts;
+	let texts: (string | null)[] | null = null;
+	if (answer.answers !== null) {
+		if (!Array.isArray(answer.answers) || answer.answers.length !== keys.length) {
+			throw new ToolError(`The UI sent ${Array.isArray(answer.answers) ? answer.answers.length : "no"} answers for ${keys.length} parts.`);
+		}
+		texts = answer.answers.map((a) => (a === null ? null : String(a).trim() || null));
+		if (texts.every((t) => t === null)) throw new ToolError("Empty answer from the UI.");
+	}
+	const thoughts = normalizeThoughts(answer.thoughts);
+
+	// Each non-empty part is checked separately (the helper queues the requests).
+	const parts: AttemptPart[] | null =
+		texts === null
+			? null
+			: await Promise.all(
+					texts.map(async (text, i): Promise<AttemptPart> => {
+						if (text === null) return { answer: null, correct: null, checked_by: null, note: null };
+						const check = await checkAnswer(keys[i]!.spec, latexToSympy(keys[i]!.spec.type, text));
+						const decided = check.result !== "undecided";
+						return { answer: text, correct: decided ? check.result === "correct" : null, checked_by: decided ? "sympy" : null, note: check.note };
+					}),
+				);
+	const summary = parts ? summarize(parts) : { answer: null, correct: null, checked_by: null, check_note: null };
+	const base: ResultBase = { keys: keys.map((k) => ({ label: k.label, display: k.display })), solution: s.solution, item: s.item_name };
+	let attemptId = "?";
+	try {
+		const row = await q<{ id: string }>(
+			supabase
+				.from("exercise_attempts")
+				.insert({
+					exercise_id: s.exercise_id,
+					...runCols,
+					answer: summary.answer,
+					confidence: null,
+					correct: summary.correct,
+					checked_by: summary.checked_by,
+					check_note: summary.check_note,
+					parts,
+					thoughts,
+					asked_at: askedAt.toISOString(),
+					answered_at: answeredAt.toISOString(),
+					answer_ms: opts.restored ? null : answeredAt.getTime() - askedAt.getTime(),
+				})
+				.select("id")
+				.single(),
+			"exercise_attempts",
+		);
+		attemptId = row.id;
+		emitPauseChanged();
+	} finally {
+		ui.showExerciseResult(cardId, cardResult(base, parts));
+	}
+
+	const head = `Attempt [${attemptId}] · exercise [${s.exercise_id}] · ${s.item_name}${difficulty ? ` · ${DIFFICULTY_SV[difficulty]}` : ""}: `;
+	const thoughtsText = thoughts ? `thoughts: "${clip(thoughts, 4000)}"` : "no thoughts";
+	if (parts === null) return ok(`${head}VET INTE (the user doesn't know) · ${thoughtsText}.${COMMENT_REMINDER}`);
+	const keyText = (i: number) => {
+		const spec = keys[i]!.spec;
+		return spec.type === "text" ? spec.key : keys[i]!.display;
+	};
+	const pending = parts.map((x, i) => (x.answer !== null && x.checked_by === null ? i + 1 : 0)).filter((n) => n > 0);
+	const judgeCall = `call judge_exercise("${attemptId}", parts: [{part, correct, note}]) now`;
+
+	if (!multi) {
+		const x = parts[0]!;
+		const given = `answered "${clip(x.answer, 200)}"`;
+		if (x.checked_by !== null) return ok(`${head}${given} · ${x.correct ? "RIGHT" : "WRONG"} (SymPy: ${x.note}) · ${thoughtsText}.${COMMENT_REMINDER}`);
+		awaitingJudgement.set(attemptId, { cardId, ui, base });
+		return ok(
+			`${head}${given} · NEEDS_JUDGEMENT (${x.note}) · ${thoughtsText}. Judge part 1 strictly against its key (${keyText(0)}) and ${judgeCall}; the card shows "Rättas…" until then.`,
+		);
+	}
+
+	const lines = parts.map((x, i) => {
+		const name = `- Part ${i + 1} (${keys[i]!.label}): `;
+		if (x.answer === null) return `${name}left empty (vet inte)`;
+		const given = `answered "${clip(x.answer, 200)}"`;
+		if (x.checked_by !== null) return `${name}${given} · ${x.correct ? "RIGHT" : "WRONG"} (SymPy: ${x.note})`;
+		return `${name}${given} · NEEDS_JUDGEMENT (${x.note}; key: ${keyText(i)})`;
+	});
+	const out = [`${head}${overallText(parts)}`, ...lines, `· ${thoughtsText}`];
+	if (pending.length) {
+		awaitingJudgement.set(attemptId, { cardId, ui, base });
+		out.push(
+			`Judge part${pending.length > 1 ? "s" : ""} ${pending.join(", ")} strictly against ${pending.length > 1 ? "their keys" : "its key"} and ${judgeCall}; the card shows "Rättas…" on ${pending.length > 1 ? "those parts" : "that part"} until then.`,
+		);
+	} else out.push(COMMENT_REMINDER.trim());
+	return ok(out.join("\n"));
 }
 
 export const judgeExercise = defineTool({
