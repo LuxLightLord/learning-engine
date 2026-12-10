@@ -214,6 +214,23 @@ button.icon { padding: 2px 8px; }
 .math-kbd-toggle { padding: 0 8px; background: transparent; color: var(--muted); border: 1px solid #444; border-radius: 6px; cursor: pointer; }
 .math-kbd-toggle:hover { color: var(--text); }
 .given-answer .md { display: inline-block; }
+/* MathEditor (Plans/live-math-typing.md, phase 2) */
+.math-editor { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 2px; background: var(--bg); border: 1px solid #555; border-radius: 6px; }
+.math-editor:focus-within { border-color: var(--accent); }
+.math-editor.disabled { opacity: 0.6; }
+.math-editor-scroll { flex: 1; min-width: 0; overflow-y: auto; max-height: calc(var(--max-rows) * 1.5em + 16px); }
+.math-editor-content { outline: none; padding: 8px; min-height: calc(var(--min-rows) * 1.5em); line-height: 1.5; color: var(--text); white-space: pre-wrap; overflow-wrap: break-word; }
+.math-editor-content p { margin: 0; }
+.math-editor-content p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: var(--muted); float: left; height: 0; pointer-events: none; }
+.math-node { padding: 0 2px; border-radius: 3px; cursor: pointer; }
+.math-node:hover { background: #2a2d35; }
+.math-node.editing { padding: 0; }
+.math-node.editing math-field { display: inline-block; min-width: 2em; vertical-align: middle; background: #15161a; color: var(--text); border: 1px solid var(--accent); border-radius: 4px; padding: 0 4px; font-size: 1em; --caret-color: var(--accent); --selection-background-color: #3a4a6b; }
+.math-node.editing math-field::part(virtual-keyboard-toggle), .math-node.editing math-field::part(menu-toggle) { display: none; }
+.math-node-empty { color: var(--muted); }
+.math-editor-tools { display: flex; flex-direction: column; gap: 2px; padding: 4px; }
+.math-editor-tools button { padding: 2px 6px; background: transparent; border: none; color: var(--muted); cursor: pointer; }
+.math-editor-tools button:hover:not(:disabled) { color: var(--text); }
 .exercise-input .chip.active { border-color: var(--accent); color: var(--accent); }
 .exercise-preview { min-height: 1.8em; margin-top: 6px; padding: 4px 10px; background: #1b1c20; border-radius: 6px; }
 .preview-error { color: var(--err); }

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import type {
 	DrillDifficulty,
 	ExerciseAnswer,
@@ -11,7 +11,7 @@ import type {
 	SessionSeed,
 	WrittenAnswer,
 } from "../../server/src/protocol.ts";
-import { cancel, currentTarget, getDictationState, openCardTarget, setDictationNotifier, start, stop, useDictation } from "./dictation.ts";
+import { cancel, currentTarget, getDictationState, openCardTarget, setDictationNotifier, start, stop } from "./dictation.ts";
 import { ChatsPanel } from "./ChatsPanel.tsx";
 import { DifficultySelect, difficultyFromSv } from "./DrillPicker.tsx";
 import { ExerciseCard } from "./ExerciseCard.tsx";
@@ -24,10 +24,8 @@ import { MemorizePane } from "./MemorizePane.tsx";
 import { JobsPanel, jobsBadge } from "./JobsPanel.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { McqCard } from "./McqCard.tsx";
-import { MicButton } from "./MicButton.tsx";
 import { PauseBadge, PauseModal } from "./PauseModal.tsx";
-import { useTextTarget } from "./useTextTarget.ts";
-import { SpellField } from "./SpellField.tsx";
+import { MathEditor } from "./MathEditor.tsx";
 import { DRILL_AGENT, useEngine, type Attachment, type ChatItem, type Page, type Part } from "./useEngine.ts";
 
 /** Tools whose successful result is shown as a visible summary box (end of a calibration / lesson). */
@@ -338,9 +336,6 @@ export function App({ page = "main" }: { page?: Page }) {
 	const e = useEngine(page);
 	const { items, running, connected, agent, agents, sync, send, abort } = e;
 	const [text, setText] = useState("");
-	const chatInput = useRef<HTMLTextAreaElement>(null);
-	const { target: chatTarget } = useTextTarget("chat", chatInput, text, setText);
-	const dictation = useDictation();
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [dragging, setDragging] = useState(false);
 	const [jobsOpen, setJobsOpen] = useState(false);
@@ -421,14 +416,17 @@ export function App({ page = "main" }: { page?: Page }) {
 	useEffect(() => setDictationNotifier(addToast), [addToast]);
 
 	// Dictation hotkeys (capture phase): Alt+M = stop the running recording, else start into the open
-	// card's Thoughtbox or the chat box (W9); Alt+N = cancel and remove the recording's text.
+	// card's Thoughtbox (the chat box has no dictation since the math editor); Alt+N = cancel and remove the recording's text.
 	useEffect(() => {
 		const onKey = (ev: globalThis.KeyboardEvent) => {
 			if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.repeat) return;
 			if (ev.code === "KeyM") {
 				ev.preventDefault();
 				if (getDictationState().status !== "idle") void stop();
-				else void start(openCardTarget() ?? chatTarget);
+				else {
+					const t = openCardTarget();
+					if (t) void start(t);
+				}
 			} else if (ev.code === "KeyN") {
 				ev.preventDefault();
 				const t = currentTarget();
@@ -439,7 +437,7 @@ export function App({ page = "main" }: { page?: Page }) {
 		};
 		window.addEventListener("keydown", onKey, true);
 		return () => window.removeEventListener("keydown", onKey, true);
-	}, [chatTarget]);
+	}, []);
 
 	// A new chat / agent switch / seeded start drops a running recording (P5).
 	const newChat = () => {
@@ -490,15 +488,8 @@ export function App({ page = "main" }: { page?: Page }) {
 		setAttachments([]);
 	};
 
-	const onKeyDown = (ev: KeyboardEvent<HTMLTextAreaElement>) => {
-		if (ev.key === "Enter" && !ev.shiftKey && !ev.nativeEvent.isComposing) {
-			ev.preventDefault();
-			submit();
-		}
-	};
-
 	const onPaste = (ev: ClipboardEvent) => {
-		const files = [...ev.clipboardData.files].filter((f) => isImageFile(f) || (acceptsPdf && isPdfFile(f)));
+		const files = [...(ev.clipboardData?.files ?? [])].filter((f) => isImageFile(f) || (acceptsPdf && isPdfFile(f)));
 		if (files.length) {
 			ev.preventDefault();
 			void addFiles(files);
@@ -701,15 +692,11 @@ export function App({ page = "main" }: { page?: Page }) {
 								))}
 							</div>
 						)}
-						{dictation.status !== "idle" && dictation.targetId === chatTarget.id && dictation.interim && (
-							<div className="interim">{dictation.interim}</div>
-						)}
 						<div className="composer">
 							<button onClick={() => fileInput.current?.click()} title={acceptsPdf ? "Bifoga bilder eller PDF" : "Attach image"}>
 								📎
 							</button>
 							<QrButton target={{ kind: "composer" }} requestToken={requestPhoneToken} disabled={!connected} title="Bilder från mobilen (QR)" />
-							<MicButton target={chatTarget} disabled={!connected} />
 							<input
 								ref={fileInput}
 								type="file"
@@ -721,14 +708,15 @@ export function App({ page = "main" }: { page?: Page }) {
 									ev.target.value = "";
 								}}
 							/>
-							<SpellField
-								textareaRef={chatInput}
+							<MathEditor
 								value={text}
 								setValue={setText}
-								onKeyDown={onKeyDown}
+								onEnter={submit}
 								onPaste={onPaste}
-								placeholder="Message (Enter to send, Shift+Enter for newline, paste or drop images)"
-								rows={3}
+								placeholder="Message (Enter to send, Shift+Enter for newline, Ctrl+M or $ for math, paste or drop images)"
+								minRows={3}
+								maxRows={12}
+								className="composer-editor"
 							/>
 							{running ? (
 								<button className="stop" onClick={abort}>
