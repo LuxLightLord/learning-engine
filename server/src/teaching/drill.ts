@@ -93,7 +93,7 @@ export const startDrill = defineTool({
 	name: "start_drill",
 	label: "Start drill",
 	description:
-		"Start a drill of the items the user picked (items of the subject's course graph, start layer included). Creates a new drill run and returns its id and difficulty, and per item: name, kind, topic, summary, levels 1–3, open difficulties (with ids), the number of tagged exam parts, the last 10 attempts on the item (any run), and its direct prerequisites with levels. With teaching_run_id (a drill started after teaching): the run is linked to it and each item also shows the teaching run's item summary.",
+		"Start a drill of the items the user picked (items linked to the subject, content or prerequisite role). Creates a new drill run and returns its id and difficulty, and per item: name, kind, topic, summary, levels 1–3, open difficulties (with ids), the number of tagged exam parts, the last 10 attempts on the item (any run), and its direct prerequisites with levels. With teaching_run_id (a drill started after teaching): the run is linked to it and each item also shows the teaching run's item summary.",
 	parameters: Type.Object({
 		subject: Type.String({ description: "Course code, e.g. TMA976" }),
 		items: Type.Array(Type.String(), { minItems: 1, description: "Item ids (from the start line) or names" }),
@@ -108,11 +108,13 @@ export const startDrill = defineTool({
 		const g = await graphStructure(p.subject);
 		if (teaching && teaching.subject_id !== g.subject.id) throw new ToolError(`Teaching run ${teaching.id} belongs to another subject.`);
 		const teachingTopic = teaching ? (await resolveTopic(teaching.topic_id)).name : undefined;
-		const allowed = new Set([...g.nodeItems.values()].flat().map((i) => i.id));
+		// Any item linked to the subject (content or prerequisite role): prerequisite items of course-layer topics
+		// aren't graph node items, but the Teacher teaches them (scope = topic items + transitive prerequisites).
+		const allowed = new Set(g.roleOf.keys());
 		const items: Item[] = [];
 		for (const ref of p.items) {
 			const it = await resolveItem(ref);
-			if (!allowed.has(it.id)) throw new ToolError(`${it.name} is not an item of ${g.subject.code}'s course graph.`);
+			if (!allowed.has(it.id)) throw new ToolError(`${it.name} is not linked to ${g.subject.code}.`);
 			if (items.some((x) => x.id === it.id)) throw new ToolError(`${it.name} is listed twice.`);
 			items.push(it);
 		}
