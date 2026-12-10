@@ -28,6 +28,13 @@ VALIDATIONS = [
     ({**IVP, "conditions": ["z(0)=1"]}, False),  # wrong function name
 ]
 
+PREVIEWS = [
+    # (type, text, vars, ok?): a spec's vars are plain symbols in the preview, as in the check
+    ("expression", "gamma - ln(3)", None, False),  # SymPy's gamma function minus a number
+    ("expression", "gamma - ln(3)", ["gamma"], True),
+    ("expression", "x^2 + 1", None, True),
+]
+
 failed = 0
 for spec, answer, want, note in CHECKS:
     r = handle({"op": "check", "spec": spec, "answer": answer})
@@ -39,5 +46,11 @@ for spec, want_ok in VALIDATIONS:
     ok = ("error" not in r) == want_ok
     failed += not ok
     print(f"{'OK  ' if ok else 'FAIL'} validate particular={spec.get('particular')} conditions={spec.get('conditions')} -> {r}")
-print(f"\n{len(CHECKS) + len(VALIDATIONS) - failed}/{len(CHECKS) + len(VALIDATIONS)} passed")
+for type_, text, vars_, want_ok in PREVIEWS:
+    r = handle({"op": "preview", "type": type_, "text": text, **({"vars": vars_} if vars_ else {})})
+    ok = ("error" not in r) == want_ok
+    failed += not ok
+    print(f"{'OK  ' if ok else 'FAIL'} preview {text!r:24} vars={vars_} -> {r}")
+total = len(CHECKS) + len(VALIDATIONS) + len(PREVIEWS)
+print(f"\n{total - failed}/{total} passed")
 sys.exit(1 if failed else 0)

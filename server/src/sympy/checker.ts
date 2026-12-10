@@ -124,10 +124,16 @@ class TimeoutError extends Error {
 
 const helper = new SympyHelper();
 
-/** LaTeX preview of a calculator-style answer, or a parse error (null latex for type text). */
-export async function previewAnswer(type: AnswerType, text: string, spec?: AnswerSpec): Promise<{ latex: string | null } | { error: string }> {
+/** The spec's variable names that a card part sends back with its preview requests (expression specs only). */
+export const previewVars = (spec: AnswerSpec): { vars?: string[] } => (spec.type === "expression" && spec.vars?.length ? { vars: spec.vars } : {});
+
+/**
+ * LaTeX preview of a calculator-style answer, or a parse error (null latex for type text).
+ * vars: the expression spec's variable names, parsed as plain symbols like in the check (so `gamma` isn't SymPy's Γ function).
+ */
+export async function previewAnswer(type: AnswerType, text: string, spec?: AnswerSpec, vars?: string[]): Promise<{ latex: string | null } | { error: string }> {
 	try {
-		const r = await helper.request({ op: "preview", type, text, spec }, PREVIEW_TIMEOUT_MS);
+		const r = await helper.request({ op: "preview", type, text, spec, ...(vars?.length ? { vars } : {}) }, PREVIEW_TIMEOUT_MS);
 		if (typeof r.error === "string") return { error: r.error };
 		return { latex: (r.latex as string | null) ?? null };
 	} catch (err) {

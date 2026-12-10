@@ -49,6 +49,9 @@ const GRADER = "Grader";
 /** Max photos per problem on a tenta / mock card. */
 const MAX_PHOTOS = 12;
 
+/** A preview request's vars: plain identifiers only (they become SymPy symbols), anything else is ignored. */
+const validVars = (x: unknown): string[] | undefined =>
+	Array.isArray(x) ? x.filter((v): v is string => typeof v === "string" && /^[\p{L}_][\p{L}\p{N}_]*$/u.test(v)).slice(0, 20) : undefined;
 const validDifficulty = (d: unknown): d is DrillDifficulty => typeof d === "string" && (DRILL_DIFFICULTIES as string[]).includes(d);
 
 /**
@@ -438,7 +441,7 @@ class Connection {
 					break;
 				}
 				case "preview_request": {
-					const r = await previewAnswer(msg.answer_type, latexToSympy(msg.answer_type, msg.text));
+					const r = await previewAnswer(msg.answer_type, latexToSympy(msg.answer_type, msg.text), undefined, validVars(msg.vars));
 					this.send("error" in r ? { type: "preview", id: msg.id, latex: null, error: r.error } : { type: "preview", id: msg.id, latex: r.latex });
 					break;
 				}

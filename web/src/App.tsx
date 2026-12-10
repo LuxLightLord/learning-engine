@@ -98,7 +98,7 @@ interface ItemHandlers {
 	onMockSubmit: (runId: string, problems: { number: number; images: ImageAttachment[] }[], text: string) => void;
 	requestPhoneToken: RequestPhoneToken;
 	subscribePhone: SubscribePhone;
-	requestPreview: (type: ExerciseAnswerType, text: string) => Promise<{ latex: string | null; error?: string }>;
+	requestPreview: (type: ExerciseAnswerType, text: string, vars?: string[]) => Promise<{ latex: string | null; error?: string }>;
 	/** Seeded start from a summary box ("Fortsätt med Teachern"). */
 	onSeed: (seed: SessionSeed) => void;
 	/** Role switch within the chat from the item-done box (Drilla / Nästa item). */

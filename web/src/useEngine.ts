@@ -62,7 +62,7 @@ export type ExercisePart = {
 	id: string;
 	problem: string;
 	/** 1+ answer fields (label null for a single part). */
-	parts: { label: string | null; answer_type: ExerciseAnswerType }[];
+	parts: { label: string | null; answer_type: ExerciseAnswerType; vars?: string[] }[];
 	/** Exam-equivalent points (shown on the card). */
 	points: number;
 	/** open: waiting for the user; sent: answered, waiting for the result; done: result shown (may still be "pending" until judged); aborted: never answered. */
@@ -590,11 +590,11 @@ export function useEngine(page: Page = "main") {
 
 	/** Live preview of an exercise answer (SymPy on the server). */
 	const requestPreview = useCallback(
-		(answerType: ExerciseAnswerType, text: string) =>
+		(answerType: ExerciseAnswerType, text: string, vars?: string[]) =>
 			new Promise<{ latex: string | null; error?: string }>((resolve) => {
 				const id = String(++previewId.current);
 				previewWaiters.current.set(id, resolve);
-				sendRaw({ type: "preview_request", id, answer_type: answerType, text });
+				sendRaw({ type: "preview_request", id, answer_type: answerType, text, ...(vars?.length ? { vars } : {}) });
 				window.setTimeout(() => {
 					if (previewWaiters.current.delete(id)) resolve({ latex: null, error: "Ingen förhandsvisning (timeout)." });
 				}, 8000);

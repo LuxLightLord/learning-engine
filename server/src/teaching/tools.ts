@@ -12,7 +12,7 @@ import { emitPauseChanged } from "../pause.ts";
 import { gradedProblemsOfRun, latestFinishedTentaCheck } from "../grading/store.ts";
 import type { ExerciseResult, ExerciseResultPart } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
-import { ANSWER_TYPES, type AnswerSpec, type AnswerType, checkAnswer, validateSpec } from "../sympy/checker.ts";
+import { ANSWER_TYPES, type AnswerSpec, type AnswerType, checkAnswer, previewVars, validateSpec } from "../sympy/checker.ts";
 import { latexToSympy } from "../sympy/latex.ts";
 import type { ToolContext, ToolUi } from "../tools/registry.ts";
 import { ok, stringEnum, ToolError } from "../tools/util.ts";
@@ -523,7 +523,7 @@ function buildAskExercise(ctx: ToolContext) {
 			);
 
 			const askedAt = new Date();
-			const cardParts = keys.map((k) => ({ label: k.label, answer_type: k.spec.type }));
+			const cardParts = keys.map((k) => ({ label: k.label, answer_type: k.spec.type, ...previewVars(k.spec) }));
 			let answer;
 			try {
 				answer = await ctx.ui.askExercise({ id: toolCallId, problem: p.problem, parts: cardParts, points }, signal);

@@ -6,7 +6,7 @@ The server starts it lazily, enforces timeouts (it kills and restarts the proces
 after a crash.
 
 Requests (each has an "id" that is echoed back):
-  {"op": "preview",  "type": <answer type>, "text": <answer>}  -> {"latex": ...} | {"error": ...}
+  {"op": "preview",  "type": <answer type>, "text": <answer>, "vars"?: [names]}  -> {"latex": ...} | {"error": ...}
   {"op": "validate", "spec": <answer spec>}                    -> {"latex": ...} | {"error": ...}
   {"op": "check",    "spec": <answer spec>, "answer": <text>}  -> {"result": correct|incorrect|undecided, "note": ...}
   {"op": "ping"}                                               -> {"ok": true}
@@ -471,7 +471,8 @@ def check(spec, answer):
 ORDER = "rev-lex"
 
 
-def latex_of(type_, text, spec=None):
+def latex_of(type_, text, spec=None, vars_=None):
+    """vars_: an expression spec's variable names, parsed as plain symbols like in check_expression."""
     if type_ == "text":
         return None
     if type_ == "limit":
@@ -488,7 +489,8 @@ def latex_of(type_, text, spec=None):
         spec = spec or {}
         var, fname, _f = ode_parts(spec)
         return f"{fname} = " + sp.latex(ode_answer(spec, text), order=ORDER)
-    return sp.latex(parse(strip_lhs(text, None) if "=" in normalize(text) else text), order=ORDER)
+    extra = {v: sp.Symbol(v) for v in (vars_ or [])}
+    return sp.latex(parse(strip_lhs(text, None) if "=" in normalize(text) else text, extra), order=ORDER)
 
 
 def validate(spec):
@@ -530,7 +532,7 @@ def handle(req):
         return {"ok": True}
     try:
         if op == "preview":
-            return {"latex": latex_of(req.get("type"), req.get("text", ""), req.get("spec"))}
+            return {"latex": latex_of(req.get("type"), req.get("text", ""), req.get("spec"), req.get("vars"))}
         if op == "validate":
             return {"latex": validate(req.get("spec") or {})}
         if op == "check":

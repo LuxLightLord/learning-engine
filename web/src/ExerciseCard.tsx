@@ -13,7 +13,8 @@ const DNE = "dne";
 const DNE_LATEX = String.raw`\text{existerar ej}`;
 
 export type Preview = { text: string; latex: string | null; error?: string };
-export type RequestPreview = (type: ExerciseAnswerType, text: string) => Promise<{ latex: string | null; error?: string }>;
+/** vars: the expression spec's variable names (read as plain symbols, as in the check). */
+export type RequestPreview = (type: ExerciseAnswerType, text: string, vars?: string[]) => Promise<{ latex: string | null; error?: string }>;
 
 function Tex({ latex }: { latex: string }) {
 	const html = katex.renderToString(latex, { throwOnError: false, displayMode: false });
@@ -51,6 +52,7 @@ export function partReady(type: ExerciseAnswerType, text: string, preview: Previ
 export function AnswerField({
 	label,
 	type,
+	vars,
 	text,
 	onText,
 	preview,
@@ -62,6 +64,7 @@ export function AnswerField({
 }: {
 	label: string | null;
 	type: ExerciseAnswerType;
+	vars: string[] | undefined;
 	text: string;
 	onText: (t: string) => void;
 	preview: Preview | undefined;
@@ -77,6 +80,8 @@ export function AnswerField({
 	const setPreview = useRef(onPreview);
 	setPreview.current = onPreview;
 	const trimmed = text.trim();
+	/** A string key so a new array with the same names doesn't re-request the preview. */
+	const varsKey = vars?.join(",") ?? "";
 
 	// Debounced live preview.
 	useEffect(() => {
@@ -87,12 +92,12 @@ export function AnswerField({
 			return;
 		}
 		const timer = window.setTimeout(() => {
-			void requestPreview(type, t).then((r) => {
+			void requestPreview(type, t, varsKey ? varsKey.split(",") : undefined).then((r) => {
 				if (latestText.current.trim() === t) setPreview.current({ text: t, latex: r.latex, error: r.error });
 			});
 		}, PREVIEW_DEBOUNCE_MS);
 		return () => window.clearTimeout(timer);
-	}, [text, isText, type, requestPreview]);
+	}, [text, isText, type, varsKey, requestPreview]);
 
 	return (
 		<div className="exercise-part">
@@ -275,6 +280,7 @@ export function ExerciseCard({
 							key={i}
 							label={p.label}
 							type={p.answer_type}
+							vars={p.vars}
 							text={texts[i] ?? ""}
 							onText={(t) => setText(i, t)}
 							preview={previews[i]}

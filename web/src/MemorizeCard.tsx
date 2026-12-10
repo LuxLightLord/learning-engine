@@ -166,6 +166,7 @@ export function MemorizeCard({
 							key={i}
 							label={f.label}
 							type={f.answer_type}
+							vars={f.vars}
 							text={texts[i] ?? ""}
 							onText={(t) => setTexts((xs) => xs.map((x, j) => (j === i ? t : x)))}
 							preview={previews[i]}

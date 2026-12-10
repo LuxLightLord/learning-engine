@@ -68,7 +68,7 @@ export type ClientMessage =
 	/** Answer to an open exercise card. answers null = "Vet inte" (whole card); a null element = an empty part. */
 	| ({ type: "exercise_answer"; id: string } & ExerciseAnswer)
 	/** Live preview of an exercise answer: text = the field's LaTeX, converted to SymPy syntax and rendered by SymPy ("Tolkat som:"). */
-	| { type: "preview_request"; id: string; answer_type: ExerciseAnswerType; text: string }
+	| { type: "preview_request"; id: string; answer_type: ExerciseAnswerType; text: string; vars?: string[] }
 	/** Pause reminder: threshold in points per hour (integer ≥ 1). */
 	| { type: "pause_set_threshold"; threshold: number }
 	/** "Jag har tagit en paus": resets the count. */
@@ -108,8 +108,8 @@ export type ExerciseAnswerType = "expression" | "ode" | "tuple" | "set" | "limit
 export interface ExerciseCard {
 	id: string;
 	problem: string;
-	/** 1+ answer fields; label is null for a single part. */
-	parts: { label: string | null; answer_type: ExerciseAnswerType }[];
+	/** 1+ answer fields; label is null for a single part. vars: the expression spec's variable names (for the preview). */
+	parts: { label: string | null; answer_type: ExerciseAnswerType; vars?: string[] }[];
 	/** What the exercise would be worth on the course exam (shown on the card). */
 	points: number;
 }
@@ -244,7 +244,7 @@ export interface MemorizeCardView {
 	points: number;
 	isNew: boolean;
 	/** SymPy fields (null = self-graded or write card). */
-	check: { label: string | null; answer_type: ExerciseAnswerType }[] | null;
+	check: { label: string | null; answer_type: ExerciseAnswerType; vars?: string[] }[] | null;
 	/** Wait per grade 1–4, e.g. "1 min", "3 d". */
 	waits: Record<1 | 2 | 3 | 4, string>;
 	item: string;

@@ -6,7 +6,7 @@
 import { graphStructure } from "../graph/course.ts";
 import { getSubjectById, isUuid, type Item, listSubjects, loadGraph, q, type Subject, type Topic } from "../graph/store.ts";
 import { supabase } from "../supabase.ts";
-import { type AnswerSpec, type AnswerType, checkAnswer } from "../sympy/checker.ts";
+import { type AnswerSpec, type AnswerType, checkAnswer, previewVars } from "../sympy/checker.ts";
 import { latexToSympy } from "../sympy/latex.ts";
 import { ToolError } from "../tools/util.ts";
 import type { CardGroupInfo, CardKind, KindGroup, MemorizeCardView, MemorizeFilters, MemorizeOverview, MemorizeSettings, MemorizeState } from "../protocol.ts";
@@ -657,7 +657,7 @@ async function cardView(c: CardRow, sel: Selection, cfg: FsrsConfig, now: number
 		write: c.write,
 		points: c.points,
 		isNew,
-		check: c.check_spec?.parts?.length && !c.write ? c.check_spec.parts.map((p) => ({ label: p.label, answer_type: p.answer_type })) : null,
+		check: c.check_spec?.parts?.length && !c.write ? c.check_spec.parts.map((p) => ({ label: p.label, answer_type: p.answer_type, ...previewVars(p.spec) })) : null,
 		waits,
 		item: item?.name ?? "?",
 		topic: topic?.name ?? "?",
