@@ -149,7 +149,11 @@ const PAUSE_WINDOW_MS = 60 * 60 * 1000;
 /** The rolling window shrinks without server pushes. */
 const PAUSE_TICK_MS = 30_000;
 
-/** Points answered within the last hour since the last pause, rounded to 1 decimal. */
+/**
+ * Points answered within the last hour since the last pause, rounded to 1 decimal (the live count). Once it
+ * reaches the threshold the reminder latches (browser memory) until a pause is taken or the threshold changes;
+ * while latched the shown points are max(threshold, live count).
+ */
 function pausePoints(p: PauseInfo, now: number): number {
 	const since = Math.max(now - PAUSE_WINDOW_MS, p.taken_at ? new Date(p.taken_at).getTime() : 0);
 	const sum = p.entries.reduce((s, e) => (new Date(e.at).getTime() > since ? s + e.points : s), 0);
@@ -690,8 +694,19 @@ export function useEngine(page: Page = "main") {
 		const t = window.setInterval(() => setNow(Date.now()), PAUSE_TICK_MS);
 		return () => window.clearInterval(t);
 	}, []);
-	const pausePts = pause ? pausePoints(pause, now) : 0;
-	const pauseOver = !!pause && pausePts >= pause.threshold;
+	const livePts = pause ? pausePoints(pause, now) : 0;
+	const liveOver = !!pause && livePts >= pause.threshold;
+	// Latch: the reminder stays on after the points expire, until a pause (new taken_at) or a threshold change.
+	const [pauseLatched, setPauseLatched] = useState(false);
+	useEffect(() => {
+		if (liveOver) setPauseLatched(true);
+	}, [liveOver]);
+	useEffect(() => {
+		setPauseLatched(liveOver);
+		// Deps are only the pause setting on purpose (not liveOver): re-evaluate on a pause or threshold change.
+	}, [pause?.threshold, pause?.taken_at]);
+	const pauseOver = liveOver || pauseLatched;
+	const pausePts = pauseOver && pause ? Math.max(pause.threshold, livePts) : livePts;
 
 	return {
 		items,

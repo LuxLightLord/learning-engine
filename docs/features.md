@@ -223,6 +223,10 @@ A break reminder (from Lin_Alg): after enough points in the last hour, take a sh
 - When the threshold is reached a **modal** opens: **Jag har tagit en paus** or **Senare** (only closes
   it; the header turns orange with an inline pause button, and the modal opens again only at the next
   crossing after a pause). It doesn't stop the agent.
+- Once reached, the reminder **stays on** until you press **Jag har tagit en paus**, even after the points
+  get older than 1 h; the header then shows max(threshold, live count), e.g. 10/10. Changing the threshold
+  re-evaluates it against the live count. This latch lives in browser memory only (lost on reload or on
+  the other machine).
 - Threshold and last pause are stored in Supabase (`app_settings` key `pause`, migration
   `0008_points_pause.sql`), shared by desktop and laptop. Live updates reach only browsers connected to
   the same Engine; the other machine catches up on refresh/reconnect or its next answered card.
