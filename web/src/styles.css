@@ -207,7 +207,7 @@ button.icon { padding: 2px 8px; }
 .exercise-input input, .exercise-input textarea { flex: 1; background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 8px; font: 1em ui-monospace, monospace; }
 .exercise-input .chip { cursor: pointer; color: var(--text); }
 .math-input { flex: 1; display: flex; gap: 4px; align-items: stretch; min-width: 0; }
-.math-input math-field { flex: 1; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 4px 8px; font-size: 1.15em; --caret-color: var(--accent); --selection-background-color: #3a4a6b; --contains-highlight-background-color: #2a2d35; --placeholder-color: #888; --placeholder-opacity: 0.7; }
+.math-input math-field { flex: 1; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 4px 8px; font-size: 1.15em; --caret-color: var(--accent); --selection-background-color: #3a4a6b; --contains-highlight-background-color: #2a2d35; --contains-highlight-color: var(--text); --selection-color: var(--text); --placeholder-color: #888; --placeholder-opacity: 0.7; }
 .math-input math-field:focus-within { outline: none; border-color: var(--accent); }
 .math-input math-field::part(virtual-keyboard-toggle) { display: none; }
 .math-kbd-toggle { padding: 0 8px; background: transparent; color: var(--muted); border: 1px solid #444; border-radius: 6px; cursor: pointer; }
@@ -224,7 +224,7 @@ button.icon { padding: 2px 8px; }
 .math-node { padding: 0 2px; border-radius: 3px; cursor: pointer; }
 .math-node:hover { background: #2a2d35; }
 .math-node.editing { padding: 0; }
-.math-node.editing math-field { display: inline-block; min-width: 2em; vertical-align: middle; background: #15161a; color: var(--text); border: 1px solid var(--accent); border-radius: 4px; padding: 0 4px; font-size: 1em; --caret-color: var(--accent); --selection-background-color: #3a4a6b; }
+.math-node.editing math-field { display: inline-block; min-width: 2em; vertical-align: middle; background: #15161a; color: var(--text); border: 1px solid var(--accent); border-radius: 4px; padding: 0 4px; font-size: 1em; --caret-color: var(--accent); --selection-background-color: #3a4a6b; --selection-color: var(--text); --contains-highlight-background-color: #2a2d35; --contains-highlight-color: var(--text); --placeholder-color: #888; }
 .math-node.editing math-field::part(virtual-keyboard-toggle), .math-node.editing math-field::part(menu-toggle) { display: none; }
 .math-node-empty { color: var(--muted); }
 .math-editor-tools { display: flex; flex-direction: column; gap: 2px; padding: 4px; }
