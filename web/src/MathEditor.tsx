@@ -22,7 +22,7 @@ import katex from "katex";
 import { katexMacros, normalizeMathLive } from "./mathMacros.ts";
 import { MathfieldElement } from "mathlive";
 import { type CSSProperties, type Ref, useEffect, useImperativeHandle, useRef } from "react";
-import { toggleMathKeyboard } from "./MathField.tsx";
+import { configureMathField, toggleMathKeyboard } from "./MathField.tsx";
 import { parseMarkdown, serializeDoc } from "./mathMarkdown.ts";
 
 type Side = "start" | "end";
@@ -97,11 +97,11 @@ class MathView {
 		ctl.active = this;
 		this.byDollar = byDollar;
 		const mf = new MathfieldElement();
-		mf.mathVirtualKeyboardPolicy = "manual";
 		this.mf = mf;
 		this.dom.innerHTML = "";
 		this.dom.classList.add("editing");
 		this.dom.appendChild(mf);
+		configureMathField(mf); // after mounting: MathLive's inlineShortcuts setter throws on an unmounted field
 		mf.value = this.node.attrs.latex as string;
 		mf.addEventListener("input", () => this.sync());
 		mf.addEventListener("keydown", (ev) => this.onKey(ev), { capture: true });

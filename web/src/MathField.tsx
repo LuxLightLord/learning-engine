@@ -22,6 +22,18 @@ declare module "react" {
 	}
 }
 
+/** Per-field setup shared by MathField and the inline boxes in MathEditor: keyboard policy (L10) + extra inline shortcuts. */
+export function configureMathField(mf: MathfieldElement) {
+	mf.mathVirtualKeyboardPolicy = "manual";
+	// `abs` → |▢| with the caret inside (the server turns \left|…\right| into abs(…)).
+	mf.inlineShortcuts = { ...mf.inlineShortcuts, abs: "\\left|#?\\right|" };
+	// MathLive binds [IntlBackslash] (UK \ key) to "start a LaTeX command" on every layout; on Swedish keyboards that
+	// physical key is `<`, so drop the binding and let the key type its own character. `\` (AltGr++) still works.
+	mf.keybindings = mf.keybindings.filter(
+		(kb) => !(kb.key === "[IntlBackslash]" && Array.isArray(kb.command) && kb.command[0] === "switchMode"),
+	);
+}
+
 /** Toggle the on-screen math keyboard for this field (focuses it first: the keyboard types into the focused field). */
 export function toggleMathKeyboard(field: { focus(): void } | null) {
 	const kb = window.mathVirtualKeyboard;
@@ -62,7 +74,7 @@ export function MathField({
 
 	useEffect(() => {
 		const mf = el.current!;
-		mf.mathVirtualKeyboardPolicy = "manual";
+		configureMathField(mf);
 		const onInput = () => handlers.current.onChange(normalizeMathLive(mf.value));
 		// Capture on the host runs before MathLive's own handler inside the shadow DOM.
 		const onKey = (ev: KeyboardEvent) => {
