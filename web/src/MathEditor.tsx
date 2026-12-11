@@ -267,17 +267,20 @@ const InlineMath = Node.create({
 	},
 });
 
-/** Enter = onEnter (chat: send) when given; Shift+Enter = new line (HardBreak's own shortcut). */
-const EnterKey = Extension.create<{ onEnter: { current: (() => void) | undefined } }>({
+/**
+ * Enter = onEnter (chat: send) when given; Shift+Enter = new line (HardBreak's own shortcut). The option is a getter, not
+ * a ref object: `configure()` deep-copies plain objects, so a ref would freeze the first render's onEnter (stale closure).
+ */
+const EnterKey = Extension.create<{ getOnEnter: () => (() => void) | undefined }>({
 	name: "enterKey",
 	priority: 1000,
 	addOptions() {
-		return { onEnter: { current: undefined } };
+		return { getOnEnter: () => undefined };
 	},
 	addKeyboardShortcuts() {
 		return {
 			Enter: () => {
-				const fn = this.options.onEnter.current;
+				const fn = this.options.getOnEnter();
 				if (!fn) return false;
 				fn();
 				return true;
@@ -332,7 +335,7 @@ export function MathEditor({
 			UndoRedo,
 			Placeholder.configure({ placeholder: placeholder ?? "" }),
 			InlineMath,
-			EnterKey.configure({ onEnter: enterRef }),
+			EnterKey.configure({ getOnEnter: () => enterRef.current }),
 		],
 		content: parseMarkdown(value),
 		editable: !disabled,
