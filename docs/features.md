@@ -127,7 +127,8 @@ migration `0010_drill.sql`.
   Medium the first time).
 - **Cards:** mostly exercise cards, MCQ cards for conceptual checks. Every card is newly generated; real
   exam parts are never asked in a drill (only used as models). After a small mistake the Driller asks one
-  short follow-up question; after a clear miss it explains the key idea briefly.
+  short follow-up question; after a clear miss it explains the key idea briefly. Drill cards show their
+  level as a coloured chip next to the points (Lätt green, Medium blue, Svår orange, Tenta purple).
 - **Drill bar** (above the composer in a Driller chat): the level selector and **Nästa uppgift** (whenever
   the agent is idle; it skips an open follow-up question). A level change applies from the next card. The
   items stay fixed: start a new drill to change them.

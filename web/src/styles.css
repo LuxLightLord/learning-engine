@@ -272,6 +272,13 @@ button.icon { padding: 2px 8px; }
 .mcq { position: relative; }
 .card-points { position: absolute; top: 8px; right: 12px; font-size: 0.8em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .card-points + .mcq-question, .card-points + .exercise-label { padding-right: 3.5em; }
+.card-points.with-difficulty { display: flex; align-items: center; gap: 6px; }
+.card-points.with-difficulty + .mcq-question, .card-points.with-difficulty + .exercise-label { padding-right: 9em; }
+.difficulty-chip { padding: 1px 8px; border-radius: 999px; font-size: 0.95em; font-weight: 600; border: 1px solid; }
+.difficulty-easy { color: #73c991; border-color: #73c991; background: rgba(115, 201, 145, 0.12); }
+.difficulty-medium { color: #7aa2f7; border-color: #7aa2f7; background: rgba(122, 162, 247, 0.12); }
+.difficulty-hard { color: #e0af68; border-color: #e0af68; background: rgba(224, 175, 104, 0.12); }
+.difficulty-exam { color: #bb9af7; border-color: #bb9af7; background: rgba(187, 154, 247, 0.12); }
 
 /* Drill mode: difficulty selector, item checkboxes, drill panel, drill bar */
 .segmented { display: inline-flex; }

@@ -83,6 +83,8 @@ export interface McqCard {
 	confidence: boolean;
 	/** What the question would be worth on the course exam (shown on the card). */
 	points: number;
+	/** Drill cards only: the card's level (shown as a chip). */
+	difficulty?: DrillDifficulty;
 }
 
 export interface McqAnswer {
@@ -112,6 +114,8 @@ export interface ExerciseCard {
 	parts: { label: string | null; answer_type: ExerciseAnswerType; vars?: string[] }[];
 	/** What the exercise would be worth on the course exam (shown on the card). */
 	points: number;
+	/** Drill cards only: the card's level (shown as a chip). */
+	difficulty?: DrillDifficulty;
 }
 
 export interface ExerciseAnswer {

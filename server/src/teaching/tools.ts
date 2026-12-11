@@ -527,7 +527,7 @@ function buildAskExercise(ctx: ToolContext) {
 			const state: ExerciseState = { run_id: run.run.id, exercise_id: exercise.id, item_name: item.name, keys, solution: p.solution, multi, difficulty, runCols };
 			let answer;
 			try {
-				answer = await ctx.ui.askExercise({ id: toolCallId, problem: p.problem, parts: cardParts, points }, signal, { tool: "ask_exercise", state, askedAt });
+				answer = await ctx.ui.askExercise({ id: toolCallId, problem: p.problem, parts: cardParts, points, ...(difficulty ? { difficulty } : {}) }, signal, { tool: "ask_exercise", state, askedAt });
 			} catch (err) {
 				throw new ToolError(exerciseNotAnswered((err as Error).message, exercise.id));
 			}

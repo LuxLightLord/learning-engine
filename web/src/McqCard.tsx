@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { McqAnswer } from "../../server/src/protocol.ts";
+import { DifficultyChip } from "./DrillPicker.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Thoughtbox, thoughtsOf, useThoughtbox } from "./Thoughtbox.tsx";
 import type { McqPart } from "./useEngine.ts";
@@ -88,7 +89,8 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 
 	return (
 		<div className={`mcq mcq-${part.status}`}>
-			<div className="card-points" title="Poäng (som på tentan)">
+			<div className={`card-points${part.difficulty ? " with-difficulty" : ""}`} title="Poäng (som på tentan)">
+				{part.difficulty && <DifficultyChip difficulty={part.difficulty} />}
 				{fmtPoints(part.points)}
 			</div>
 			<div className="mcq-question">

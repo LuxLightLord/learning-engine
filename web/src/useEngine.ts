@@ -51,6 +51,8 @@ export type McqPart = {
 	confidence: boolean;
 	/** Exam-equivalent points (shown on the card). */
 	points: number;
+	/** Drill cards only: the card's level (chip). */
+	difficulty?: DrillDifficulty;
 	/** open: waiting for the user; sent: answered, waiting for the result; done: result shown; aborted: never answered. */
 	status: "open" | "sent" | "done" | "aborted";
 	answer?: McqAnswer;
@@ -65,6 +67,8 @@ export type ExercisePart = {
 	parts: { label: string | null; answer_type: ExerciseAnswerType; vars?: string[] }[];
 	/** Exam-equivalent points (shown on the card). */
 	points: number;
+	/** Drill cards only: the card's level (chip). */
+	difficulty?: DrillDifficulty;
 	/** open: waiting for the user; sent: answered, waiting for the result; done: result shown (may still be "pending" until judged); aborted: never answered. */
 	status: "open" | "sent" | "done" | "aborted";
 	answer?: ExerciseAnswer;
@@ -244,10 +248,10 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 		case "mcq":
 			return updateTurn(items, (parts) => [
 				...parts,
-				{ kind: "mcq", id: msg.id, question: msg.question, options: msg.options, confidence: msg.confidence, points: msg.points, status: "open" },
+				{ kind: "mcq", id: msg.id, question: msg.question, options: msg.options, confidence: msg.confidence, points: msg.points, difficulty: msg.difficulty, status: "open" },
 			]);
 		case "exercise":
-			return updateTurn(items, (parts) => [...parts, { kind: "exercise", id: msg.id, problem: msg.problem, parts: msg.parts, points: msg.points, status: "open" }]);
+			return updateTurn(items, (parts) => [...parts, { kind: "exercise", id: msg.id, problem: msg.problem, parts: msg.parts, points: msg.points, difficulty: msg.difficulty, status: "open" }]);
 		case "written":
 			return updateTurn(items, (parts) => [...parts, { kind: "written", id: msg.id, run_id: msg.run_id, problems: msg.problems, status: "open" }]);
 		case "exercise_result": {

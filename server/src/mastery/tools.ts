@@ -319,7 +319,7 @@ function buildAskMcq(ctx: ToolContext) {
 			};
 			let answer;
 			try {
-				answer = await ctx.ui.askMcq({ id: toolCallId, question: p.question, options: shown, confidence: slider, points: p.points }, signal, {
+				answer = await ctx.ui.askMcq({ id: toolCallId, question: p.question, options: shown, confidence: slider, points: p.points, ...(difficulty ? { difficulty } : {}) }, signal, {
 					tool: "ask_mcq",
 					state,
 					askedAt,

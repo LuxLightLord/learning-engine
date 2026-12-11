@@ -1,6 +1,7 @@
 import katex from "katex";
 import { useEffect, useRef, useState } from "react";
 import type { ExerciseAnswer, ExerciseAnswerType, ExerciseResultPart } from "../../server/src/protocol.ts";
+import { DifficultyChip } from "./DrillPicker.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { katexMacros } from "./mathMacros.ts";
 import { MathEditor } from "./MathEditor.tsx";
@@ -256,7 +257,8 @@ export function ExerciseCard({
 
 	return (
 		<div className={`mcq exercise exercise-${part.status}`}>
-			<div className="card-points" title="Poäng (som på tentan)">
+			<div className={`card-points${part.difficulty ? " with-difficulty" : ""}`} title="Poäng (som på tentan)">
+				{part.difficulty && <DifficultyChip difficulty={part.difficulty} />}
 				{fmtPoints(part.points)}
 			</div>
 			<div className="exercise-label muted small">Uppgift</div>

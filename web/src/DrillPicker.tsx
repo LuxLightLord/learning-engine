@@ -8,6 +8,15 @@ export const DIFFICULTIES: DrillDifficulty[] = ["easy", "medium", "hard", "exam"
 export const DIFFICULTY_SV: Record<DrillDifficulty, string> = { easy: "Lätt", medium: "Medium", hard: "Svår", exam: "Tenta" };
 const DIFFICULTY_KEY = "engine.drillDifficulty";
 
+/** The level chip on drill cards (Plans/drill-difficulty-chip.md). */
+export function DifficultyChip({ difficulty }: { difficulty: DrillDifficulty }) {
+	return (
+		<span className={`difficulty-chip difficulty-${difficulty}`} title="Nivå">
+			{DIFFICULTY_SV[difficulty]}
+		</span>
+	);
+}
+
 /** The last used drill level (Medium the first time). */
 export function storedDifficulty(): DrillDifficulty {
 	try {
