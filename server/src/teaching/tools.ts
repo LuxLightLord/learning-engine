@@ -421,7 +421,7 @@ function buildAskExercise(ctx: ToolContext) {
 		name: "ask_exercise",
 		label: "Ask exercise",
 		description:
-			'Show an exercise card and wait for the answer. The card has the problem, 1–6 answer parts (answers), each with its own type and key and a math field (MathLive) with a live preview, and "Vet inte". Each part is checked separately by SymPy against its answer_spec; a label is required for every part when there are 2+ parts; a part left empty counts as "vet inte" for that part. The result (Rätt / Delvis rätt / Fel), the answers, each part\'s key and (on "Visa lösning") your solution are shown on the card. The card has a Thoughtbox where the user may type their reasoning; it is returned as thoughts. The user\'s answers are returned as LaTeX (text parts as Markdown with $…$ math). Returns right/wrong per part, and needs_judgement with an attempt id for the parts SymPy can\'t decide (always for type text): then judge them with judge_exercise. The exercise and attempt are stored. The card shows the points.',
+			'Show an exercise card and wait for the answer. The card has the problem, 1–6 answer parts (answers), each with its own type and key and a math field (MathLive) with a live preview, and "Vet inte". Each part is checked separately by SymPy against its answer_spec; a label is required for every part when there are 2+ parts; a part left empty counts as "vet inte" for that part. The result (Rätt / Delvis rätt / Fel), the answers, each part\'s key and (on "Visa lösning") your solution are shown on the card. The card has a Thoughtbox where the user may type their reasoning; it is returned as reasoning. The user\'s answers are returned as LaTeX (text parts as Markdown with $…$ math). Returns right/wrong per part, and needs_judgement with an attempt id for the parts SymPy can\'t decide (always for type text): then judge them with judge_exercise. The exercise and attempt are stored. The card shows the points.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The teaching or drill run" }),
 			item: Type.String({ description: "Item id or name the exercise practises" }),
@@ -610,7 +610,7 @@ export async function finishExercise(cardId: string, s: ExerciseState, answer: E
 	}
 
 	const head = `Attempt [${attemptId}] · exercise [${s.exercise_id}] · ${s.item_name}${difficulty ? ` · ${DIFFICULTY_SV[difficulty]}` : ""}: `;
-	const thoughtsText = thoughts ? `thoughts: "${clip(thoughts, 4000)}"` : "no thoughts";
+	const thoughtsText = thoughts ? `reasoning: "${clip(thoughts, 4000)}"` : "no reasoning";
 	if (parts === null) return ok(`${head}VET INTE (the user doesn't know) · ${thoughtsText}.${COMMENT_REMINDER}`);
 	const keyText = (i: number) => {
 		const spec = keys[i]!.spec;
@@ -621,7 +621,7 @@ export async function finishExercise(cardId: string, s: ExerciseState, answer: E
 
 	if (!multi) {
 		const x = parts[0]!;
-		const given = `answered "${clip(x.answer, 200)}"`;
+		const given = `answered "${x.answer ?? ""}"`;
 		if (x.checked_by !== null) return ok(`${head}${given} · ${x.correct ? "RIGHT" : "WRONG"} (SymPy: ${x.note}) · ${thoughtsText}.${COMMENT_REMINDER}`);
 		awaitingJudgement.set(attemptId, { cardId, ui, base });
 		return ok(
@@ -632,7 +632,7 @@ export async function finishExercise(cardId: string, s: ExerciseState, answer: E
 	const lines = parts.map((x, i) => {
 		const name = `- Part ${i + 1} (${keys[i]!.label}): `;
 		if (x.answer === null) return `${name}left empty (vet inte)`;
-		const given = `answered "${clip(x.answer, 200)}"`;
+		const given = `answered "${x.answer ?? ""}"`;
 		if (x.checked_by !== null) return `${name}${given} · ${x.correct ? "RIGHT" : "WRONG"} (SymPy: ${x.note})`;
 		return `${name}${given} · NEEDS_JUDGEMENT (${x.note}; key: ${keyText(i)})`;
 	});

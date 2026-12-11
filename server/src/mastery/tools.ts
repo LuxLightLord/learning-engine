@@ -56,7 +56,7 @@ const clip = (s: string | null | undefined, max: number) => {
 /** Thoughtbox text: trimmed, empty → null (plan P2). */
 /** Appended to Teacher check results: comments must be visible chat text, not only in the thinking. */
 export const COMMENT_REMINDER =
-	" If the answer or the thoughts show something beyond the card (a misconception, a lucky guess, a gap or a good insight), write your comment now as visible chat text: the user doesn't see your thinking.";
+	" If the answer or the reasoning shows something beyond the card (a misconception, a lucky guess, a gap or a good insight), write your comment now as visible chat text: the user doesn't see your thinking.";
 
 export const normalizeThoughts = (t: unknown): string | null => (typeof t === "string" && t.trim() ? t.trim() : null);
 export const levelLabel = (l: number) => `${l} (${LEVEL_SV[l as Level] ?? "?"})`;
@@ -88,7 +88,7 @@ function fmtAttempt(a: Attempt, itemName: (id: string) => string): string {
 		: a.answer_index === null
 			? "vet inte"
 			: `${a.correct ? "right" : "wrong"} (chose ${letter(a.answer_index)}, key ${letter(a.correct_index)}), confidence ${a.confidence ?? "?"} %`;
-	const thoughts = a.thoughts ? ` · thoughts: "${clip(a.thoughts.replace(/\s+/g, " "), 300)}"` : "";
+	const thoughts = a.thoughts ? ` · reasoning: "${clip(a.thoughts.replace(/\s+/g, " "), 300)}"` : "";
 	return `- [${a.id}] ${itemName(a.item_id)} · level ${levelLabel(a.level)} · ${answer}${thoughts} — Q: ${oneLine(a.question, 120)}`;
 }
 
@@ -259,7 +259,7 @@ function buildAskMcq(ctx: ToolContext) {
 		name: "ask_mcq",
 		label: "Ask MCQ",
 		description:
-			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and, in calibration runs, a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. The card has a Thoughtbox where the user may type their reasoning; it is returned as thoughts. Returns the choice (or "vet inte"), the confidence (calibration runs only) and right/wrong. The attempt is stored. The card shows the points. The options are shuffled before they are shown; the result names the options by text and by their shown letter.',
+			'Show a multiple-choice card to the user and wait for the answer. The card has the options, "Vet inte" and, in calibration runs, a confidence slider (0–100 %). The item and level are hidden until answered; then the key and your explanation are shown. The card has a Thoughtbox where the user may type their reasoning; it is returned as reasoning. Returns the choice (or "vet inte"), the confidence (calibration runs only) and right/wrong. The attempt is stored. The card shows the points. The options are shuffled before they are shown; the result names the options by text and by their shown letter.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The calibration, teaching or drill run (from start_calibration / start_teaching / start_drill)" }),
 			item: Type.String({ description: "Item id or name that the question tests" }),
@@ -397,7 +397,7 @@ export async function finishMcq(cardId: string, s: McqState, answer: McqAnswer, 
 	}
 
 	const head = `Attempt [${attemptId}] · ${s.item_name} · level ${levelLabel(level)}${difficulty ? ` · ${DIFFICULTY_SV[difficulty]}` : ""}: `;
-	const th = thoughts ? ` · thoughts: "${clip(thoughts, 4000)}"` : " · no thoughts";
+	const th = thoughts ? ` · reasoning: "${clip(thoughts, 4000)}"` : " · no reasoning";
 	const reminder = s.run_kind === "calibration" ? "" : COMMENT_REMINDER;
 	const key = `key "${clip(shown[shownKey], 120)}", shown as ${letter(shownKey)}`;
 	if (idx === null) return ok(`${head}VET INTE (the user doesn't know; ${key})${th}.${reminder}`);
