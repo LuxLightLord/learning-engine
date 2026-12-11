@@ -2,6 +2,7 @@ import katex from "katex";
 import { useEffect, useRef, useState } from "react";
 import type { ExerciseAnswer, ExerciseAnswerType, ExerciseResultPart } from "../../server/src/protocol.ts";
 import { Markdown } from "./Markdown.tsx";
+import { katexMacros } from "./mathMacros.ts";
 import { MathEditor } from "./MathEditor.tsx";
 import { MathField } from "./MathField.tsx";
 import { fmtPoints, typingInField } from "./McqCard.tsx";
@@ -17,7 +18,7 @@ export type Preview = { text: string; latex: string | null; error?: string };
 export type RequestPreview = (type: ExerciseAnswerType, text: string, vars?: string[]) => Promise<{ latex: string | null; error?: string }>;
 
 function Tex({ latex }: { latex: string }) {
-	const html = katex.renderToString(latex, { throwOnError: false, displayMode: false });
+	const html = katex.renderToString(latex, { throwOnError: false, displayMode: false, macros: katexMacros() });
 	return <span className="tex" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 

@@ -5,6 +5,7 @@
  */
 import "mathlive/fonts.css";
 import { MathfieldElement } from "mathlive";
+import { normalizeMathLive } from "./mathMacros.ts";
 import { type DetailedHTMLProps, type HTMLAttributes, type Ref, useEffect, useImperativeHandle, useRef } from "react";
 
 MathfieldElement.fontsDirectory = null; // fonts come from mathlive/fonts.css
@@ -62,7 +63,7 @@ export function MathField({
 	useEffect(() => {
 		const mf = el.current!;
 		mf.mathVirtualKeyboardPolicy = "manual";
-		const onInput = () => handlers.current.onChange(mf.value);
+		const onInput = () => handlers.current.onChange(normalizeMathLive(mf.value));
 		// Capture on the host runs before MathLive's own handler inside the shadow DOM.
 		const onKey = (ev: KeyboardEvent) => {
 			if (ev.key === "Enter" && !ev.isComposing && !ev.shiftKey) {
@@ -89,10 +90,11 @@ export function MathField({
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
-	// Controlled value: only write when it differs (writing moves the caret).
+	// Controlled value: only write when it differs (writing moves the caret). Compared normalized: onChange sends
+	// `\mathrm{d}` while the field itself keeps MathLive's `\differentialD`.
 	useEffect(() => {
 		const mf = el.current!;
-		if (mf.value !== value) mf.setValue(value, { silenceNotifications: true });
+		if (normalizeMathLive(mf.value) !== value) mf.setValue(value, { silenceNotifications: true });
 	}, [value]);
 
 	return (

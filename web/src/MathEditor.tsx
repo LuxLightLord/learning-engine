@@ -19,6 +19,7 @@ import { Plugin, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { EditorContent, useEditor } from "@tiptap/react";
 import katex from "katex";
+import { katexMacros, normalizeMathLive } from "./mathMacros.ts";
 import { MathfieldElement } from "mathlive";
 import { type CSSProperties, type Ref, useEffect, useImperativeHandle, useRef } from "react";
 import { toggleMathKeyboard } from "./MathField.tsx";
@@ -58,7 +59,7 @@ function insertBox(view: EditorView, byDollar: boolean): boolean {
 }
 
 const renderKatex = (el: HTMLElement, latex: string) => {
-	el.innerHTML = latex.trim() ? katex.renderToString(latex, { throwOnError: false, displayMode: false }) : '<span class="math-node-empty">∑</span>';
+	el.innerHTML = latex.trim() ? katex.renderToString(latex, { throwOnError: false, displayMode: false, macros: katexMacros() }) : '<span class="math-node-empty">∑</span>';
 };
 
 /** NodeView of one inline math box: KaTeX, or a live <math-field> while edited. */
@@ -139,7 +140,7 @@ class MathView {
 	private sync() {
 		const pos = this.getPos();
 		if (!this.mf || pos === undefined) return;
-		const latex = this.mf.value;
+		const latex = normalizeMathLive(this.mf.value);
 		if (latex === this.node.attrs.latex) return;
 		this.view.dispatch(this.view.state.tr.setNodeMarkup(pos, undefined, { latex }));
 	}

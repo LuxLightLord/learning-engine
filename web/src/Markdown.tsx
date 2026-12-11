@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { katexMacros } from "./mathMacros.ts";
 
 /** remark-math only understands $…$ / $$…$$; also accept \(…\) and \[…\]. */
 function normalizeMath(src: string): string {
@@ -15,7 +16,7 @@ function normalizeMath(src: string): string {
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
 	return (
 		<div className="md">
-			<ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>
+			<ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, { macros: katexMacros() }]]}>
 				{normalizeMath(text)}
 			</ReactMarkdown>
 		</div>
