@@ -37,7 +37,7 @@ import { previewAnswer } from "./sympy/checker.ts";
 import { latexToSympy } from "./sympy/latex.ts";
 import type { CardRestore, ToolUi } from "./tools/registry.ts";
 import { AgentLoadError, type AgentDefinition, loadAgent } from "./vault/agents.ts";
-import { getSyncStatus, onSyncStatus, pullNow } from "./vault/sync.ts";
+import { getSyncStatus, onSyncStatus } from "./vault/sync.ts";
 import { jobRunner } from "./jobs/runner.ts";
 import { createPhoneToken, downscaleForModel, revokePhoneTokens } from "./phone.ts";
 import { examLabel, finishFreeRuns, getExam, getGradingRun, getMockRun, mockProblems, mockTimer, updateGradingRun } from "./grading/store.ts";
@@ -686,8 +686,6 @@ class Connection {
 		}
 		this.disposeSession();
 		revokePhoneTokens(this);
-		// A new chat reads the vault as current as possible (always-on Engine, Plans/desktop-app-plan.md step 4).
-		if (!opts.keepChat) await pullNow();
 		const def = loadAgent(agentName);
 		if (!def.chat) throw new AgentLoadError([`Agent/${agentName}.md has chat: false (job role, not a chat role)`]);
 		const session = await this.openSession(def);
@@ -763,7 +761,6 @@ class Connection {
 		this.disposeSession();
 		this.closeFreeRuns();
 		revokePhoneTokens(this);
-		await pullNow();
 		const chat = chats.readChat(chatId);
 		if (!chat) {
 			this.send({ type: "toast", text: "Chatten finns inte längre.", level: "warning" });

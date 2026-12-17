@@ -12,10 +12,11 @@ export interface SyncStatus {
 }
 
 const DEBOUNCE_MS = 60_000;
-/** Always-on Engine (Plans/desktop-app-plan.md step 4): a pull every 5 min, plus one when a chat starts. */
+/**
+ * Always-on Engine (Plans/desktop-app-plan.md step 4): a pull every 5 min. (A pull on chat start was dropped on
+ * 2026-12-17: it made every chat start ~1.4 s slower, and the periodic pull keeps the vault at most 5 min old.)
+ */
 const PULL_INTERVAL_MS = 5 * 60_000;
-/** How long a chat start waits for its pull at most (it continues with the local copy after that). */
-const PULL_WAIT_MS = 2_000;
 
 let status: SyncStatus = { state: "syncing", message: "Pulling vault…" };
 const listeners = new Set<(s: SyncStatus) => void>();
@@ -117,7 +118,7 @@ export function onVaultPulled(listener: () => void): () => void {
 /** The current status is a warning from a failed pull (a successful pull clears it; a push warning stays). */
 let pullWarning = false;
 
-/** The vault is synced (not the sandbox) and the periodic pull runs. */
+/** The periodic pull (not in the sandbox). */
 let pullTimer: NodeJS.Timeout | undefined;
 /** The pull that is queued or running (a second request joins it). */
 let pulling: Promise<void> | undefined;
@@ -148,16 +149,6 @@ function pull(): Promise<void> {
 	return pulling;
 }
 
-/**
- * A chat starts (ws.ts start/resume): pull now, but wait at most ~2 s (the pull continues in the background).
- * No-op in the sandbox (sync off).
- */
-export async function pullNow(): Promise<void> {
-	if (!pullTimer) return;
-	let timer: NodeJS.Timeout | undefined;
-	await Promise.race([pull(), new Promise<void>((resolve) => (timer = setTimeout(resolve, PULL_WAIT_MS)))]);
-	clearTimeout(timer);
-}
 
 /** A watcher event: schedule a commit only when git sees real changes (a pull's own file writes don't count). */
 let checkQueued = false;
