@@ -22,9 +22,24 @@ import { startOptimizer } from "./memorize/optimize.ts";
 import { emitPauseChanged } from "./pause.ts";
 import { PuppetReplyError, reply as puppetReply, waitForRequest } from "./sandbox/puppet.ts";
 
+const startedAt = new Date().toISOString();
+
+/** From this machine only (the server listens on 127.0.0.1; checked anyway). */
+const isLocal = (req: express.Request) => {
+	const ip = req.socket.remoteAddress ?? "";
+	return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+};
+
 const app = express();
 app.get("/api/health", (_req, res) => {
-	res.json({ ok: true, vault: config.vaultPath, sync: getSyncStatus(), sandbox: config.sandbox });
+	res.json({ ok: true, ready: true, pid: process.pid, startedAt, vault: config.vaultPath, sync: getSyncStatus(), sandbox: config.sandbox });
+});
+// A proper shutdown from outside (the tray's Stop/Restart/Quit, Plans/desktop-app-plan.md step 1): same as Ctrl+C.
+app.post("/api/shutdown", (req, res) => {
+	if (!isLocal(req)) return void res.status(403).json({ error: "Shutdown is local only." });
+	if (req.get("X-Engine-Shutdown") !== "1") return void res.status(400).json({ error: "Missing header X-Engine-Shutdown: 1" });
+	res.json({ ok: true });
+	res.on("finish", () => void shutdown("POST /api/shutdown"));
 });
 app.get("/api/agents", (_req, res) => {
 	res.json({ agents: listChatAgents() });
@@ -308,3 +323,5 @@ async function shutdown(signal: string): Promise<void> {
 }
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
+// Windows: the console window was closed (X). Windows ends the process a few seconds later regardless.
+process.on("SIGHUP", () => void shutdown("SIGHUP"));
