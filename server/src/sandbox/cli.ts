@@ -4,6 +4,8 @@
  *   npm run dev:sandbox                      checks Docker + local Supabase, then `npm run dev` with ENGINE_ENV=sandbox
  *   npm run sandbox:snapshot                 READ-ONLY dump of the real DB + fetch of the real vault, then reset
  *   npm run sandbox:reset [-- --exp <name>]  vault clone + local DB back to the snapshot (optionally + exp/<name>)
+ *   npm run sandbox:worktree <name>          Engine worktree E:\Learning\Engine-exp-<name> on a new branch exp/<name> from main
+ *   npm run sandbox:worktree -- --remove <name>   removes that folder (the branch is kept)
  *
  * The real database is only ever read, by `supabase db dump` in snapshot. Everything else targets the local Supabase.
  */
@@ -20,6 +22,7 @@ import {
 	checkLocalSupabase,
 	fail,
 	git,
+	mainCheckout,
 	portInUse,
 	readEnvFile,
 	runLive,
@@ -77,7 +80,7 @@ async function snapshot(): Promise<void> {
 	await requireEngineStopped();
 
 	// 1. READ-ONLY dump of the real DB (pg_dump in Docker via the Supabase CLI).
-	const realEnvFile = path.join(ROOT, ".env");
+	const realEnvFile = path.join(await mainCheckout(), ".env");
 	if (!existsSync(realEnvFile)) fail(`Missing ${realEnvFile} (SUPABASE_DB_URL of the real DB).`);
 	const realDb = readEnvFile(realEnvFile).SUPABASE_DB_URL?.trim();
 	if (!realDb) fail("SUPABASE_DB_URL is missing in .env (needed to read the real DB).");
@@ -196,12 +199,44 @@ alter table public.schema_migrations enable row level security;`);
 	console.log(`  (${counts.length} tables, ${counts.reduce((s, c) => s + c.rows, 0)} rows in total)`);
 }
 
+/** Engine worktree for a code experiment (only one sandbox Engine runs at a time: same ports). */
+async function worktree(args: string[]): Promise<void> {
+	const remove = args[0] === "--remove";
+	const name = remove ? args[1] : args[0];
+	if (!name || !/^[\w.-]+$/.test(name)) fail("Usage: npm run sandbox:worktree <name>  |  npm run sandbox:worktree -- --remove <name>");
+	const main = await mainCheckout();
+	const dir = path.join(path.dirname(main), `Engine-exp-${name}`);
+	if (remove) {
+		if (!existsSync(dir)) fail(`${dir} doesn't exist.`);
+		console.log(`▸ Removing the worktree ${dir}…`);
+		await git(main, "worktree", "remove", dir);
+		console.log(`✓ Removed. The branch exp/${name} is kept (merge it, or delete it with git branch -D exp/${name}).`);
+		return;
+	}
+	if (existsSync(dir)) fail(`${dir} already exists.`);
+	console.log(`▸ git worktree add ${dir} -b exp/${name} main…`);
+	await git(main, "worktree", "add", dir, "-b", `exp/${name}`, "main");
+	const envFrom = path.join(main, ".env.sandbox");
+	if (existsSync(envFrom)) writeFileSync(path.join(dir, ".env.sandbox"), readFileSync(envFrom));
+	else console.log(`⚠ ${envFrom} doesn't exist: create .env.sandbox in the worktree yourself.`);
+	console.log("▸ npm install…");
+	await runLive("npm", ["install"], { cwd: dir });
+	const port = Number(sandboxEnv().PORT ?? "5184");
+	console.log("");
+	console.log(`✓ Worktree ready: ${dir} (branch exp/${name})`);
+	console.log(`  Start it: cd ${dir}; npm run dev:sandbox`);
+	console.log("  Only one sandbox Engine at a time (same ports): stop the one in Engine/ first.");
+	if (await portInUse(port)) console.log(`  ⚠ A sandbox Engine is running now (port ${port}).`);
+	console.log(`  Done: merge exp/${name} into main, then npm run sandbox:worktree -- --remove ${name}`);
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 try {
 	if (cmd === "dev") await dev();
 	else if (cmd === "snapshot") await snapshot();
 	else if (cmd === "reset") await reset(rest);
-	else throw new CliError(`Unknown command "${cmd ?? ""}". Use dev, snapshot or reset.`);
+	else if (cmd === "worktree") await worktree(rest);
+	else throw new CliError(`Unknown command "${cmd ?? ""}". Use dev, snapshot, reset or worktree.`);
 } catch (err) {
 	console.error(`✗ ${(err as Error).message}`);
 	process.exit(1);

@@ -56,6 +56,13 @@ export function runLive(cmd: string, args: string[], opts: { cwd?: string; env?:
 
 export const git = (cwd: string, ...args: string[]) => run("git", args, { cwd });
 
+/** The main Engine checkout (E:\Learning\Engine), also when this runs in a sandbox:worktree folder. */
+export async function mainCheckout(): Promise<string> {
+	const out = await git(ROOT, "worktree", "list", "--porcelain");
+	const main = /^worktree (.+)$/m.exec(out)?.[1]?.trim();
+	return main ? path.resolve(main) : ROOT;
+}
+
 /** Docker Desktop and the local Supabase are running (else a clear error with what to start). */
 export async function checkLocalSupabase(): Promise<void> {
 	try {
