@@ -104,6 +104,8 @@ interface ItemHandlers {
 	onSeed: (seed: SessionSeed) => void;
 	/** Role switch within the chat from the item-done box (Drilla / Nästa item). */
 	onSwitch: (seed: SessionSeed) => void;
+	/** Sandbox: a click / form in an HTML prototype block, sent as a user prompt. */
+	onPrototypeAction: (text: string) => void;
 }
 
 const isTentaReady = (p: Part): boolean =>
@@ -268,7 +270,7 @@ const Item = memo(function Item({ item, h, activeDone, superseded }: { item: Cha
 						p.kind === "text" ? (
 							<Markdown key={i} text={p.text} />
 						) : p.kind === "prototype" ? (
-							<PrototypeView key={i} part={p} />
+							<PrototypeView key={i} part={p} onAction={h.onPrototypeAction} />
 						) : p.kind === "thinking" ? (
 							<details key={i} className="thinking">
 								<summary>Thinking</summary>
@@ -505,6 +507,16 @@ export function App({ page = "main" }: { page?: Page }) {
 		[engineCardSubmit],
 	);
 	const cardFix = useCallback((cardId: string) => startSeededNow({ kind: "card_fix", card_id: cardId }), [startSeededNow]);
+	const { addToast } = e;
+	/** A prototype action is a user prompt; while a turn runs it can't be sent. */
+	const onPrototypeAction = useCallback(
+		(text: string) => {
+			if (running || !connected) return void addToast("Vänta tills agenten är klar innan du klickar i prototypen.", "warning");
+			pinned.current = true;
+			void send(text, []);
+		},
+		[running, connected, addToast, send],
+	);
 	const handlers: ItemHandlers = useMemo(
 		() => ({
 			onMcqAnswer: answerMcq,
@@ -516,8 +528,9 @@ export function App({ page = "main" }: { page?: Page }) {
 			requestPreview,
 			onSeed: startSeeded,
 			onSwitch: switchTo,
+			onPrototypeAction,
 		}),
-		[answerMcq, answerExercise, answerWritten, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo],
+		[answerMcq, answerExercise, answerWritten, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo, onPrototypeAction],
 	);
 	const doneBox = useMemo(() => latestActionBox(items), [items]);
 	const superseded = useMemo(() => supersededGradings(items), [items]);
