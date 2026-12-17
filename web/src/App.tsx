@@ -12,8 +12,9 @@ import type {
 	WrittenAnswer,
 } from "../../server/src/protocol.ts";
 import { ChatsPanel } from "./ChatsPanel.tsx";
-import { DifficultySelect, difficultyFromSv } from "./DrillPicker.tsx";
+import { DIFFICULTY_SV, DifficultySelect, difficultyFromSv } from "./DrillPicker.tsx";
 import { ExerciseCard } from "./ExerciseCard.tsx";
+import { FeedbackBlock } from "./FeedbackBlock.tsx";
 import { GradingResult, GradingSummary } from "./GradingResult.tsx";
 import { IdleContext, MockCard } from "./MockCard.tsx";
 import { QrButton, readImage, type RequestPhoneToken, type SubscribePhone } from "./PhotoDrop.tsx";
@@ -46,8 +47,19 @@ const SHOW_MOCK_TOOL = "show_mock";
 const FINISH_GRADING_TOOL = "finish_grading";
 const NEXT_PROMPT = /^Nästa uppgift · nivå: (.+)$/;
 
-/** teaching: set when the drill was started from the Teacher (the bar gets "Tillbaka till Teachern"). */
-type DrillInfo = { id: string; items: string[]; level: DrillDifficulty; teaching?: { subject: string; topic: string } };
+/**
+ * teaching: set when the drill was started from the Teacher (the bar gets "Tillbaka till Teachern").
+ * levelKey: what the bar's level comes from (the start, a Nästa uppgift, or a feedback box's recommendation); a manual
+ * choice in the bar holds until the key changes. recommended: the latest feedback's level + reason (shown under the bar).
+ */
+type DrillInfo = {
+	id: string;
+	items: string[];
+	level: DrillDifficulty;
+	levelKey: string;
+	recommended?: { level: DrillDifficulty; reason: string };
+	teaching?: { subject: string; topic: string };
+};
 
 /** complete_item details. next_label null = all plan items are done (Till tentan). */
 type ItemDone = {
@@ -63,30 +75,40 @@ type ItemDone = {
 
 /**
  * The chat's drill: the last start_drill call after the last divider (so it disappears when the chat
- * goes back to the Teacher) and the level the agent was last told.
+ * goes back to the Teacher) and the bar's level: the latest feedback box's recommendation after the latest
+ * Nästa uppgift / start, else the level the agent was last told.
  */
 function currentDrill(items: ChatItem[]): DrillInfo | undefined {
 	let drill: DrillInfo | undefined;
-	for (const it of items) {
+	items.forEach((it, i) => {
 		if (it.role === "divider") drill = undefined;
 		else if (it.role === "assistant") {
 			for (const p of it.parts) {
+				if (p.kind === "feedback" && drill && p.next_difficulty) {
+					drill = { ...drill, level: p.next_difficulty, levelKey: p.id, recommended: { level: p.next_difficulty, reason: p.reason ?? "" } };
+				}
 				if (p.kind !== "tool" || p.name !== START_DRILL_TOOL || p.status !== "ok") continue;
 				const d = (p.details ?? {}) as { items?: string[]; difficulty?: DrillDifficulty; subject?: string; topic?: string; teaching_run_id?: string };
 				drill = {
 					id: p.id,
 					items: d.items ?? [],
 					level: d.difficulty ?? "medium",
+					levelKey: p.id,
 					...(d.teaching_run_id && d.subject && d.topic ? { teaching: { subject: d.subject, topic: d.topic } } : {}),
 				};
 			}
 		} else if (it.role === "system" && drill) {
 			const m = NEXT_PROMPT.exec(it.text);
 			const level = m ? difficultyFromSv(m[1]!) : undefined;
-			if (level) drill = { ...drill, level };
+			if (level) drill = { ...drill, level, levelKey: `${drill.id}#${i}`, recommended: undefined };
 		}
-	}
+	});
 	return drill;
+}
+
+/** A feedback box's follow-up question is waiting for the answer (Nästa uppgift skips it). */
+function followUpWaiting(items: ChatItem[]): boolean {
+	return items.some((it) => it.role === "assistant" && it.parts.some((p) => p.kind === "feedback" && p.follow_up?.state === "waiting"));
 }
 
 /** start_teaching details when all items are done and no graded tenta check exists. */
@@ -96,6 +118,8 @@ interface ItemHandlers {
 	onMcqAnswer: (id: string, answer: McqAnswer) => void;
 	onExerciseAnswer: (id: string, answer: ExerciseAnswer) => void;
 	onWrittenAnswer: (id: string, answer: WrittenAnswer) => void;
+	/** A feedback box's follow-up: the answer, or null = Hoppa över. */
+	onFollowUpAnswer: (id: string, text: string | null) => void;
 	onMockSubmit: (runId: string, problems: { number: number; images: ImageAttachment[] }[], text: string) => void;
 	requestPhoneToken: RequestPhoneToken;
 	subscribePhone: SubscribePhone;
@@ -280,6 +304,8 @@ const Item = memo(function Item({ item, h, activeDone, superseded }: { item: Cha
 							<McqCard key={i} part={p} onAnswer={h.onMcqAnswer} />
 						) : p.kind === "exercise" ? (
 							<ExerciseCard key={i} part={p} onAnswer={h.onExerciseAnswer} requestPreview={h.requestPreview} />
+						) : p.kind === "feedback" ? (
+							<FeedbackBlock key={i} part={p} onAnswer={h.onFollowUpAnswer} />
 						) : p.kind === "written" ? (
 							<WrittenCard key={i} part={p} onAnswer={h.onWrittenAnswer} requestToken={h.requestPhoneToken} subscribePhone={h.subscribePhone} />
 						) : (p.name === GRADE_TOOL || p.name === GRADE_CARD_TOOL) && p.status === "ok" && p.details ? (
@@ -348,7 +374,7 @@ export function App({ page = "main" }: { page?: Page }) {
 	const [chatsOpen, setChatsOpen] = useState(false);
 	/** Bumped by the agent picker's "Driller": the graph pane opens the drill panel. */
 	const [drillRequest, setDrillRequest] = useState(0);
-	/** The drill bar's level choice, for the drill (start_drill call id) it was made in. */
+	/** The drill bar's level choice, for the level source (DrillInfo.levelKey) it was made on. */
 	const [barLevel, setBarLevel] = useState<{ id: string; level: DrillDifficulty } | undefined>();
 	/** "Senare" was pressed for the current threshold crossing (client memory; reset when no longer over). */
 	const [pauseDismissed, setPauseDismissed] = useState(false);
@@ -496,7 +522,7 @@ export function App({ page = "main" }: { page?: Page }) {
 		[engineSwitchTo],
 	);
 	// Stable across keystrokes so the memoized Items don't re-render.
-	const { answerMcq, answerExercise, answerWritten, mockSubmit, requestPhoneToken, subscribePhone, requestPreview } = e;
+	const { answerMcq, answerExercise, answerWritten, followUpAnswer, mockSubmit, requestPhoneToken, subscribePhone, requestPreview } = e;
 	/** Memorera "Lämna in för rättning": a fresh Grader chat in this tab. */
 	const engineCardSubmit = e.cardSubmit;
 	const cardSubmit = useCallback(
@@ -522,6 +548,7 @@ export function App({ page = "main" }: { page?: Page }) {
 			onMcqAnswer: answerMcq,
 			onExerciseAnswer: answerExercise,
 			onWrittenAnswer: answerWritten,
+			onFollowUpAnswer: followUpAnswer,
 			onMockSubmit: mockSubmit,
 			requestPhoneToken,
 			subscribePhone,
@@ -530,7 +557,7 @@ export function App({ page = "main" }: { page?: Page }) {
 			onSwitch: switchTo,
 			onPrototypeAction,
 		}),
-		[answerMcq, answerExercise, answerWritten, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo, onPrototypeAction],
+		[answerMcq, answerExercise, answerWritten, followUpAnswer, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo, onPrototypeAction],
 	);
 	const doneBox = useMemo(() => latestActionBox(items), [items]);
 	const superseded = useMemo(() => supersededGradings(items), [items]);
@@ -549,7 +576,9 @@ export function App({ page = "main" }: { page?: Page }) {
 	const pickerOptions = agent && !agents.includes(agent.agent) ? [agent.agent, ...agents] : agents;
 
 	const drill = useMemo(() => (agent?.agent === DRILL_AGENT ? currentDrill(items) : undefined), [agent, items]);
-	const drillLevel = drill ? (barLevel?.id === drill.id ? barLevel.level : drill.level) : undefined;
+	const drillLevel = drill ? (barLevel?.id === drill.levelKey ? barLevel.level : drill.level) : undefined;
+	/** Nästa uppgift also works while a follow-up waits (it skips it); nothing else does. */
+	const waitingFollowUp = useMemo(() => !!drill && followUpWaiting(items), [drill, items]);
 
 	return (
 		<div
@@ -662,8 +691,8 @@ export function App({ page = "main" }: { page?: Page }) {
 					<footer>
 						{drill && drillLevel && (
 							<div className="drill-bar">
-								<DifficultySelect value={drillLevel} onChange={(level) => setBarLevel({ id: drill.id, level })} />
-								<button className="send" disabled={running || !connected} onClick={() => e.drillNext(drillLevel)}>
+								<DifficultySelect value={drillLevel} onChange={(level) => setBarLevel({ id: drill.levelKey, level })} />
+								<button className="send" disabled={(running && !waitingFollowUp) || !connected} onClick={() => e.drillNext(drillLevel)}>
 									Nästa uppgift
 								</button>
 								{drill.teaching && (
@@ -672,6 +701,11 @@ export function App({ page = "main" }: { page?: Page }) {
 									</button>
 								)}
 								<span className="muted small drill-items">{drill.items.join(", ")}</span>
+							</div>
+						)}
+						{drill?.recommended && (
+							<div className="drill-reason">
+								Rekommenderat: {DIFFICULTY_SV[drill.recommended.level]}. {drill.recommended.reason}
 							</div>
 						)}
 						{attachments.length > 0 && (

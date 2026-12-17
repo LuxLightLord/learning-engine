@@ -1,9 +1,12 @@
 import { Type } from "typebox";
 import { truncate } from "../canvas/format.ts";
 
-/** Text tool result, truncated to pi's output limits (with a hint when truncated). */
-export function ok(text: string, details?: unknown) {
-	return { content: [{ type: "text" as const, text: truncate(text) }], details };
+/**
+ * Text tool result, truncated to pi's output limits (with a hint when truncated). terminate: end the turn after this
+ * tool batch (pi only ends it when every result in the batch terminates).
+ */
+export function ok(text: string, details?: unknown, terminate?: boolean) {
+	return { content: [{ type: "text" as const, text: truncate(text) }], details, ...(terminate ? { terminate: true } : {}) };
 }
 
 /** Error shown to the model as a failed tool call. */

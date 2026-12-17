@@ -30,6 +30,7 @@ import type { CardKind } from "./chats/cards.ts";
 import { finishMcq, mcqNotAnswered, type McqState } from "./mastery/tools.ts";
 import { exerciseNotAnswered, type ExerciseState, finishExercise } from "./teaching/tools.ts";
 import { finishWritten, writtenNotAnswered, type WrittenState } from "./grading/tools.ts";
+import { FEEDBACK_TOOL, finishFollowUp, FOLLOW_UP_STOPPED, type FollowUpAnswer, type FollowUpState } from "./teaching/feedback.ts";
 import { getAnyActiveRun } from "./teaching/store.ts";
 import { onGraphChanged } from "./events.ts";
 import { getPauseState, onPauseChanged, setThreshold, takePause } from "./pause.ts";
@@ -158,6 +159,8 @@ const LOGGED: ReadonlySet<ServerMessage["type"]> = new Set<ServerMessage["type"]
 	"mcq_result",
 	"exercise",
 	"exercise_result",
+	"feedback",
+	"feedback_update",
 	"written",
 	"context_reset",
 	"auto_prompt",
@@ -253,6 +256,13 @@ type ToolResultMsg = Extract<AgentMsg, { role: "toolResult" }>;
 
 /** Why a card was not answered when the user pressed Stop (the tools' error text carries it). */
 const STOPPED = "Stopped by the user before the card was answered.";
+const stoppedText = (kind: CardKind) => (kind === "follow_up" ? FOLLOW_UP_STOPPED : STOPPED);
+
+/** Run kinds whose cards must get give_feedback; the guard reminds the model once per card (D7). Phase 1: drill only. */
+const GUARDED_RUN_KINDS = new Set(["drill"]);
+/** The guard's hidden message (D7): agent-facing, never shown in the chat. */
+const guardText = (attemptId: string) =>
+	`[Engine] No give_feedback for attempt [${attemptId}]. The user has seen no feedback on that card: call give_feedback now.`;
 
 /** An open card: live (a tool waits for resolve/reject) or restored after a restart (Plans/card-restore.md §C). */
 type PendingCard =
@@ -267,6 +277,7 @@ function toolResultMessage(id: string, name: string, result: { content: unknown;
 /** The tool's own "not answered" text for a restored card that the user stopped. */
 function notAnsweredText(restore: CardRestore, reason: string): string {
 	if (restore.tool === "ask_mcq") return mcqNotAnswered(reason);
+	if (restore.tool === FEEDBACK_TOOL) return reason;
 	if (restore.tool === "ask_exercise") return exerciseNotAnswered(reason, (restore.state as ExerciseState).exercise_id);
 	return writtenNotAnswered(reason);
 }
@@ -304,24 +315,43 @@ class Connection {
 	private continuing = false;
 	/** The user pressed Stop in this turn: a card rejected by the abort drops its saved state. */
 	private userStop = false;
-	/** The restored turn's open calls in tool-call order, with their results once answered. */
-	private restoredCalls: { id: string; name: string; restore: CardRestore; result?: ToolResultMsg }[] = [];
+	/** The restored turn's open calls in tool-call order, with their results once answered (terminate: the result ends the turn). */
+	private restoredCalls: { id: string; name: string; restore: CardRestore; result?: ToolResultMsg; terminate?: boolean }[] = [];
+	/** The guard's hidden reminder turn is starting or running (D7). */
+	private guarding = false;
+	/** This turn's cards of guarded runs (attempt ids) and the attempts that got give_feedback (D7). */
+	private turnAsked: string[] = [];
+	private readonly turnFed = new Set<string>();
+	/** Attempts the guard already reminded the model about (once per card). */
+	private readonly reminded = new Set<string>();
+	/** Waiting for the running turn to end (its done). */
+	private settledWaiters: (() => void)[] = [];
 
-	/** A turn is running: a pi run, open restored cards or their continuation. */
+	/** A turn is running: a pi run, open restored cards or their continuation, or the guard's reminder. */
 	private isBusy(): boolean {
-		return !!this.session?.isStreaming || this.restoring || this.continuing;
+		return !!this.session?.isStreaming || this.restoring || this.continuing || this.guarding;
 	}
 
-	/** Send a card and wait for its answer; rejects on Stop (signal), socket close or chat replaced. Saves the card for restore. */
-	private ask<A>(kind: CardKind, id: string, msg: ServerMessage, signal: AbortSignal | undefined, restore: CardRestore): Promise<A> {
+	/** Resolves when the running turn has sent its done (at once when idle). */
+	private waitSettled(): Promise<void> {
+		if (!this.isBusy()) return Promise.resolve();
+		return new Promise((resolve) => this.settledWaiters.push(resolve));
+	}
+
+	/**
+	 * Send a card and wait for its answer; rejects on Stop (signal), socket close or chat replaced. Saves the card for
+	 * restore. msg undefined: already shown (a feedback box's follow-up).
+	 */
+	private ask<A>(kind: CardKind, id: string, msg: ServerMessage | undefined, signal: AbortSignal | undefined, restore: CardRestore): Promise<A> {
+		const stopped = stoppedText(kind);
 		return new Promise<A>((resolve, reject) => {
-			if (signal?.aborted) return reject(new Error(STOPPED));
+			if (signal?.aborted) return reject(new Error(stopped));
 			if (this.ws.readyState !== this.ws.OPEN) return reject(new Error("The chat is closed."));
 			const onAbort = () => {
 				this.pending.delete(id);
 				// Only Stop cancels a card for good; a dispose (new chat, switch, socket close) keeps it for restore.
 				if (this.userStop && this.chatId) cards.deleteCard(this.chatId, id);
-				reject(new Error(STOPPED));
+				reject(new Error(stopped));
 			};
 			signal?.addEventListener("abort", onAbort, { once: true });
 			this.pending.set(id, {
@@ -336,7 +366,7 @@ class Connection {
 				},
 			});
 			this.saveCard(kind, id, restore);
-			this.send(msg);
+			if (msg) this.send(msg);
 		});
 	}
 
@@ -375,6 +405,7 @@ class Connection {
 		try {
 			if (restore.tool === "ask_mcq") result = await finishMcq(id, restore.state as McqState, value as McqAnswer, this.ui, opts);
 			else if (restore.tool === "ask_exercise") result = await finishExercise(id, restore.state as ExerciseState, value as ExerciseAnswer, this.ui, opts);
+			else if (restore.tool === FEEDBACK_TOOL) result = await finishFollowUp(id, restore.state as FollowUpState, value as FollowUpAnswer, this.ui);
 			else result = await finishWritten(restore.state as WrittenState, value as WrittenAnswer);
 		} catch (err) {
 			// Same as pi's result for a thrown tool error.
@@ -384,8 +415,77 @@ class Connection {
 		// The chat was closed, or Stop ended the restored turn, while the tool finished.
 		if (this.session !== session || !this.restoring || this.continuing || call.result) return;
 		call.result = toolResultMessage(id, call.name, result, isError);
+		call.terminate = !isError && (result as { terminate?: boolean }).terminate === true;
 		this.sendToolEnd(call.result);
-		if (this.restoredCalls.every((c) => c.result)) await this.continueRestored(session);
+		if (!this.restoredCalls.every((c) => c.result)) return;
+		// Every result ends the turn (pi's rule; e.g. a skipped follow-up): no model call.
+		if (this.restoredCalls.every((c) => c.terminate)) this.endRestored(session);
+		else await this.continueRestored(session);
+	}
+
+	/** All restored results end the turn: write them to the session like a live turn, without a model request. */
+	private endRestored(session: AgentSession): void {
+		const results = this.restoredCalls.map((c) => c.result!);
+		this.restoredCalls = [];
+		for (const r of results) session.sessionManager.appendMessage(r);
+		session.agent.state.messages = [...session.agent.state.messages, ...results];
+		this.restoring = false;
+		this.settle(session, false);
+	}
+
+	/**
+	 * A turn ended (agent_settled, or a restored turn's end): send done, unless the guard (D7) finds a card of a guarded
+	 * run without give_feedback that wasn't reminded yet. Then the done is held back and the model gets the hidden
+	 * reminder in a new turn (whose own settle sends the done).
+	 */
+	private settle(session: AgentSession, aborted: boolean): void {
+		if (this.session !== session) return;
+		this.guarding = false;
+		const attempt = aborted ? undefined : this.unansweredAttempt(session);
+		if (!attempt) {
+			this.send({ type: "done", aborted });
+			return;
+		}
+		this.reminded.add(attempt);
+		this.guarding = true;
+		// After pi has finished emitting agent_settled.
+		setTimeout(() => {
+			if (this.session !== session || !this.guarding) return;
+			if (this.userStop) {
+				this.guarding = false;
+				this.send({ type: "done", aborted: true });
+				return;
+			}
+			session.prompt(guardText(attempt), { expandPromptTemplates: false }).catch((err: unknown) => {
+				if (this.session !== session) return;
+				this.guarding = false;
+				this.send({ type: "error", message: (err as Error).message ?? String(err) });
+				this.send({ type: "done", aborted: false });
+			});
+		}, 0);
+	}
+
+	/** The guard: the first card of this turn (guarded run) without give_feedback and not reminded yet, after a turn that ended normally. */
+	private unansweredAttempt(session: AgentSession): string | undefined {
+		const last = [...session.messages].reverse().find((m) => m.role === "assistant");
+		if (last?.role === "assistant" && (last.stopReason === "error" || last.stopReason === "aborted")) return undefined;
+		return this.turnAsked.find((a) => !this.turnFed.has(a) && !this.reminded.has(a));
+	}
+
+	/** The guard's bookkeeping from a tool_end (live or restored). */
+	private track(msg: Extract<ServerMessage, { type: "tool_end" }>): void {
+		if (msg.isError) return;
+		const d = (msg.details ?? {}) as { attempt_id?: unknown; run_kind?: unknown };
+		if (typeof d.attempt_id !== "string" || d.attempt_id === "?") return;
+		if ((msg.name === "ask_mcq" || msg.name === "ask_exercise") && typeof d.run_kind === "string" && GUARDED_RUN_KINDS.has(d.run_kind)) {
+			if (!this.turnAsked.includes(d.attempt_id)) this.turnAsked.push(d.attempt_id);
+		} else if (msg.name === FEEDBACK_TOOL) this.turnFed.add(d.attempt_id);
+	}
+
+	/** A new turn: the guard starts counting again. */
+	private resetTurn(): void {
+		this.turnAsked = [];
+		this.turnFed.clear();
 	}
 
 	/** tool_end for a result added outside a pi run (as translate() builds it from tool_execution_end). */
@@ -416,7 +516,7 @@ class Connection {
 		const last = [...session.messages].reverse().find((m) => m.role === "assistant");
 		this.restoring = false;
 		this.continuing = false;
-		this.send({ type: "done", aborted: last?.role === "assistant" && last.stopReason === "aborted" });
+		this.settle(session, last?.role === "assistant" && last.stopReason === "aborted");
 	}
 
 	/**
@@ -432,7 +532,10 @@ class Connection {
 			if (this.chatId) cards.deleteCard(this.chatId, c.id);
 			this.pending.delete(c.id);
 			if (c.result) continue;
-			c.result = toolResultMessage(c.id, c.name, { content: [{ type: "text", text: notAnsweredText(c.restore, STOPPED) }], details: {} }, true);
+			const feedback = c.restore.tool === FEEDBACK_TOOL;
+			if (feedback) this.send({ type: "feedback_update", id: c.id, follow_up: { question: (c.restore.state as FollowUpState).question, state: "aborted" } });
+			const stopped = feedback ? FOLLOW_UP_STOPPED : STOPPED;
+			c.result = toolResultMessage(c.id, c.name, { content: [{ type: "text", text: notAnsweredText(c.restore, stopped) }], details: {} }, true);
 			this.sendToolEnd(c.result);
 		}
 		const results = calls.map((c) => c.result!);
@@ -442,12 +545,27 @@ class Connection {
 		this.send({ type: "done", aborted: true });
 	}
 
-	/** Interactive UI for this connection's chat sessions (ask_mcq, ask_exercise, ask_written). */
+	/** Interactive UI for this connection's chat sessions (ask_mcq, ask_exercise, ask_written, give_feedback). */
 	private readonly ui: ToolUi = {
 		askMcq: (card: McqCard, signal, restore) => this.ask<McqAnswer>("mcq", card.id, { type: "mcq", ...card }, signal, restore),
-		showResult: (id, result) => this.send({ type: "mcq_result", id, ...result }),
+		showResult: (id, result, attemptId) => this.send({ type: "mcq_result", id, ...(attemptId ? { attempt_id: attemptId } : {}), ...result }),
 		askExercise: (card: ExerciseCard, signal, restore) => this.ask<ExerciseAnswer>("exercise", card.id, { type: "exercise", ...card }, signal, restore),
-		showExerciseResult: (id, result) => this.send({ type: "exercise_result", id, ...result }),
+		showExerciseResult: (id, result, attemptId) => this.send({ type: "exercise_result", id, ...(attemptId ? { attempt_id: attemptId } : {}), ...result }),
+		showFeedback: (box) => this.send({ type: "feedback", ...box }),
+		updateFeedback: (id, followUp) => this.send({ type: "feedback_update", id, follow_up: followUp }),
+		askFollowUp: (id, signal, restore) =>
+			this.ask<FollowUpAnswer>("follow_up", id, undefined, signal, restore).catch((err: unknown) => {
+				// Stop closes the box as Avbruten (D6); a closed chat keeps it restorable.
+				if (this.userStop) this.send({ type: "feedback_update", id, follow_up: { question: (restore.state as FollowUpState).question, state: "aborted" } });
+				throw err;
+			}),
+		cardIdForAttempt: (attemptId) => {
+			const chat = this.chatId ? chats.readChat(this.chatId) : undefined;
+			for (const ev of [...(chat?.events ?? [])].reverse()) {
+				if (ev.kind === "server" && (ev.msg.type === "exercise_result" || ev.msg.type === "mcq_result") && ev.msg.attempt_id === attemptId) return ev.msg.id;
+			}
+			return undefined;
+		},
 		askWritten: (card: WrittenCard, signal, restore) => this.ask<WrittenAnswer>("written", card.id, { type: "written", ...card }, signal, restore),
 		trackFreeRun: (id) => this.freeRuns.push(id),
 	};
@@ -480,10 +598,16 @@ class Connection {
 	}
 
 	private send(msg: ServerMessage): void {
+		if (msg.type === "tool_end") this.track(msg);
 		if (this.chatId && (LOGGED.has(msg.type) || (msg.type === "started" && msg.auto_prompt))) {
 			chats.appendEvent(this.chatId, { kind: "server", msg });
 		}
 		if (this.ws.readyState === this.ws.OPEN) this.ws.send(JSON.stringify(msg));
+		if (msg.type === "done") {
+			const waiters = this.settledWaiters;
+			this.settledWaiters = [];
+			for (const w of waiters) w();
+		}
 	}
 
 	/** Log a client-side event (user prompt, card answer) to the saved chat. */
@@ -566,6 +690,7 @@ class Connection {
 		this.rejectPending("The chat was closed before the card was answered.");
 		this.restoring = false;
 		this.continuing = false;
+		this.guarding = false;
 		this.restoredCalls = [];
 	}
 
@@ -591,7 +716,7 @@ class Connection {
 					await this.switchTo(msg.seed);
 					break;
 				case "drill_next":
-					this.drillNext(msg.difficulty);
+					await this.drillNext(msg.difficulty);
 					break;
 				case "resume":
 					this.modelChoice = validModel(msg.model);
@@ -638,6 +763,13 @@ class Connection {
 						this.answer("exercise", msg.id, a);
 					}
 					break;
+				case "follow_up_answer": {
+					if (msg.text !== null && (typeof msg.text !== "string" || !msg.text.trim())) throw new Error("Skriv ett svar eller tryck Hoppa över.");
+					const text = msg.text === null ? null : msg.text.trim();
+					if (this.pending.get(msg.id)?.kind === "follow_up") this.log({ kind: "follow_up_answer", id: msg.id, text });
+					this.answer("follow_up", msg.id, (text === null ? { skipped: "hoppa" } : { text }) satisfies FollowUpAnswer);
+					break;
+				}
 				case "pause_set_threshold": {
 					const n = msg.threshold;
 					if (!Number.isInteger(n) || n < 1) {
@@ -733,6 +865,8 @@ class Connection {
 			});
 		}
 		this.unsubscribe = session.subscribe((event) => {
+			// The turn's done goes through the guard (D7).
+			if (event.type === "agent_settled") return this.settle(session, event.aborted);
 			const out = translate(event);
 			if (out) this.send(out);
 			// Sandbox: a puppet reply's prototype blocks follow its text (Plans/sandbox-plan.md step 4).
@@ -801,6 +935,7 @@ class Connection {
 			return;
 		}
 		this.send({ type: "history", events: chat.events, interrupted: true, restored: restored.map((c) => c.id) });
+		this.resetTurn();
 		this.restoredCalls = restored.map((c) => ({ id: c.id, name: c.tool, restore: { tool: c.tool, state: c.state, askedAt: new Date(c.asked_at) } }));
 		for (const c of this.restoredCalls) this.pending.set(c.id, { kind: restored.find((x) => x.id === c.id)!.kind, restored: c.restore });
 		this.restoring = true;
@@ -840,11 +975,20 @@ class Connection {
 		await this.run(text, images);
 	}
 
-	/** Driller chats: "Nästa uppgift" (also skips an open follow-up question). The server composes the prompt. */
-	private drillNext(difficulty: DrillDifficulty): void {
+	/**
+	 * Driller chats: "Nästa uppgift". The server composes the prompt. A waiting follow-up question is skipped first
+	 * (answered with skipped: next); the prompt is sent once that turn has settled.
+	 */
+	private async drillNext(difficulty: DrillDifficulty): Promise<void> {
 		if (!this.session || this.agentName !== SEED_AGENT.drill) throw new Error("Nästa uppgift only works in a Driller chat.");
-		if (this.isBusy()) throw new Error("The agent is still answering. Stop it or wait.");
 		if (!validDifficulty(difficulty)) throw new Error(`Unknown difficulty "${String(difficulty)}".`);
+		const followUp = [...this.pending.entries()].find(([, p]) => p.kind === "follow_up");
+		if (followUp) {
+			const settled = this.waitSettled();
+			this.answer("follow_up", followUp[0], { skipped: "next" } satisfies FollowUpAnswer);
+			await settled;
+		}
+		if (this.isBusy()) throw new Error("The agent is still answering. Stop it or wait.");
 		const text = `Nästa uppgift · nivå: ${DIFFICULTY_SV[difficulty]}`;
 		this.ensureChat(text);
 		this.send({ type: "auto_prompt", text });
@@ -970,6 +1114,7 @@ class Connection {
 		const session = this.session;
 		if (!session) throw new Error("No active chat. Start one first.");
 		this.userStop = false;
+		this.resetTurn();
 		await session.prompt(text, {
 			images: images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType })),
 			expandPromptTemplates: false,

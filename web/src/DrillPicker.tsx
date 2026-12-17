@@ -6,7 +6,6 @@ import { LEVEL_NAMES } from "./CourseGraph.tsx";
 
 export const DIFFICULTIES: DrillDifficulty[] = ["easy", "medium", "hard", "exam"];
 export const DIFFICULTY_SV: Record<DrillDifficulty, string> = { easy: "Lätt", medium: "Medium", hard: "Svår", exam: "Tenta" };
-const DIFFICULTY_KEY = "engine.drillDifficulty";
 
 /** The level chip on drill cards (Plans/drill-difficulty-chip.md). */
 export function DifficultyChip({ difficulty }: { difficulty: DrillDifficulty }) {
@@ -17,30 +16,15 @@ export function DifficultyChip({ difficulty }: { difficulty: DrillDifficulty }) 
 	);
 }
 
-/** The last used drill level (Medium the first time). */
-export function storedDifficulty(): DrillDifficulty {
-	try {
-		const v = localStorage.getItem(DIFFICULTY_KEY);
-		return v && (DIFFICULTIES as string[]).includes(v) ? (v as DrillDifficulty) : "medium";
-	} catch {
-		return "medium";
-	}
-}
-
-export function storeDifficulty(d: DrillDifficulty): void {
-	try {
-		localStorage.setItem(DIFFICULTY_KEY, d);
-	} catch {
-		// ignore
-	}
-}
+/** A new drill from the graph always starts at Medium (Plans/conversation-flow.md Q4c: no saved default level). */
+export const START_DIFFICULTY: DrillDifficulty = "medium";
 
 /** Swedish level name → key ("Nästa uppgift · nivå: Svår"). */
 export function difficultyFromSv(sv: string): DrillDifficulty | undefined {
 	return DIFFICULTIES.find((d) => DIFFICULTY_SV[d].toLowerCase() === sv.trim().toLowerCase());
 }
 
-/** Segmented selector Lätt / Medium / Svår / Tenta; a choice is remembered as the last used level. */
+/** Segmented selector Lätt / Medium / Svår / Tenta. */
 export function DifficultySelect({ value, onChange, disabled }: { value: DrillDifficulty; onChange: (d: DrillDifficulty) => void; disabled?: boolean }) {
 	return (
 		<div className="segmented" role="radiogroup" aria-label="Nivå">
@@ -51,10 +35,7 @@ export function DifficultySelect({ value, onChange, disabled }: { value: DrillDi
 					aria-checked={value === d}
 					className={value === d ? "on" : ""}
 					disabled={disabled}
-					onClick={() => {
-						storeDifficulty(d);
-						onChange(d);
-					}}
+					onClick={() => onChange(d)}
 				>
 					{DIFFICULTY_SV[d]}
 				</button>
@@ -87,7 +68,7 @@ interface PanelProps {
 /** Drill panel (graph pane header "Drilla"): all the course's items by topic, start layer first. */
 export function DrillPanel({ subject, nodes, busy, onStart, onClose }: PanelProps) {
 	const [checked, setChecked] = useState<Set<string>>(() => new Set());
-	const [difficulty, setDifficulty] = useState<DrillDifficulty>(storedDifficulty);
+	const [difficulty, setDifficulty] = useState<DrillDifficulty>(START_DIFFICULTY);
 	const ordered = [...nodes.filter((n) => n.layer === "start"), ...nodes.filter((n) => n.layer !== "start")];
 	const toggle = (ids: string[], on: boolean) =>
 		setChecked((cur) => {

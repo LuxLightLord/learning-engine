@@ -372,14 +372,21 @@ export function attemptRunColumns(r: AnyRun): { run_id: string | null; teaching_
 
 // ---------- exercises ----------
 
-export async function getExerciseAttempt(id: string): Promise<ExerciseAttempt & { exercises: Exercise }> {
-	if (!isUuid(id)) throw new ToolError(`Invalid attempt id "${id}".`);
+/** An exercise attempt by id (with its exercise), or undefined. */
+export async function findExerciseAttempt(id: string): Promise<(ExerciseAttempt & { exercises: Exercise }) | undefined> {
+	if (!isUuid(id)) return undefined;
 	const rows = await q<(ExerciseAttempt & { exercises: Exercise })[]>(
 		supabase.from("exercise_attempts").select("*, exercises(*)").eq("id", id.trim()) as any,
 		"exercise_attempts",
 	);
-	if (!rows[0]) throw new ToolError(`Unknown exercise attempt ${id}.`);
 	return rows[0];
+}
+
+export async function getExerciseAttempt(id: string): Promise<ExerciseAttempt & { exercises: Exercise }> {
+	if (!isUuid(id)) throw new ToolError(`Invalid attempt id "${id}".`);
+	const a = await findExerciseAttempt(id);
+	if (!a) throw new ToolError(`Unknown exercise attempt ${id}.`);
+	return a;
 }
 
 /** Exercise attempts of a run (with their exercise). */

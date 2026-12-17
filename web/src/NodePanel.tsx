@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CourseGraphNode, DrillDifficulty } from "../../server/src/protocol.ts";
 import { fmtPoints, fmtWeeks, MasteryBar, STATUS_SV } from "./CourseGraph.tsx";
-import { DifficultySelect, LevelDots, storedDifficulty } from "./DrillPicker.tsx";
+import { DifficultySelect, LevelDots, START_DIFFICULTY } from "./DrillPicker.tsx";
 import { Markdown } from "./Markdown.tsx";
 
 /** Kinds of a calibrate/teach start. */
@@ -32,7 +32,7 @@ interface Props {
 export function NodePanel({ node: n, subject, vault, busy, onStart, onDrill, onUndone, onClose }: Props) {
 	// No item is checked when the panel opens or the node changes.
 	const [checked, setChecked] = useState<Set<string>>(() => new Set());
-	const [difficulty, setDifficulty] = useState<DrillDifficulty>(storedDifficulty);
+	const [difficulty, setDifficulty] = useState<DrillDifficulty>(START_DIFFICULTY);
 	useEffect(() => setChecked(new Set()), [n.id]);
 	const toggle = (id: string, on: boolean) =>
 		setChecked((cur) => {

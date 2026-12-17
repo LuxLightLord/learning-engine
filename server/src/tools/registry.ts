@@ -11,13 +11,25 @@ import { DRILL_TOOLS } from "../teaching/drill.ts";
 import { REVIEW_TOOL_FACTORIES, REVIEW_TOOLS } from "../graph/review.ts";
 import { GRADING_TOOL_FACTORIES, GRADING_TOOLS } from "../grading/tools.ts";
 import { MEMORIZE_TOOL_FACTORIES, MEMORIZE_TOOLS } from "../memorize/tools.ts";
-import type { ExerciseAnswer, ExerciseCard, ExerciseResult, McqAnswer, McqCard, McqResult, WrittenAnswer, WrittenCard } from "../protocol.ts";
+import { FEEDBACK_TOOL_FACTORIES, type FollowUpAnswer } from "../teaching/feedback.ts";
+import type {
+	ExerciseAnswer,
+	ExerciseCard,
+	ExerciseResult,
+	FeedbackBox,
+	FollowUpView,
+	McqAnswer,
+	McqCard,
+	McqResult,
+	WrittenAnswer,
+	WrittenCard,
+} from "../protocol.ts";
 import type { CardTool } from "../chats/cards.ts";
 
 /** What a card needs to be finished after a restart (Plans/card-restore.md §B): saved with the card. */
 export interface CardRestore {
 	tool: CardTool;
-	/** The tool's finish state (finishMcq / finishExercise / finishWritten). */
+	/** The tool's finish state (finishMcq / finishExercise / finishWritten / finishFollowUp). */
 	state: unknown;
 	askedAt: Date;
 }
@@ -33,12 +45,20 @@ export interface FinishOpts {
 export interface ToolUi {
 	/** Show a card and wait for the answer. Rejects on abort (signal), socket close or chat replaced. */
 	askMcq(card: McqCard, signal: AbortSignal | undefined, restore: CardRestore): Promise<McqAnswer>;
-	/** Show the result on an answered card. */
-	showResult(id: string, result: McqResult): void;
+	/** Show the result on an answered card (again after a re-judge). attemptId: the stored attempt. */
+	showResult(id: string, result: McqResult, attemptId?: string): void;
 	/** Show an exercise card and wait for the answer (same rejection rules as askMcq). */
 	askExercise(card: ExerciseCard, signal: AbortSignal | undefined, restore: CardRestore): Promise<ExerciseAnswer>;
-	/** Show (or update, after judge_exercise) the result on an exercise card. */
-	showExerciseResult(id: string, result: ExerciseResult): void;
+	/** Show (or update, after judge_exercise / give_feedback) the result on an exercise card. attemptId: the stored attempt. */
+	showExerciseResult(id: string, result: ExerciseResult, attemptId?: string): void;
+	/** Show give_feedback's box under the card. */
+	showFeedback(box: FeedbackBox): void;
+	/** Update the box's follow-up (answered / skipped / stopped). */
+	updateFeedback(id: string, followUp: FollowUpView): void;
+	/** Wait for the answer to the box's follow-up (the box is already shown). Same rejection rules as askMcq. */
+	askFollowUp(id: string, signal: AbortSignal | undefined, restore: CardRestore): Promise<FollowUpAnswer>;
+	/** The card id (tool call id) that shows this attempt in the open chat, if any. */
+	cardIdForAttempt(attemptId: string): string | undefined;
 	/** Show the Grader's tenta card and wait for the photos (same rejection rules as askMcq). */
 	askWritten(card: WrittenCard, signal: AbortSignal | undefined, restore: CardRestore): Promise<WrittenAnswer>;
 	/** A free grading run was opened in this chat (closed when a new chat starts). */
@@ -90,6 +110,7 @@ for (const [name, build] of [
 	...JOB_TOOL_FACTORIES,
 	...MASTERY_TOOL_FACTORIES,
 	...TEACHING_TOOL_FACTORIES,
+	...FEEDBACK_TOOL_FACTORIES,
 	...REVIEW_TOOL_FACTORIES,
 	...GRADING_TOOL_FACTORIES,
 	...MEMORIZE_TOOL_FACTORIES,

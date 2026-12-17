@@ -297,7 +297,7 @@ export const finishTeaching = defineTool({
 // ---------- exercises ----------
 
 /** What a card result is built from besides the attempt's parts: per-part labels and keys, solution, item name. */
-type ResultBase = { keys: { label: string | null; display: string }[]; solution: string; item: string };
+export type ResultBase = { keys: { label: string | null; display: string }[]; solution: string; item: string };
 
 /** Open exercise cards waiting for judge_exercise: attempt id → card. */
 const awaitingJudgement = new Map<string, { cardId: string; ui: ToolUi; base: ResultBase }>();
@@ -307,7 +307,7 @@ const partStatus = (p: AttemptPart): PartStatus =>
 	p.answer === null ? "dontknow" : p.checked_by === null ? "pending" : p.correct ? "correct" : "incorrect";
 
 /** The attempt's summary columns and the card's overall status, from its parts (plan §3). */
-function summarize(parts: AttemptPart[]) {
+export function summarize(parts: AttemptPart[]) {
 	const multi = parts.length > 1;
 	const undecided = parts.some((p) => p.answer !== null && p.checked_by === null);
 	const right = parts.filter((p) => p.answer !== null && p.correct === true).length;
@@ -325,7 +325,7 @@ function summarize(parts: AttemptPart[]) {
 }
 
 /** Card result from the parts; parts null = whole-card "Vet inte". */
-function cardResult(base: ResultBase, parts: AttemptPart[] | null): ExerciseResult {
+export function cardResult(base: ResultBase, parts: AttemptPart[] | null): ExerciseResult {
 	const rows: ExerciseResultPart[] = base.keys.map((k, i) => {
 		const p = parts?.[i] ?? { answer: null, correct: null, checked_by: null, note: null };
 		const status = partStatus(p);
@@ -334,7 +334,7 @@ function cardResult(base: ResultBase, parts: AttemptPart[] | null): ExerciseResu
 	return { status: parts ? summarize(parts).status : "dontknow", parts: rows, solution: base.solution, item: base.item };
 }
 
-const overallText = (parts: AttemptPart[]): string => {
+export const overallText = (parts: AttemptPart[]): string => {
 	const s = summarize(parts);
 	const frac = `${s.right}/${parts.length}`;
 	if (s.status === "correct") return "RIGHT";
@@ -606,12 +606,18 @@ export async function finishExercise(cardId: string, s: ExerciseState, answer: E
 		attemptId = row.id;
 		emitPauseChanged();
 	} finally {
-		ui.showExerciseResult(cardId, cardResult(base, parts));
+		ui.showExerciseResult(cardId, cardResult(base, parts), attemptId === "?" ? undefined : attemptId);
 	}
 
+	// Drill runs use give_feedback (Plans/conversation-flow-plan.md 1.3); teaching runs keep judge_exercise + the reminder until phase 2.
+	const runKind = "drill_run_id" in runCols ? ("drill" as const) : ("teaching" as const);
+	const details = { attempt_id: attemptId, run_kind: runKind };
+	const feedbackCall = (judge: boolean) =>
+		` Now call give_feedback("${attemptId}")${judge ? " (judge the needs_judgement parts in its judgements)" : ""}.`;
+	const reminder = runKind === "drill" ? feedbackCall(false) : COMMENT_REMINDER;
 	const head = `Attempt [${attemptId}] · exercise [${s.exercise_id}] · ${s.item_name}${difficulty ? ` · ${DIFFICULTY_SV[difficulty]}` : ""}: `;
 	const thoughtsText = thoughts ? `reasoning: "${clip(thoughts, 4000)}"` : "no reasoning";
-	if (parts === null) return ok(`${head}VET INTE (the user doesn't know) · ${thoughtsText}.${COMMENT_REMINDER}`);
+	if (parts === null) return ok(`${head}VET INTE (the user doesn't know) · ${thoughtsText}.${reminder}`, details);
 	const keyText = (i: number) => {
 		const spec = keys[i]!.spec;
 		return spec.type === "text" ? spec.key : keys[i]!.display;
@@ -622,10 +628,17 @@ export async function finishExercise(cardId: string, s: ExerciseState, answer: E
 	if (!multi) {
 		const x = parts[0]!;
 		const given = `answered "${x.answer ?? ""}"`;
-		if (x.checked_by !== null) return ok(`${head}${given} · ${x.correct ? "RIGHT" : "WRONG"} (SymPy: ${x.note}) · ${thoughtsText}.${COMMENT_REMINDER}`);
+		if (x.checked_by !== null) return ok(`${head}${given} · ${x.correct ? "RIGHT" : "WRONG"} (SymPy: ${x.note}) · ${thoughtsText}.${reminder}`, details);
+		if (runKind === "drill") {
+			return ok(
+				`${head}${given} · NEEDS_JUDGEMENT (${x.note}; key: ${keyText(0)}) · ${thoughtsText}.${feedbackCall(true)} The card shows "Rättas…" until then.`,
+				details,
+			);
+		}
 		awaitingJudgement.set(attemptId, { cardId, ui, base });
 		return ok(
 			`${head}${given} · NEEDS_JUDGEMENT (${x.note}) · ${thoughtsText}. Judge part 1 strictly against its key (${keyText(0)}) and ${judgeCall}; the card shows "Rättas…" until then.`,
+			details,
 		);
 	}
 
@@ -637,13 +650,15 @@ export async function finishExercise(cardId: string, s: ExerciseState, answer: E
 		return `${name}${given} · NEEDS_JUDGEMENT (${x.note}; key: ${keyText(i)})`;
 	});
 	const out = [`${head}${overallText(parts)}`, ...lines, `· ${thoughtsText}`];
-	if (pending.length) {
+	if (pending.length && runKind === "drill") {
+		out.push(`${feedbackCall(true).trim()} The card shows "Rättas…" on ${pending.length > 1 ? "those parts" : "that part"} until then.`);
+	} else if (pending.length) {
 		awaitingJudgement.set(attemptId, { cardId, ui, base });
 		out.push(
 			`Judge part${pending.length > 1 ? "s" : ""} ${pending.join(", ")} strictly against ${pending.length > 1 ? "their keys" : "its key"} and ${judgeCall}; the card shows "Rättas…" on ${pending.length > 1 ? "those parts" : "that part"} until then.`,
 		);
-	} else out.push(COMMENT_REMINDER.trim());
-	return ok(out.join("\n"));
+	} else out.push(reminder.trim());
+	return ok(out.join("\n"), details);
 }
 
 export const judgeExercise = defineTool({

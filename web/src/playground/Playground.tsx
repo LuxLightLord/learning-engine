@@ -4,6 +4,7 @@
  */
 import { useEffect } from "react";
 import { ExerciseCard } from "../ExerciseCard.tsx";
+import { FeedbackBlock } from "../FeedbackBlock.tsx";
 import { GradingResult } from "../GradingResult.tsx";
 import { McqCard } from "../McqCard.tsx";
 import { MemorizeCard } from "../MemorizeCard.tsx";
@@ -11,7 +12,7 @@ import { PrototypeBoundary } from "../PrototypeView.tsx";
 import { useSandbox } from "../sandbox.tsx";
 import { WrittenCard } from "../WrittenCard.tsx";
 import { MockCard } from "../MockCard.tsx";
-import { exerciseStates, gradingStates, installMockStub, memorizeStates, mcqStates, mockStates, writtenStates } from "./fixtures.ts";
+import { exerciseStates, feedbackStates, gradingStates, installMockStub, memorizeStates, mcqStates, mockStates, writtenStates } from "./fixtures.ts";
 import { registry } from "./registry.ts";
 
 const noop = () => undefined;
@@ -61,6 +62,15 @@ export function Playground() {
 				{exerciseStates.map((s) => (
 					<State key={s.part.id} label={s.label}>
 						<ExerciseCard part={s.part} onAnswer={noop} requestPreview={fakePreview} />
+					</State>
+				))}
+			</Section>
+			<Section title="FeedbackBlock">
+				{feedbackStates.map((s) => (
+					<State key={s.parts[0]!.id} label={s.label}>
+						{s.parts.map((p) => (
+							<FeedbackBlock key={p.id} part={p} onAnswer={noop} onContinue={noop} continueActive />
+						))}
 					</State>
 				))}
 			</Section>

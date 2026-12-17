@@ -76,6 +76,8 @@ export type ClientMessage =
 	| ({ type: "mcq_answer"; id: string } & McqAnswer)
 	/** Answer to an open exercise card. answers null = "Vet inte" (whole card); a null element = an empty part. */
 	| ({ type: "exercise_answer"; id: string } & ExerciseAnswer)
+	/** Answer to a waiting follow-up question in a feedback box (id = the give_feedback call); text null = Hoppa över. */
+	| { type: "follow_up_answer"; id: string; text: string | null }
 	/** Live preview of an exercise answer: text = the field's LaTeX, converted to SymPy syntax and rendered by SymPy ("Tolkat som:"). */
 	| { type: "preview_request"; id: string; answer_type: ExerciseAnswerType; text: string; vars?: string[] }
 	/** Pause reminder: threshold in points per hour (integer ≥ 1). */
@@ -151,6 +153,31 @@ export interface ExerciseResult {
 	solution: string;
 	/** Item name. */
 	item: string;
+}
+
+// ---------- feedback box (give_feedback, Plans/conversation-flow-plan.md) ----------
+
+/** The follow-up question of a feedback box. waiting: the answer field is open. */
+export interface FollowUpView {
+	question: string;
+	state: "waiting" | "answered" | "skipped" | "next" | "aborted";
+	/** answered: the user's answer (Markdown + LaTeX). */
+	answer?: string;
+}
+
+export interface FeedbackBox {
+	id: string;
+	attempt_id: string;
+	/** Swedish Markdown + LaTeX. */
+	comment: string;
+	/** Judgement changes (shown as ↻ lines), or null. */
+	rejudge: string[] | null;
+	follow_up: FollowUpView | null;
+	/** Drill attempts: the recommended next level (preselected in the drill bar) and why. */
+	next_difficulty?: DrillDifficulty;
+	reason?: string;
+	/** Teaching attempts: the box ends with Fortsätt. */
+	continue_button: boolean;
 }
 
 // ---------- Grader (Plans/grader.md) ----------
@@ -440,7 +467,9 @@ export type ChatEvent =
 	| { kind: "user"; text: string; images: ImageAttachment[]; files: string[] }
 	| { kind: "mcq_answer"; id: string; answer: McqAnswer }
 	| { kind: "exercise_answer"; id: string; answer: ExerciseAnswer }
-	| { kind: "written_answer"; id: string; answer: WrittenAnswer };
+	| { kind: "written_answer"; id: string; answer: WrittenAnswer }
+	/** text null = Hoppa över. */
+	| { kind: "follow_up_answer"; id: string; text: string | null };
 
 /** GET /api/chats entry. */
 export interface ChatSummary {
@@ -488,10 +517,15 @@ export type ServerMessage =
 	| { type: "report"; subject: string; text: string }
 	/** Quizzer card: the server waits for mcq_answer. */
 	| ({ type: "mcq" } & McqCard)
-	| ({ type: "mcq_result"; id: string } & McqResult)
+	/** attempt_id: the stored attempt (re-judging by give_feedback sends a fresh result for the same card). */
+	| ({ type: "mcq_result"; id: string; attempt_id?: string } & McqResult)
 	/** Teacher exercise card: the server waits for exercise_answer. */
 	| ({ type: "exercise" } & ExerciseCard)
-	| ({ type: "exercise_result"; id: string } & ExerciseResult)
+	| ({ type: "exercise_result"; id: string; attempt_id?: string } & ExerciseResult)
+	/** give_feedback: the feedback box under a card (id = the tool call id; Plans/conversation-flow-plan.md). */
+	| ({ type: "feedback" } & FeedbackBox)
+	/** The feedback box's follow-up question was answered / skipped / stopped. */
+	| { type: "feedback_update"; id: string; follow_up: FollowUpView }
 	/** Tenta card (Grader): the server waits for written_answer. */
 	| ({ type: "written" } & WrittenCard)
 	/** QR for the phone upload page; url/qr_svg null with error when there is no LAN address. */

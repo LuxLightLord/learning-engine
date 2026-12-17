@@ -4,7 +4,7 @@
  */
 import type { GradingResultData, MemorizeCardView, MockCardData, MockState, WrittenProblem } from "../../../server/src/protocol.ts";
 import type { Grading } from "../MemorizeCard.tsx";
-import type { ExercisePart, McqPart, WrittenPart } from "../useEngine.ts";
+import type { ExercisePart, FeedbackPart, McqPart, WrittenPart } from "../useEngine.ts";
 
 // ---------- MCQ ----------
 
@@ -281,3 +281,70 @@ export function installMockStub(): void {
 		return real(input, init);
 	};
 }
+
+// ---------- feedback box (give_feedback; from the prototype's states, branch exp/feedback-proto) ----------
+
+const fbBase = { kind: "feedback" as const, attempt_id: "pg-attempt", rejudge: null, follow_up: null, continue_button: false };
+const followQ = "I b) fick du $y = e^{x}$. Vad blir $y'$ för din lösning, och stämmer det med $y' = 2y$?";
+const same = { next_difficulty: "medium" as const, reason: "Samma nivå tills b)-typen sitter." };
+
+export const feedbackStates: { label: string; parts: FeedbackPart[] }[] = [
+	{
+		label: "Driller · rätt: specifikt beröm",
+		parts: [{ ...fbBase, id: "pg-fb-right", comment: "Snyggt: du skrev om $\\frac{\\sin 3x}{x}$ som $3\\cdot\\frac{\\sin 3x}{3x}$ direkt i stället för att gissa.", next_difficulty: "hard", reason: "Gränsvärdet satt." }],
+	},
+	{
+		label: "Driller · följdfråga väntar",
+		parts: [{ ...fbBase, ...same, id: "pg-fb-waiting", comment: "a) rätt. I b) är exponenten fel.", follow_up: { question: followQ, state: "waiting" } }],
+	},
+	{
+		label: "Driller · följdfråga besvarad → nytt svar",
+		parts: [
+			{
+				...fbBase,
+				...same,
+				id: "pg-fb-answered",
+				comment: "a) rätt. I b) är exponenten fel.",
+				follow_up: { question: followQ, state: "answered", answer: "$y' = e^x$, det blir inte $2y$. Jag glömde faktorn 2." },
+			},
+			{ ...fbBase, id: "pg-fb-reply", comment: "Precis, en slarvmiss och ingen lucka: ansatsen $y = Ce^{kx}$ ger $k = 2$.", next_difficulty: "hard", reason: "Du ser felet själv." },
+		],
+	},
+	{
+		label: "Driller · följdfråga överhoppad",
+		parts: [{ ...fbBase, ...same, id: "pg-fb-skipped", comment: "a) rätt. I b) är exponenten fel.", follow_up: { question: followQ, state: "skipped" } }],
+	},
+	{
+		label: "Driller · överhoppad (Nästa uppgift)",
+		parts: [{ ...fbBase, ...same, id: "pg-fb-next", comment: "a) rätt. I b) är exponenten fel.", follow_up: { question: followQ, state: "next" } }],
+	},
+	{
+		label: "Driller · avbruten (Stop)",
+		parts: [{ ...fbBase, ...same, id: "pg-fb-aborted", comment: "a) rätt. I b) är exponenten fel.", follow_up: { question: followQ, state: "aborted" } }],
+	},
+	{
+		label: "Driller · omprövad efter invändning",
+		parts: [
+			{
+				...fbBase,
+				id: "pg-fb-rejudge",
+				rejudge: ["Bedömningen ändrad: b) Fel → Rätt (facit var fel: $y = e^{2x}$ är rätt, $y(0)=1$ ger $C = 1$)"],
+				comment: "Du har rätt, mitt facit hade fel konstant. Ditt svar räknas som rätt.",
+				next_difficulty: "hard",
+				reason: "Du klarade uppgiften.",
+			},
+		],
+	},
+	{
+		label: "MCQ · facit ändrat",
+		parts: [{ ...fbBase, id: "pg-fb-mcq", rejudge: ["Bedömningen ändrad: Fel → Rätt (rätt svar: C)"], comment: "Du har rätt: C är det enda alternativet som gäller för alla $x$." }],
+	},
+	{
+		label: "Teacher · kommentar + Fortsätt",
+		parts: [{ ...fbBase, id: "pg-fb-teacher", continue_button: true, comment: "Rätt, och resonemanget visar *varför*: du såg att $\\sin u/u \\to 1$ kräver samma argument uppe och nere." }],
+	},
+	{
+		label: "Quizzer · sällsynt kommentar",
+		parts: [{ ...fbBase, id: "pg-fb-quizzer", comment: "Rätt svar, men låg säkerhet och inget resonemang: jag tar en fråga till på samma sak." }],
+	},
+];

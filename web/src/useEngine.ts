@@ -6,6 +6,7 @@ import type {
 	ExerciseAnswer,
 	ExerciseAnswerType,
 	ExerciseResult,
+	FeedbackBox,
 	ImageAttachment,
 	JobsStateMessage,
 	McqAnswer,
@@ -24,6 +25,11 @@ import type {
 const MCQ_TOOL = "ask_mcq";
 const EXERCISE_TOOL = "ask_exercise";
 const WRITTEN_TOOL = "ask_written";
+/** Shown as the feedback box (from its feedback message), never as a tool line (D8). */
+const FEEDBACK_TOOL = "give_feedback";
+
+/** give_feedback's box under a card (Plans/conversation-flow-plan.md 1.4). sent: the follow-up answer is on its way. */
+export type FeedbackPart = { kind: "feedback"; sent?: boolean } & FeedbackBox;
 
 /** The Grader's tenta card (ask_written). */
 export type WrittenPart = {
@@ -87,7 +93,21 @@ export type Part =
 	| { kind: "tool"; id: string; name: string; args: unknown; status: "running" | "ok" | "error"; result?: string; details?: unknown }
 	| McqPart
 	| ExercisePart
-	| WrittenPart;
+	| WrittenPart
+	| FeedbackPart;
+
+/** Update the feedback part with this id anywhere in the chat. */
+function updateFeedback(items: ChatItem[], id: string, fn: (p: FeedbackPart) => FeedbackPart): ChatItem[] {
+	return items.map((it) =>
+		it.role === "assistant" && it.parts.some((p) => p.kind === "feedback" && p.id === id)
+			? { ...it, parts: it.parts.map((p) => (p.kind === "feedback" && p.id === id ? fn(p) : p)) }
+			: it,
+	);
+}
+
+/** A follow-up that can no longer be answered (Stop, interrupted turn). */
+const abortFollowUp = (p: FeedbackPart): FeedbackPart =>
+	p.follow_up?.state === "waiting" ? { ...p, sent: false, follow_up: { ...p.follow_up, state: "aborted" } } : p;
 
 /** Update the written part with this id anywhere in the chat. */
 function updateWritten(items: ChatItem[], id: string, fn: (p: WrittenPart) => WrittenPart): ChatItem[] {
@@ -235,13 +255,14 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 		case "thinking_delta":
 			return appendDelta(items, "thinking", msg.delta);
 		case "tool_start":
-			if (msg.name === MCQ_TOOL || msg.name === EXERCISE_TOOL || msg.name === WRITTEN_TOOL) return items; // shown as a card when the card message arrives
+			if (msg.name === MCQ_TOOL || msg.name === EXERCISE_TOOL || msg.name === WRITTEN_TOOL || msg.name === FEEDBACK_TOOL) return items; // shown as a card / box when its message arrives
 			return updateTurn(items, (parts) => [...parts, { kind: "tool", id: msg.id, name: msg.name, args: msg.args, status: "running" }]);
 		case "tool_end":
 			// A card that never got its result was aborted (Stop, chat closed, error).
 			if (msg.name === MCQ_TOOL) return updateMcq(items, msg.id, (p) => (p.status === "done" ? p : { ...p, status: "aborted" }));
 			if (msg.name === EXERCISE_TOOL) return updateExercise(items, msg.id, (p) => (p.status === "done" ? p : { ...p, status: "aborted" }));
 			if (msg.name === WRITTEN_TOOL) return updateWritten(items, msg.id, (p) => ({ ...p, status: p.status === "open" ? "aborted" : "done" }));
+			if (msg.name === FEEDBACK_TOOL) return updateFeedback(items, msg.id, abortFollowUp);
 			return updateTurn(items, (parts) =>
 				parts.map((p) =>
 					p.kind === "tool" && p.id === msg.id ? { ...p, status: msg.isError ? "error" : "ok", result: msg.result, details: msg.details } : p,
@@ -262,12 +283,19 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 			return updateTurn(items, (parts) => [...parts, { kind: "exercise", id: msg.id, problem: msg.problem, parts: msg.parts, points: msg.points, difficulty: msg.difficulty, status: "open" }]);
 		case "written":
 			return updateTurn(items, (parts) => [...parts, { kind: "written", id: msg.id, run_id: msg.run_id, problems: msg.problems, status: "open" }]);
+		case "feedback": {
+			const { type: _t, ...box } = msg;
+			return updateTurn(items, (parts) => [...parts, { kind: "feedback", ...box }]);
+		}
+		case "feedback_update":
+			return updateFeedback(items, msg.id, (p) => ({ ...p, sent: false, follow_up: msg.follow_up }));
 		case "exercise_result": {
-			const { type: _t, id, ...result } = msg;
+			// A later result for a done card is a re-judge (give_feedback): it replaces the shown result.
+			const { type: _t, id, attempt_id: _a, ...result } = msg;
 			return updateExercise(items, id, (p) => ({ ...p, status: "done", result }));
 		}
 		case "mcq_result": {
-			const { type: _t, id, ...result } = msg;
+			const { type: _t, id, attempt_id: _a, ...result } = msg;
 			return updateMcq(items, id, (p) => ({ ...p, status: "done", result }));
 		}
 		case "context_reset":
@@ -290,7 +318,9 @@ function abortOpenCards(items: ChatItem[], keep: ReadonlySet<string> = new Set()
 			? {
 					...x,
 					parts: x.parts.map((p) =>
-						(p.kind === "mcq" || p.kind === "exercise" || p.kind === "written") && keep.has(p.id) && p.status === "open"
+						p.kind === "feedback"
+							? (keep.has(p.id) ? p : abortFollowUp(p))
+							: (p.kind === "mcq" || p.kind === "exercise" || p.kind === "written") && keep.has(p.id) && p.status === "open"
 							? p
 							: (p.kind === "mcq" || p.kind === "exercise") && p.status !== "done"
 								? { ...p, status: "aborted" as const }
@@ -315,6 +345,8 @@ function replayHistory(events: ChatEvent[], interrupted: boolean, restored: stri
 		else if (ev.kind === "mcq_answer") {
 			const answer = ev.answer;
 			items = updateMcq(items, ev.id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p));
+		} else if (ev.kind === "follow_up_answer") {
+			// The box's state comes from feedback_update.
 		} else if (ev.kind === "written_answer") {
 			const answer = ev.answer;
 			items = updateWritten(items, ev.id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p));
@@ -587,6 +619,15 @@ export function useEngine(page: Page = "main") {
 		[sendRaw],
 	);
 
+	/** Answer a feedback box's waiting follow-up question; text null = Hoppa över. */
+	const followUpAnswer = useCallback(
+		(id: string, text: string | null) => {
+			setItems((it) => updateFeedback(it, id, (p) => (p.follow_up?.state === "waiting" ? { ...p, sent: true } : p)));
+			sendRaw({ type: "follow_up_answer", id, text });
+		},
+		[sendRaw],
+	);
+
 	/** Hand in the tenta card (photos per problem, null = Vet inte). */
 	const answerWritten = useCallback(
 		(id: string, answer: WrittenAnswer) => {
@@ -785,6 +826,7 @@ export function useEngine(page: Page = "main") {
 		answerMcq,
 		answerExercise,
 		answerWritten,
+		followUpAnswer,
 		mockSubmit,
 		cardSubmit,
 		requestPhoneToken,

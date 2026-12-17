@@ -400,3 +400,18 @@ header .model-choice { font-size: 0.85em; color: var(--muted); }
 .pg-section h2 { font-size: 1.1em; border-bottom: 1px solid #444; padding-bottom: 4px; margin-top: 28px; }
 .pg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; align-items: start; }
 .pg-label { font-size: 0.8em; color: #e8820c; margin-bottom: 4px; }
+
+/* give_feedback's box (Plans/conversation-flow-plan.md 1.4; variant B of the prototype) */
+.feedback { margin: 10px 0; border-left: 3px solid var(--accent); background: #24262b; border-radius: 6px; padding: 8px 14px 12px; }
+.feedback-title { color: var(--accent); font-weight: 600; margin-bottom: 4px; }
+.feedback-rejudge { margin-bottom: 6px; font-size: 0.9em; color: var(--warn); }
+.feedback-rejudge p, .feedback-comment p { margin: 0.3em 0; }
+.feedback-follow { margin-top: 10px; background: #2b2e35; border: 1px solid #3a3d44; border-radius: 8px; padding: 8px 10px; }
+.feedback.closed .feedback-follow { background: none; border: none; padding: 0; }
+.feedback-follow-q { font-weight: 600; }
+.feedback-editor { background: #1b1c1f; border: 1px solid #555; border-radius: 6px; padding: 4px 8px; margin-top: 6px; }
+.feedback-follow-actions, .feedback-actions { display: flex; gap: 8px; margin-top: 6px; }
+.feedback-actions { margin-top: 10px; }
+.feedback-follow-answer { margin-top: 4px; padding: 4px 10px; border-left: 2px solid #555; color: var(--text); }
+.feedback-follow-closed { color: var(--muted); font-size: 0.9em; margin-top: 4px; }
+.drill-reason { color: var(--muted); font-size: 0.85em; margin: -4px 0 8px; }

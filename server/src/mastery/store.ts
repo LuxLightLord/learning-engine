@@ -26,6 +26,9 @@ export interface CalibrationRun {
 export interface Attempt {
 	id: string;
 	run_id: string;
+	/** Set instead of run_id for teaching / drill attempts. */
+	teaching_run_id?: string | null;
+	drill_run_id?: string | null;
 	item_id: string;
 	level: Level;
 	question: string;
@@ -105,6 +108,13 @@ export async function activeOrNewRun(subjectId: string, topicId: string): Promis
 		throw new Error(`Supabase (calibration_runs): ${error.message}`);
 	}
 	return { run: data as CalibrationRun, resumed: false };
+}
+
+/** A quiz attempt by id (any run), or undefined. */
+export async function findQuizAttempt(id: string): Promise<Attempt | undefined> {
+	if (!isUuid(id)) return undefined;
+	const rows = await q<Attempt[]>(supabase.from("quiz_attempts").select("*").eq("id", id.trim()), "quiz_attempts");
+	return rows[0];
 }
 
 export async function attemptsOfRun(runId: string): Promise<Attempt[]> {
