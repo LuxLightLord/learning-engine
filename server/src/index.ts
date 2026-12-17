@@ -10,7 +10,7 @@ import { uploadRoute } from "./uploadRoute.ts";
 import { courseGraph } from "./graph/course.ts";
 import { getSubject, listSubjects, resolveTopic } from "./graph/store.ts";
 import { setTopicDone } from "./teaching/store.ts";
-import { getSyncStatus, startVaultSync, stopVaultSync } from "./vault/sync.ts";
+import { disableVaultSync, getSyncStatus, startVaultSync, stopVaultSync } from "./vault/sync.ts";
 import { createMock, getExam, getMockRun, mockPanel, mockState, mockTimer } from "./grading/store.ts";
 import { getDocument } from "./graph/store.ts";
 import { vaultAbs } from "./documents/material.ts";
@@ -23,7 +23,7 @@ import { emitPauseChanged } from "./pause.ts";
 
 const app = express();
 app.get("/api/health", (_req, res) => {
-	res.json({ ok: true, vault: config.vaultPath, sync: getSyncStatus() });
+	res.json({ ok: true, vault: config.vaultPath, sync: getSyncStatus(), sandbox: config.sandbox });
 });
 app.get("/api/agents", (_req, res) => {
 	res.json({ agents: listChatAgents() });
@@ -257,7 +257,9 @@ app.put("/api/memorize/card-groups", express.json(), async (req, res) => {
 const server = createServer(app);
 attachWebSocket(server);
 
-await startVaultSync();
+// Sandbox: the vault clone is never synced (the job queue starts paused in both modes).
+if (config.sandbox) disableVaultSync();
+else await startVaultSync();
 buildNoteIndex();
 await jobRunner.init();
 
@@ -265,7 +267,7 @@ startPhoneListener();
 startOptimizer();
 
 server.listen(config.port, "127.0.0.1", () => {
-	console.log(`[engine] server on http://127.0.0.1:${config.port} (vault: ${config.vaultPath})`);
+	console.log(`[engine] ${config.sandbox ? "SANDBOX " : ""}server on http://127.0.0.1:${config.port} (vault: ${config.vaultPath})`);
 });
 
 let shuttingDown = false;

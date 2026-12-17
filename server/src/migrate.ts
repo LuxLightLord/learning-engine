@@ -17,7 +17,9 @@ import postgres from "postgres";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DIR = path.join(ROOT, "supabase", "migrations");
-const ENV = path.join(ROOT, ".env");
+/** Sandbox mode (ENGINE_ENV=sandbox): .env.sandbox and the local Supabase (Plans/sandbox-plan.md). */
+const SANDBOX = process.env.ENGINE_ENV === "sandbox";
+const ENV = path.join(ROOT, SANDBOX ? ".env.sandbox" : ".env");
 
 function fail(msg: string): never {
 	console.error(`✗ ${msg}`);
@@ -26,7 +28,10 @@ function fail(msg: string): never {
 
 if (existsSync(ENV)) process.loadEnvFile(ENV);
 const url = process.env.SUPABASE_DB_URL?.trim();
-if (!url) fail("SUPABASE_DB_URL is missing in .env (Supabase dashboard → Connect → Session pooler connection string with the DB password).");
+if (!url) fail(`SUPABASE_DB_URL is missing in ${path.basename(ENV)} (Supabase dashboard → Connect → Session pooler connection string with the DB password).`);
+const local = /^postgres(ql)?:\/\/[^@]*@(127\.0\.0\.1|localhost)[:/]/i.test(url);
+if (SANDBOX && !local) fail("SANDBOX: SUPABASE_DB_URL in .env.sandbox must be the local Supabase (127.0.0.1 / localhost).");
+if (SANDBOX) console.log("SANDBOX: local Supabase");
 
 const args = process.argv.slice(2);
 const apply = args.includes("--apply");
@@ -40,7 +45,7 @@ const files = readdirSync(DIR)
 	.filter((f) => /^\d{4}_.+\.sql$/.test(f))
 	.sort();
 
-const sql = postgres(url, { ssl: "require", prepare: false, max: 1, onnotice: () => undefined });
+const sql = postgres(url, { ssl: local ? false : "require", prepare: false, max: 1, onnotice: () => undefined });
 
 try {
 	const [{ exists }] = await sql<{ exists: boolean }[]>`select to_regclass('public.schema_migrations') is not null as exists`;

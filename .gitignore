@@ -5,3 +5,5 @@ dist/
 .sessions/
 .cache/
 __pycache__/
+.env.sandbox
+.sessions-sandbox/

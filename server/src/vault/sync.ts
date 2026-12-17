@@ -130,6 +130,11 @@ export async function startVaultSync(): Promise<void> {
 	watcher.on("all", () => scheduleCommit());
 }
 
+/** Sandbox mode (Plans/sandbox-plan.md): no pull, no watcher, no commit or push; the status says so. */
+export function disableVaultSync(): void {
+	setStatus({ state: "synced", message: "Sandbox: sync av" });
+}
+
 /** On shutdown: flush pending changes immediately. */
 export async function stopVaultSync(): Promise<void> {
 	await watcher?.close();

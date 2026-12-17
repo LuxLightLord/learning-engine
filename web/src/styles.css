@@ -15,6 +15,9 @@
 body { margin: 0; }
 .app { display: flex; flex-direction: column; height: 100vh; }
 .app.dragging { outline: 3px dashed var(--accent); outline-offset: -6px; }
+/* Sandbox mode (Plans/sandbox-plan.md): a thin orange bar on every page. */
+.sandbox-bar { height: 16px; line-height: 16px; background: #e8820c; color: #000; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-align: center; }
+body.sandbox .app { height: calc(100vh - 16px); }
 
 header { display: flex; align-items: center; gap: 16px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid #000; }
 header .agent { flex: 1; display: flex; gap: 10px; align-items: baseline; }
