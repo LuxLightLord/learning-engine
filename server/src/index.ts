@@ -64,6 +64,14 @@ if (config.webMode === "prod") {
 	if (!existsSync(indexHtml)) console.error(`[engine] WEB_MODE=prod but ${indexHtml} is missing: run npm run web:build-if-changed.`);
 	const web = express();
 	web.use(app);
+	// The sandbox's PWA is the orange "Learning Engine SANDBOX" (step 5; vite.config.ts does the same in dev mode).
+	if (config.sandbox) {
+		web.use((req, _res, next) => {
+			if (req.url === "/manifest.webmanifest") req.url = "/manifest-sandbox.webmanifest";
+			else if (req.url === "/icon-192.png") req.url = "/icon-sandbox-192.png";
+			next();
+		});
+	}
 	// Hashed assets are cached; index.html is always revalidated (a rebuild shows on the next load).
 	web.use(express.static(dist, { index: false, setHeaders: (res, file) => res.setHeader("Cache-Control", file.includes(`${path.sep}assets${path.sep}`) ? "public, max-age=31536000, immutable" : "no-cache") }));
 	// Client routes only: no /api/, no file extension (a missing asset stays a 404).
