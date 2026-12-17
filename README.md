@@ -99,6 +99,70 @@ an Anthropic account, a Supabase project, Python with SymPy and a clone of the v
 Windows paths. See [docs/setup.md](docs/setup.md). Feature reference: [docs/features.md](docs/features.md);
 internals (layout, agent definitions): [docs/internals.md](docs/internals.md).
 
+## Sandbox
+
+A second, isolated Engine for trying prompts, tools, flows and UI without touching the real studies
+(`Plans/sandbox-plan.md` in the vault). It runs next to the real one (desktop only) with its own local database
+(Supabase in Docker), its own vault clone and its own chats. An orange **SANDBOX** bar is shown on every page.
+
+| | Real | Sandbox |
+|---|---|---|
+| Start | `npm run dev` | `npm run dev:sandbox` |
+| Env file | `.env` | `.env.sandbox` (`ENGINE_ENV=sandbox`) |
+| Ports (web / server / phone) | 5173 / 5174 / 5175 | 5183 / 5184 / 5185 |
+| Database | Supabase cloud | local Supabase (`http://127.0.0.1:54321`) |
+| Vault | `E:\Learning\Pi_AI` (synced) | `E:\Learning\Sandbox\vault` (sync off, push disabled) |
+| Chats | `.sessions/` | `.sessions-sandbox/` |
+
+**Setup (once).** Docker Desktop must be running.
+
+1. `npx supabase start` in `Engine/` (the first time downloads the images; `supabase/config.jsonc` is committed).
+2. `copy .env.sandbox.example .env.sandbox` and paste the `SERVICE_ROLE_KEY` that `npx supabase status` shows.
+3. `npm run sandbox:snapshot`: copies the real data in (see below).
+
+**Everyday use** (in `Engine/`):
+
+- `npm run dev:sandbox`: checks Docker and the local Supabase, then starts the sandbox Engine (http://127.0.0.1:5183).
+  The job queue starts paused, as always; the vault is never committed or pushed.
+- `npm run sandbox:snapshot`: **reads** the real DB (`supabase db dump` with `SUPABASE_DB_URL` from `.env`, data of
+  schema `public`, to `E:\Learning\Sandbox\snapshot\db.sql`), clones or fetches the real vault into
+  `E:\Learning\Sandbox\vault` and moves its `snapshot` tag to the real `main`, then resets. One snapshot, overwritten
+  each time.
+- `npm run sandbox:reset [-- --exp <name>]`: back to the snapshot. The vault clone's branch `sandbox` is hard-reset
+  to `snapshot` (uncommitted changes and commits on `sandbox` are lost; the wiped files are listed first;
+  `exp/*` branches are kept), optionally `exp/<name>` is merged on top (a conflict aborts the merge and stops), then
+  the local DB is recreated from `supabase/migrations` and the snapshot data is loaded. Stop `dev:sandbox` first.
+- Prompt experiments: commit them in the vault clone on a branch `exp/<name>`, then `sandbox:reset -- --exp <name>`.
+- Code experiments: `npm run sandbox:worktree <name>` makes `E:\Learning\Engine-exp-<name>` on a new branch
+  `exp/<name>` from `main` (copies `.env.sandbox`, runs `npm install`); start it with `npm run dev:sandbox` in that
+  folder. Only one sandbox Engine at a time (same ports). `npm run sandbox:worktree -- --remove <name>` removes the
+  folder (the branch is kept).
+- `/playground` (sandbox only): the cards with made-up data in their states (`web/src/playground/`).
+- `npx supabase stop` when done (the local Supabase uses a few GB of RAM).
+
+**The puppet loop.** In a sandbox chat, **Modell: Claude / Puppet** picks the model (also mid-chat, when the agent
+is idle). With Puppet, an AI in a terminal plays the agent, with the real tools and cards:
+
+1. `npm run puppet -- wait` blocks until the next model request and prints what is new since the last reply (user
+   messages, tool results) and the path of the full request (`E:\Learning\Sandbox\puppet\<id>.json`: system
+   prompt, tool definitions, all messages).
+2. `npm run puppet -- reply <file.json | ->` answers it:
+   ```json
+   { "request_id": "…", "text": "…", "tool_calls": [{ "name": "ask_mcq", "args": { } }],
+     "prototypes": [{ "title": "Ledtråd", "html": "<button data-action=\"hint\">Visa ledtråd</button>" },
+                    { "title": "Kort", "component": "McqCard", "props": { } }] }
+   ```
+   Tool calls run for real in the sandbox Engine; their results come with the next `wait`. Prototype blocks show
+   free HTML in a sandboxed frame (clicks on `[data-action]` and submitted forms come back as a user message
+   `[prototyp "<title>"] <action>: <value>`) or a component from `web/src/playground/registry.ts`.
+
+The chat shows "väntar på puppet…" while a turn runs, and a warning toast when a request comes in and no
+`puppet wait` is listening. Stop cancels the request. There is no timeout.
+
+**Safety.** The sandbox only ever *reads* the real database (the dump in `sandbox:snapshot`). The Engine refuses to
+start in sandbox mode if `SUPABASE_URL` isn't local or `VAULT_PATH` is the real vault (the `VAULT_PATH` of `.env`);
+the vault clone has sync off and its push URL set to `DISABLED`.
+
 ## License
 
 MIT © 2026 Leo Bergenholtz. See [LICENSE](LICENSE).
