@@ -3,7 +3,7 @@
  * right away; the heavy app (app.ts: the pi SDK, routes, jobs, …) is loaded after listen and then mounted. Until then
  * /api/* answers 503 {starting: true} and WebSocket upgrades are held.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import path from "node:path";
 import type { Duplex } from "node:stream";
@@ -11,8 +11,18 @@ import express from "express";
 import { config, ENGINE_ROOT } from "./config.ts";
 import { disableVaultSync, getSyncStatus, startVaultSync, stopVaultSync } from "./vault/sync.ts";
 import type { EngineApp } from "./app.ts";
+import { fingerprint } from "../../scripts/code-fingerprint.mjs";
 
 const startedAt = new Date().toISOString();
+/**
+ * The code this Engine runs (the tray's "Kod ändrad", Plans/desktop-app-plan.md step 6): fingerprints of the server
+ * code at start, and of the web: in prod the build it serves (web/dist/.build-stamp), in dev the files at start.
+ */
+const buildStamp = path.join(ENGINE_ROOT, "web", "dist", ".build-stamp");
+const codeVersion = {
+	server: fingerprint("server"),
+	web: config.webMode === "prod" ? (existsSync(buildStamp) ? readFileSync(buildStamp, "utf8").trim() : "") : fingerprint("web"),
+};
 /** The heavy app once it is mounted. */
 let engine: EngineApp | undefined;
 
@@ -24,7 +34,17 @@ const isLocal = (req: express.Request) => {
 
 const app = express();
 app.get("/api/health", (_req, res) => {
-	res.json({ ok: true, ready: !!engine, pid: process.pid, startedAt, vault: config.vaultPath, sync: getSyncStatus(), sandbox: config.sandbox });
+	res.json({
+		ok: true,
+		ready: !!engine,
+		pid: process.pid,
+		startedAt,
+		webMode: config.webMode,
+		codeVersion,
+		vault: config.vaultPath,
+		sync: getSyncStatus(),
+		sandbox: config.sandbox,
+	});
 });
 // A proper shutdown from outside (the tray's Stop/Restart/Quit, Plans/desktop-app-plan.md step 1): same as Ctrl+C.
 app.post("/api/shutdown", (req, res) => {

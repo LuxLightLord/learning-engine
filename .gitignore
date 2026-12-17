@@ -7,3 +7,5 @@ dist/
 __pycache__/
 .env.sandbox
 .sessions-sandbox/
+.logs/
+tray/settings.json
