@@ -18,7 +18,8 @@
     "puppet": "npm run puppet -w server --"
   },
   "devDependencies": {
-    "concurrently": "^10.0.6"
+    "concurrently": "^10.0.6",
+    "supabase": "^3.6.0"
   },
   "overrides": {
     "katex": "^0.19.1"
