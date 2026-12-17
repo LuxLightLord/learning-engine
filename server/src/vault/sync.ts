@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -85,8 +85,10 @@ async function commitAndPush(): Promise<void> {
 			await pullRebase();
 			await git("push");
 		}
+		pullWarning = false;
 		setStatus({ state: debounceTimer ? "pending" : "synced" });
 	} catch (err) {
+		pullWarning = false;
 		setStatus({ state: "warning", message: `Vault push failed: ${(err as Error).message}` });
 	}
 }
@@ -101,20 +103,55 @@ function scheduleCommit(): void {
 	}, DEBOUNCE_MS);
 }
 
-/** On start: pull (warn and continue on failure), then watch the vault for changes. */
-export async function startVaultSync(): Promise<void> {
-	await enqueue(async () => {
+/** A pull brought new commits (the note index is rebuilt then). */
+const pulledListeners = new Set<() => void>();
+export function onVaultPulled(listener: () => void): () => void {
+	pulledListeners.add(listener);
+	return () => pulledListeners.delete(listener);
+}
+
+/** The current status is a warning from a failed pull (a successful pull clears it; a push warning stays). */
+let pullWarning = false;
+
+/** pull --rebase through the queue; warns and continues with the local copy on failure. */
+function pull(): Promise<void> {
+	return enqueue(async () => {
 		try {
+			// Sync (~30 ms): the pull's git process then starts before the caller blocks (index.ts loads app.ts meanwhile).
+			const before = execFileSync("git", ["rev-parse", "HEAD"], { cwd: config.vaultPath, windowsHide: true, encoding: "utf8" }).trim();
 			await pullRebase();
-			setStatus({ state: "synced" });
+			const after = (await git("rev-parse", "HEAD")).trim();
+			if (status.state === "syncing" || (status.state === "warning" && pullWarning)) {
+				pullWarning = false;
+				setStatus({ state: debounceTimer ? "pending" : "synced" });
+			}
+			if (after !== before) for (const l of pulledListeners) l();
 		} catch (err) {
-			setStatus({ state: "warning", message: `Vault pull failed (continuing with local copy): ${(err as Error).message}` });
+			// A push warning stays visible; it is resolved by the next push.
+			if (status.state !== "warning" || pullWarning) {
+				pullWarning = true;
+				setStatus({ state: "warning", message: `Vault pull failed (continuing with local copy): ${(err as Error).message}` });
+			}
 		}
 	});
+}
 
-	// Edits made while the Engine was off get synced too.
-	if (await hasLocalChanges().catch(() => false)) scheduleCommit();
+/** A watcher event: schedule a commit only when git sees real changes (a pull's own file writes don't count). */
+let checkQueued = false;
+function onVaultEvent(): void {
+	if (checkQueued) return;
+	checkQueued = true;
+	void enqueue(async () => {
+		checkQueued = false;
+		if (await hasLocalChanges().catch(() => true)) scheduleCommit();
+	});
+}
 
+/**
+ * On start: watch the vault, then pull (warn and continue on failure) and sync edits made while the Engine was off.
+ * Runs after the server listens (Plans/desktop-app-plan.md step 2); the status is "syncing" until the pull is done.
+ */
+export async function startVaultSync(): Promise<void> {
 	const vault = config.vaultPath;
 	const ignored = (p: string) => {
 		const rel = path.relative(vault, p).replace(/\\/g, "/");
@@ -127,7 +164,11 @@ export async function startVaultSync(): Promise<void> {
 		);
 	};
 	watcher = watch(vault, { ignored, ignoreInitial: true, awaitWriteFinish: { stabilityThreshold: 500 } });
-	watcher.on("all", () => scheduleCommit());
+	watcher.on("all", onVaultEvent);
+
+	await pull();
+	// Edits made while the Engine was off get synced too.
+	onVaultEvent();
 }
 
 /** Sandbox mode (Plans/sandbox-plan.md): no pull, no watcher, no commit or push; the status says so. */

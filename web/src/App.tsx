@@ -592,7 +592,7 @@ export function App({ page = "main" }: { page?: Page }) {
 							{agent.model} · {agent.thinking}
 						</span>
 					)}
-					{!connected && <span className="offline">disconnected</span>}
+					{!connected && (e.starting ? <span className="starting">Startar…</span> : <span className="offline">disconnected</span>)}
 				</div>
 				<button className={`jobs-badge ${e.jobs.failed ? "has-failed" : ""}`} onClick={() => setJobsOpen(true)} title="Jobb">
 					{jobsBadge(e.jobs)}

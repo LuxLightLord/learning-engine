@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { Server } from "node:http";
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createSessionForAgent, modelForChoice } from "./agentSession.ts";
@@ -976,14 +977,13 @@ class Connection {
 	}
 }
 
-/** The chat WebSocket on the HTTP server (/ws; other upgrade paths are rejected). */
-export function attachWebSocket(server: Server): void {
+/** The chat WebSocket's upgrade handler (/ws; other upgrade paths are rejected). index.ts routes upgrades here. */
+export function createUpgradeHandler(): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
 	const chat = new WebSocketServer({ noServer: true });
 	chat.on("connection", (ws) => new Connection(ws));
-	server.on("upgrade", (req, socket, head) => {
+	return (req, socket, head) => {
 		const { pathname } = new URL(req.url ?? "/", "http://localhost");
-		const wss = pathname === "/ws" ? chat : undefined;
-		if (!wss) return void socket.destroy();
-		wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
-	});
+		if (pathname !== "/ws") return void socket.destroy();
+		chat.handleUpgrade(req, socket, head, (ws) => chat.emit("connection", ws, req));
+	};
 }

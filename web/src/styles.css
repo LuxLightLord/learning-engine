@@ -23,6 +23,7 @@ header { display: flex; align-items: center; gap: 16px; padding: 8px 16px; backg
 header .agent { flex: 1; display: flex; gap: 10px; align-items: baseline; }
 header .model { color: var(--muted); font-size: 0.85em; }
 header .offline { color: var(--err); font-size: 0.85em; }
+header .starting { color: var(--muted); font-size: 0.85em; }
 .sync { font-size: 0.85em; }
 .sync-synced { color: var(--ok); }
 .sync-pending, .sync-syncing { color: var(--muted); }

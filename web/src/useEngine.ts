@@ -362,6 +362,8 @@ export function useEngine(page: Page = "main") {
 	const [chatId, setChatId] = useState<string | null>(() => storeGet(CHAT_KEY));
 	const [running, setRunning] = useState(false);
 	const [connected, setConnected] = useState(false);
+	/** Not connected because the Engine is still starting (/api/health ready: false; Plans/desktop-app-plan.md step 2). */
+	const [starting, setStarting] = useState(false);
 	const [agent, setAgent] = useState<AgentInfo | undefined>();
 	const [agents, setAgents] = useState<string[]>([]);
 	const [sync, setSync] = useState<{ state: SyncState; message?: string }>({ state: "syncing" });
@@ -496,12 +498,27 @@ export function useEngine(page: Page = "main") {
 	useEffect(() => {
 		let closed = false;
 		let retry: number | undefined;
+		let probe: number | undefined;
+		/** While not connected: "Startar…" when the Engine listens but its app isn't loaded yet, else "disconnected". */
+		const probeHealth = () =>
+			fetch("/api/health")
+				.then((r) => r.json())
+				.then((b: { ready?: boolean }) => {
+					if (!closed && wsRef.current?.readyState !== WebSocket.OPEN) setStarting(b.ready === false);
+				})
+				.catch(() => setStarting(false));
 		const connect = () => {
 			const proto = location.protocol === "https:" ? "wss" : "ws";
 			const ws = new WebSocket(`${proto}://${location.host}/ws`);
 			wsRef.current = ws;
+			// The Engine holds the upgrade while it starts: check why we aren't connected yet.
+			window.clearTimeout(probe);
+			probe = window.setTimeout(() => {
+				if (ws.readyState === WebSocket.CONNECTING) void probeHealth();
+			}, 300);
 			ws.onopen = () => {
 				setConnected(true);
+				setStarting(false);
 				// Either the saved chat is replayed (history) or a new chat starts.
 				setItems([]);
 				setRunning(false);
@@ -517,13 +534,16 @@ export function useEngine(page: Page = "main") {
 			ws.onmessage = (ev) => handle(JSON.parse(ev.data as string) as ServerMessage);
 			ws.onclose = () => {
 				setConnected(false);
-				if (!closed) retry = window.setTimeout(connect, 1000);
+				if (closed) return;
+				void probeHealth();
+				retry = window.setTimeout(connect, 1000);
 			};
 		};
 		connect();
 		return () => {
 			closed = true;
 			window.clearTimeout(retry);
+			window.clearTimeout(probe);
 			wsRef.current?.close();
 		};
 	}, [handle, CHAT_KEY, modelOpt]);
@@ -751,6 +771,7 @@ export function useEngine(page: Page = "main") {
 		chatId,
 		running,
 		connected,
+		starting,
 		agent,
 		agents,
 		sync,
