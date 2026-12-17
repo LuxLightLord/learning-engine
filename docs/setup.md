@@ -31,9 +31,61 @@ in `.env` if the interpreter isn't called `python`).
    Check that `VAULT_PATH` points to the vault.
 4. Install: `npm install`
 5. Start: `npm run dev`. This starts the server (port `PORT`, default 5174) and the web app
-   (http://127.0.0.1:5173), and opens the browser.
+   (http://127.0.0.1:5173), and opens the browser. Or install the tray app (below) and start it from there.
 
-Stop with **Ctrl+C**. Pending vault changes are committed and pushed before the server exits.
+Stop with **Ctrl+C** (or close the console window). Pending vault changes are committed and pushed before the
+server exits.
+
+## Tray app (desktop and laptop)
+
+A tray icon (Windows PowerShell 5.1, nothing to install) that runs the Engine without a console, by default with
+Windows, and opens the UI as an app window (`Plans/desktop-app-plan.md` in the vault).
+
+**Install (once per machine):** `powershell -ExecutionPolicy Bypass -File tray\install.ps1` in `Engine/`. It creates
+the Start menu shortcut **Learning Engine (start)** (starts the tray if needed and opens the app) and the Startup
+shortcut (tray menu *Starta med Windows*, on by default). `tray\uninstall.ps1` removes both. Settings per machine:
+`tray/settings.json` (gitignored: `devMode`, `startWithWindows`).
+
+**The app window (once per machine):** with the Engine running, open http://127.0.0.1:5173 in Chrome or Edge →
+*Install app* (the install icon in the address bar). The tray's *Öppna* then opens the installed app; without it,
+Chrome/Edge `--app`, else the default browser. The sandbox (http://127.0.0.1:5183) installs as its own orange app,
+**Learning Engine SANDBOX**.
+
+**The menu:** Öppna (also a double-click) · Starta / Stoppa / Starta om · *Kod ändrad: Starta om* · Dev-läge ·
+Starta med Windows · Visa logg · Sandbox ● / ○ ▸ (Starta, Stoppa, Öppna, Snapshot, Reset ▸ Clean / `exp/*`; only
+where `.env.sandbox` exists) · Avsluta. Icon: grey = stopped, yellow = starting / stopping / vault syncing or vault
+warning, green = running, red = error (with a notification). A blue dot = the code changed since the Engine started.
+
+- **Production mode (default):** the web is built in advance (`npm run web:build-if-changed`, only when `web/`
+  changed; ~3 s) and the Engine serves it on 5173 itself (`WEB_MODE=prod`); the API stays on 5174.
+- **Dev-läge:** the server + Vite with hot reload on 5173, as `npm run dev` but without the server's auto-restart.
+  Switching offers a restart. The sandbox follows the same setting.
+- **Code changes never restart the Engine by themselves.** The tray shows *Kod ändrad: Starta om* (any change in
+  production mode; server changes only in Dev-läge); a click rebuilds the web if needed and restarts. Open chats
+  reconnect and resume.
+- **Stopping** (Stoppa, Starta om, Avsluta, Windows logoff/shutdown) uses `POST /api/shutdown` (local only, header
+  `X-Engine-Shutdown: 1`), the same as Ctrl+C: chats are saved and the vault is pushed. After 15 s the process tree
+  is killed (a warning in the log). *Avsluta* also stops a running sandbox (Engine + `supabase stop`).
+- **Always-on vault:** besides the pull at start, the vault is pulled every 5 min. The job queue still starts paused.
+- **Sandbox ▸ Starta** starts Docker Desktop if needed (left running), `supabase start`, then the sandbox Engine;
+  **Stoppa** stops the Engine and Supabase. **Snapshot / Reset** stop the sandbox Engine if it runs, start Docker +
+  Supabase if needed, run `npm run sandbox:snapshot` / `sandbox:reset [-- --exp <name>]`, notify *klar* /
+  *misslyckades (se logg)*, then start the Engine again if it ran (or stop Supabase again if they started it).
+  Worktree sandboxes (`sandbox:worktree`) are still started by hand.
+- **An Engine started by hand** (`npm run dev`) is taken over by the tray (green; Stoppa stops it).
+
+**Logs:** `Engine/.logs/engine.log` and `sandbox.log` (gitignored); a new file per start, the previous one is kept
+as `.1`. Tray errors are written to `engine.log` as `[tray] ERROR …`.
+
+**Troubleshooting**
+- *Nothing happens / script blocked:* the shortcuts run `powershell -ExecutionPolicy Bypass`; if a policy (GPO) or an
+  antivirus blocks hidden PowerShell, run `powershell -ExecutionPolicy Bypass -File tray\tray.ps1` in a console to
+  see the error.
+- *Red: "port 5173 är upptagen":* another program (often a leftover `npm run dev` / Vite) listens on the port. Stop
+  it (`netstat -ano | findstr :5173` → `taskkill /PID <pid> /T /F`) and press Starta.
+- *Red: "kunde inte starta (se logg)":* see *Visa logg* (e.g. a missing `.env`, a failed web build).
+- A cold start takes ~5 s (loading the pi SDK blocks the server; the page appears when it is done). With *Starta med
+  Windows* the Engine is already running when you open the app.
 
 ## Supabase
 
@@ -81,11 +133,14 @@ Applied files are recorded in `public.schema_migrations`.
 
 ## What happens on start
 
-- `git pull --rebase` in the vault. If it fails (conflict or offline), a warning banner is shown
-  and the Engine continues with the local copy.
+- The server listens first (port `PORT`, and `WEB_PORT` in production mode); the heavy part (the pi SDK, routes,
+  jobs) is loaded right after (`[engine] ready in X ms`). Until then `/api/*` answers 503 and the chat WebSocket waits.
+- `git pull --rebase` in the vault, in the background (status "syncing"), and then every 5 min. If it fails
+  (conflict or offline), a warning banner is shown and the Engine continues with the local copy.
 - The vault is watched. 60 s after the last change, everything is committed
   (`auto-sync from <hostname> <time>`) and pushed. A rejected push does a pull --rebase and
   retries once.
-- The knowledge-note index is built (scans `Kunskap/` and `Subjects/` for frontmatter `id`).
+- The knowledge-note index is built (scans `Kunskap/` and `Subjects/` for frontmatter `id`), and rebuilt after a
+  pull that brought changes.
 - Import jobs left `running` by this machine go back to `queued`. **The job queue is paused**
   until you press Start.

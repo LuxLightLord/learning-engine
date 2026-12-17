@@ -90,6 +90,8 @@ web/         React UI: course graph, chat with Markdown + math, MCQ/exercise/exa
 sympy/       Python answer checker (JSON lines over stdin/stdout) + tests
 supabase/    SQL migrations
 docs/        setup, feature reference and internals
+tray/        tray app (PowerShell) + install/uninstall
+scripts/     code fingerprints, web build-if-changed
 ```
 
 ## Running it
@@ -98,6 +100,11 @@ This is a personal tool, not a packaged product: it needs [pi](https://github.co
 an Anthropic account, a Supabase project, Python with SymPy and a clone of the vault, and it currently assumes my
 Windows paths. See [docs/setup.md](docs/setup.md). Feature reference: [docs/features.md](docs/features.md);
 internals (layout, agent definitions): [docs/internals.md](docs/internals.md).
+
+Day to day it runs from a **tray app** (`tray/`, PowerShell, nothing to install): it starts the Engine without a
+console (by default with Windows), serves a prebuilt web UI that opens as an installed app window (PWA), shows
+"Kod ändrad: Starta om" when the code changes, and has a Sandbox submenu. See
+[docs/setup.md → Tray app](docs/setup.md#tray-app-desktop-and-laptop).
 
 ## Sandbox
 
