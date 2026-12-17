@@ -23,6 +23,13 @@ export interface Config {
 	sessionsDir: string;
 	/** Port of the phone upload listener on the LAN (QR codes; default 5175, Plans/grader.md §2.4). */
 	phonePort: number;
+	/**
+	 * prod: the Engine also serves the built web (web/dist) on webPort, with /api and /ws. dev: Vite serves the web on
+	 * webPort and proxies to port (npm run dev). Set by the tray (WEB_MODE); default dev (Plans/desktop-app-plan.md step 3).
+	 */
+	webMode: "prod" | "dev";
+	/** The web address's port (WEB_PORT; default 5173, the sandbox 5183): the same in both modes. */
+	webPort: number;
 }
 
 /** http(s)://127.0.0.1… or http(s)://localhost… */
@@ -98,6 +105,12 @@ function loadConfig(): Config {
 		throw new Error(`PHONE_PORT must be a positive integer, got "${phonePortRaw}"`);
 	}
 	if (phonePort === port) throw new Error(`PHONE_PORT (${phonePort}) must differ from PORT.`);
+	const webMode = process.env.WEB_MODE?.trim() || "dev";
+	if (webMode !== "prod" && webMode !== "dev") throw new Error(`WEB_MODE must be prod or dev, got "${webMode}"`);
+	const webPortRaw = process.env.WEB_PORT?.trim() || "5173";
+	const webPort = Number(webPortRaw);
+	if (!Number.isInteger(webPort) || webPort <= 0) throw new Error(`WEB_PORT must be a positive integer, got "${webPortRaw}"`);
+	if (webPort === port || webPort === phonePort) throw new Error(`WEB_PORT (${webPort}) must differ from PORT and PHONE_PORT.`);
 	const resolvedVault = path.resolve(vaultPath);
 	if (IS_SANDBOX) {
 		// Guard: the sandbox never uses the real vault (its tools write notes and uploads into the vault).
@@ -121,6 +134,8 @@ function loadConfig(): Config {
 		port,
 		sessionsDir: path.join(ENGINE_ROOT, IS_SANDBOX ? ".sessions-sandbox" : ".sessions"),
 		phonePort,
+		webMode,
+		webPort,
 	};
 }
 

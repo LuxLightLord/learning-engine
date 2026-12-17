@@ -3,10 +3,12 @@
  * right away; the heavy app (app.ts: the pi SDK, routes, jobs, …) is loaded after listen and then mounted. Until then
  * /api/* answers 503 {starting: true} and WebSocket upgrades are held.
  */
-import { createServer, type IncomingMessage } from "node:http";
+import { existsSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import path from "node:path";
 import type { Duplex } from "node:stream";
 import express from "express";
-import { config } from "./config.ts";
+import { config, ENGINE_ROOT } from "./config.ts";
 import { disableVaultSync, getSyncStatus, startVaultSync, stopVaultSync } from "./vault/sync.ts";
 import type { EngineApp } from "./app.ts";
 
@@ -40,15 +42,39 @@ app.use((req, res, next) => {
 
 /** WebSocket upgrades that arrived before the app was ready. */
 const heldUpgrades: [IncomingMessage, Duplex, Buffer][] = [];
-const server = createServer(app);
-server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+function onUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
 	if (engine) return engine.upgrade(req, socket, head);
 	heldUpgrades.push([req, socket, head]);
 	socket.on("close", () => {
 		const i = heldUpgrades.findIndex(([, s]) => s === socket);
 		if (i >= 0) heldUpgrades.splice(i, 1);
 	});
-});
+}
+const server = createServer(app);
+server.on("upgrade", onUpgrade);
+
+/**
+ * Production mode (WEB_MODE=prod, Plans/desktop-app-plan.md step 3): the Engine also serves the built web on WEB_PORT,
+ * with /api and /ws on the same port. Client routes (/memorera, /playground) get index.html.
+ */
+let webServer: Server | undefined;
+if (config.webMode === "prod") {
+	const dist = path.join(ENGINE_ROOT, "web", "dist");
+	const indexHtml = path.join(dist, "index.html");
+	if (!existsSync(indexHtml)) console.error(`[engine] WEB_MODE=prod but ${indexHtml} is missing: run npm run web:build-if-changed.`);
+	const web = express();
+	web.use(app);
+	// Hashed assets are cached; index.html is always revalidated (a rebuild shows on the next load).
+	web.use(express.static(dist, { index: false, setHeaders: (res, file) => res.setHeader("Cache-Control", file.includes(`${path.sep}assets${path.sep}`) ? "public, max-age=31536000, immutable" : "no-cache") }));
+	// Client routes only: no /api/, no file extension (a missing asset stays a 404).
+	web.get(/^(?!\/api\/)[^.]*$/, (_req, res) => {
+		if (!existsSync(indexHtml)) return void res.status(503).type("text/plain").send("web/dist saknas: kör npm run web:build-if-changed i Engine/.");
+		res.setHeader("Cache-Control", "no-cache");
+		res.sendFile(indexHtml);
+	});
+	webServer = createServer(web);
+	webServer.on("upgrade", onUpgrade);
+}
 
 let shuttingDown = false;
 async function shutdown(signal: string, code = 0): Promise<void> {
@@ -56,6 +82,7 @@ async function shutdown(signal: string, code = 0): Promise<void> {
 	shuttingDown = true;
 	console.log(`[engine] ${signal}: flushing vault changes…`);
 	server.close();
+	webServer?.close();
 	engine?.flush();
 	try {
 		await stopVaultSync();
@@ -68,11 +95,16 @@ process.on("SIGTERM", () => void shutdown("SIGTERM"));
 // Windows: the console window was closed (X). Windows ends the process a few seconds later regardless.
 process.on("SIGHUP", () => void shutdown("SIGHUP"));
 
-await new Promise<void>((resolve, reject) => {
-	server.once("error", reject);
-	server.listen(config.port, "127.0.0.1", () => resolve());
-});
-console.log(`[engine] ${config.sandbox ? "SANDBOX " : ""}server on http://127.0.0.1:${config.port} (vault: ${config.vaultPath}) after ${Math.round(performance.now())} ms`);
+const listen = (srv: Server, port: number) =>
+	new Promise<void>((resolve, reject) => {
+		srv.once("error", reject);
+		srv.listen(port, "127.0.0.1", () => resolve());
+	});
+await listen(server, config.port);
+if (webServer) await listen(webServer, config.webPort);
+console.log(
+	`[engine] ${config.sandbox ? "SANDBOX " : ""}server on http://127.0.0.1:${config.port}${webServer ? `, web on http://127.0.0.1:${config.webPort}` : ""} (vault: ${config.vaultPath}) after ${Math.round(performance.now())} ms`,
+);
 
 // Sandbox: the vault clone is never synced (the job queue starts paused in both modes). Otherwise the pull runs in
 // the background while the app loads (the status says "syncing" until it is done).
