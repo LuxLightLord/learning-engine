@@ -25,6 +25,8 @@ import { Markdown } from "./Markdown.tsx";
 import { McqCard } from "./McqCard.tsx";
 import { PauseBadge, PauseModal } from "./PauseModal.tsx";
 import { MathEditor } from "./MathEditor.tsx";
+import { PrototypeView } from "./PrototypeView.tsx";
+import { useSandbox } from "./sandbox.tsx";
 import { DRILL_AGENT, useEngine, type Attachment, type ChatItem, type Page, type Part } from "./useEngine.ts";
 
 /** Tools whose successful result is shown as a visible summary box (end of a calibration / lesson). */
@@ -265,6 +267,8 @@ const Item = memo(function Item({ item, h, activeDone, superseded }: { item: Cha
 					{item.parts.map((p, i) =>
 						p.kind === "text" ? (
 							<Markdown key={i} text={p.text} />
+						) : p.kind === "prototype" ? (
+							<PrototypeView key={i} part={p} />
 						) : p.kind === "thinking" ? (
 							<details key={i} className="thinking">
 								<summary>Thinking</summary>
@@ -333,6 +337,7 @@ const isPdfFile = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.
 /** page "memorera" (/memorera): the card pane instead of the course graph, with its own chat (Plans/memorera.md §5.2). */
 export function App({ page = "main" }: { page?: Page }) {
 	const e = useEngine(page);
+	const sandbox = useSandbox();
 	const { items, running, connected, agent, agents, sync, send, abort } = e;
 	const [text, setText] = useState("");
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -560,6 +565,15 @@ export function App({ page = "main" }: { page?: Page }) {
 							</option>
 						))}
 					</select>
+					{sandbox && (
+						<label className="model-choice" title="Sandbox: modell för chatten (byte mitt i chatten går när agenten är klar)">
+							Modell:{" "}
+							<select value={e.modelChoice} onChange={(ev) => e.setModel(ev.target.value as "claude" | "puppet")} disabled={!connected || running || !agent}>
+								<option value="claude">Claude</option>
+								<option value="puppet">Puppet</option>
+							</select>
+						</label>
+					)}
 					{agent && (
 						<span className="model">
 							{agent.model} · {agent.thinking}
@@ -620,7 +634,7 @@ export function App({ page = "main" }: { page?: Page }) {
 								{items.map((item, i) => (
 									<Item key={i} item={item} h={handlers} activeDone={doneActive?.index === i ? doneActive.id : undefined} superseded={superseded.get(i)} />
 								))}
-								{running && <div className="working">…</div>}
+								{running && <div className="working">{e.modelChoice === "puppet" ? "väntar på puppet…" : "…"}</div>}
 							</div>
 							{!atBottom && (
 								<div className="jump-wrap">

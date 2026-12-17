@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { WebSocketServer, type WebSocket } from "ws";
-import { createSessionForAgent } from "./agentSession.ts";
+import { createSessionForAgent, modelForChoice } from "./agentSession.ts";
+import { config } from "./config.ts";
+import { PUPPET_PROVIDER, registerPuppetSession, takePrototypes, unregisterPuppetSession } from "./sandbox/puppet.ts";
 import type {
 	ChatEvent,
 	ClientMessage,
@@ -11,6 +14,7 @@ import type {
 	ImageAttachment,
 	McqAnswer,
 	McqCard,
+	ModelChoice,
 	PhoneTarget,
 	ServerMessage,
 	SessionSeed,
@@ -156,6 +160,8 @@ const LOGGED: ReadonlySet<ServerMessage["type"]> = new Set<ServerMessage["type"]
 	"written",
 	"context_reset",
 	"auto_prompt",
+	"prototype",
+	"model_set",
 ]);
 
 /** The connection that has each saved chat open (a newer tab takes over). */
@@ -182,6 +188,14 @@ function currentRole(events: ChatEvent[], startRole: string): string {
 		if (ev.kind === "server" && ev.msg.type === "started" && !ev.msg.resumed) return ev.msg.agent;
 	}
 	return startRole;
+}
+
+/** Sandbox only (Plans/sandbox-plan.md): a start/resume/set_model model choice; undefined = claude. */
+function validModel(x: unknown): ModelChoice {
+	if (x === undefined || x === "claude") return "claude";
+	if (x !== "puppet") throw new Error(`Unknown model "${String(x)}" (claude | puppet).`);
+	if (!config.sandbox) throw new Error("The model choice exists only in the sandbox.");
+	return "puppet";
 }
 
 /** A chat was deleted (DELETE /api/chats/:id): a connection that has it open drops it. */
@@ -273,6 +287,10 @@ class Connection {
 	private session: AgentSession | undefined;
 	private unsubscribe: (() => void) | undefined;
 	private agentName: string | undefined;
+	/** Sandbox: the chat's model (claude / puppet); kept across role switches in the chat. */
+	private modelChoice: ModelChoice = "claude";
+	/** The open session's agent definition (set_model needs its Claude model). */
+	private def: AgentDefinition | undefined;
 	/** Saved chat of this connection (undefined until the first prompt). */
 	private chatId: string | undefined;
 	/** Open cards (MCQ / exercise / tenta card) waiting for an answer, by card id. */
@@ -541,6 +559,7 @@ class Connection {
 	private disposeSession(): void {
 		this.unsubscribe?.();
 		this.unsubscribe = undefined;
+		if (this.session) unregisterPuppetSession(this.session.sessionId);
 		this.session?.dispose();
 		this.session = undefined;
 		this.rejectPending("The chat was closed before the card was answered.");
@@ -560,6 +579,7 @@ class Connection {
 		try {
 			switch (msg.type) {
 				case "start":
+					this.modelChoice = validModel(msg.model);
 					if (msg.seed?.kind === "card") throw new Error("A card hand-in starts with Lämna in för rättning (card_submit).");
 					if (msg.seed) {
 						const { prompt, title } = await seedPrompt(msg.seed);
@@ -573,7 +593,11 @@ class Connection {
 					this.drillNext(msg.difficulty);
 					break;
 				case "resume":
+					this.modelChoice = validModel(msg.model);
 					await this.resume(msg.chat, msg.agent);
+					break;
+				case "set_model":
+					await this.setModel(validModel(msg.model));
 					break;
 				case "prompt":
 					await this.prompt(msg.text, msg.images ?? [], msg.files ?? [], msg.display_files ?? []);
@@ -693,14 +717,41 @@ class Connection {
 		const session = await createSessionForAgent(def, {
 			toolContext: { ui: this.ui },
 			sessionFile,
+			model: this.modelChoice,
 		});
 		this.session = session;
 		this.agentName = def.name;
+		this.def = def;
+		if (config.sandbox) {
+			registerPuppetSession(session.sessionId, {
+				agent: def.name,
+				chatId: () => (this.session === session ? (this.chatId ?? null) : null),
+				warn: (text) => {
+					if (this.session === session) this.send({ type: "toast", text, level: "warning" });
+				},
+			});
+		}
 		this.unsubscribe = session.subscribe((event) => {
 			const out = translate(event);
 			if (out) this.send(out);
+			// Sandbox: a puppet reply's prototype blocks follow its text (Plans/sandbox-plan.md step 4).
+			if (event.type === "message_end" && event.message.role === "assistant" && event.message.provider === PUPPET_PROVIDER) {
+				for (const p of takePrototypes(event.message.responseId)) this.send({ type: "prototype", id: randomUUID(), ...p });
+			}
 		});
 		return session;
+	}
+
+	/** Sandbox: switch the open chat's model (Claude: the agent's model and thinking level). Only when idle. */
+	private async setModel(choice: ModelChoice): Promise<void> {
+		const session = this.session;
+		if (!session || !this.def) throw new Error("No active chat. Start one first.");
+		if (this.isBusy()) throw new Error("The agent is still answering. Stop it or wait.");
+		const model = await modelForChoice(this.def, choice);
+		await session.setModel(model);
+		if (choice === "claude") session.setThinkingLevel(this.def.thinking);
+		this.modelChoice = choice;
+		this.send({ type: "model_set", model: `${session.model?.provider}/${session.model?.id}`, thinking: session.thinkingLevel });
 	}
 
 	/** Reopen a saved chat: its latest pi session (model context) + the transcript replay for the UI. */

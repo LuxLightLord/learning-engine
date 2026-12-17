@@ -20,6 +20,7 @@ import { ToolError } from "./tools/util.ts";
 import { applyReview, checkCard, createGroup, deleteGroup, memorizeFilters, memorizeOverview, memorizeState, pauseCard, putSettings, renameGroup, setCardGroups, unpauseAll } from "./memorize/store.ts";
 import { startOptimizer } from "./memorize/optimize.ts";
 import { emitPauseChanged } from "./pause.ts";
+import { PuppetReplyError, reply as puppetReply, waitForRequest } from "./sandbox/puppet.ts";
 
 const app = express();
 app.get("/api/health", (_req, res) => {
@@ -253,6 +254,28 @@ app.put("/api/memorize/card-groups", express.json(), async (req, res) => {
 		res.status(errStatus(err)).json({ error: (err as Error).message });
 	}
 });
+
+// Sandbox only (Plans/sandbox-plan.md step 3): the puppet's long-poll and reply, from this machine only.
+if (config.sandbox) {
+	const localOnly = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+		const ip = req.socket.remoteAddress ?? "";
+		if (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1") return next();
+		res.status(403).json({ error: "The puppet endpoints are local only." });
+	};
+	app.get("/api/puppet/wait", localOnly, async (req, res) => {
+		const r = await waitForRequest((fn) => res.on("close", fn));
+		if (res.headersSent || res.writableEnded || res.destroyed) return;
+		if (r) res.json(r);
+		else res.status(204).end();
+	});
+	app.post("/api/puppet/reply", localOnly, express.json({ limit: "5mb" }), (req, res) => {
+		try {
+			res.json(puppetReply(req.body));
+		} catch (err) {
+			res.status(err instanceof PuppetReplyError ? 400 : 500).json({ error: (err as Error).message });
+		}
+	});
+}
 
 const server = createServer(app);
 attachWebSocket(server);

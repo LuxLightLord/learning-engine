@@ -388,3 +388,4 @@ button.link:disabled { color: var(--muted); cursor: default; }
 .group-anchor { position: relative; }
 .group-popover { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 20; min-width: 220px; max-height: 320px; overflow-y: auto; background: #24262b; border: 1px solid #3a3d44; border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 4px 14px rgba(0,0,0,0.5); }
 .group-popover label { cursor: pointer; white-space: nowrap; }
+header .model-choice { font-size: 0.85em; color: var(--muted); }

@@ -8,6 +8,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { config } from "./config.ts";
+import type { ModelChoice } from "./protocol.ts";
+import { PUPPET_MODEL, PUPPET_PROVIDER, registerPuppet } from "./sandbox/puppet.ts";
 import { customToolsFor, type ToolContext } from "./tools/registry.ts";
 import { AgentLoadError, type AgentDefinition } from "./vault/agents.ts";
 
@@ -15,8 +17,22 @@ let modelRuntimePromise: Promise<ModelRuntime> | undefined;
 
 /** Default ModelRuntime: uses your pi login (~/.pi/agent/auth.json). Shared by all sessions. */
 function getModelRuntime(): Promise<ModelRuntime> {
-	modelRuntimePromise ??= ModelRuntime.create();
+	modelRuntimePromise ??= ModelRuntime.create().then((runtime) => {
+		// Sandbox: the puppet model (Plans/sandbox-plan.md step 3).
+		if (config.sandbox) registerPuppet(runtime);
+		return runtime;
+	});
 	return modelRuntimePromise;
+}
+
+/** The model of a choice: claude = the agent's model: from Agent/*.md, puppet = the sandbox puppet. */
+export async function modelForChoice(def: AgentDefinition, choice: ModelChoice = "claude") {
+	const runtime = await getModelRuntime();
+	if (choice === "claude") return findModel(runtime, def.model, def.name);
+	if (!config.sandbox) throw new Error("The puppet model exists only in the sandbox.");
+	const model = runtime.getModel(PUPPET_PROVIDER, PUPPET_MODEL);
+	if (!model) throw new Error("The puppet model isn't registered.");
+	return model;
 }
 
 /** Find a model by "provider/id", or by bare "id" among models you are logged in for. */
@@ -47,6 +63,8 @@ export interface SessionOptions {
 	sessionsDir?: string;
 	/** Reopen this pi session file (resumed chat) instead of starting a new one. A missing file falls back to a new session. */
 	sessionFile?: string;
+	/** Sandbox only: claude (default) or puppet. */
+	model?: ModelChoice;
 }
 
 /** Creates a persistent pi session for an agent definition loaded from the vault. */
@@ -54,7 +72,7 @@ export async function createSessionForAgent(def: AgentDefinition, opts: SessionO
 	const cwd = config.vaultPath;
 	const sessionsDir = opts.sessionsDir ?? config.sessionsDir;
 	const modelRuntime = await getModelRuntime();
-	const model = await findModel(modelRuntime, def.model, def.name);
+	const model = await modelForChoice(def, opts.model);
 
 	// Only vault content goes into the prompt: no pi extensions, context files (AGENTS.md),
 	// prompt templates or globally discovered skills.

@@ -35,8 +35,17 @@ export type PhoneTarget =
 	/** A Memorera write card's photo area. */
 	| { kind: "memorize_card"; card_id: string };
 
+/** Sandbox only (Plans/sandbox-plan.md): the chat's model. claude = the agent's model: from Agent/*.md; puppet = the AI in the terminal. */
+export type ModelChoice = "claude" | "puppet";
+
+/** Sandbox prototype block (puppet reply): free HTML in a sandboxed frame, or a playground component by name. */
+export type PrototypeBlock = { title: string; html: string } | { title: string; component: string; props: Record<string, unknown> };
+
 export type ClientMessage =
-	| { type: "start"; agent: string; seed?: SessionSeed }
+	/** model: sandbox only (default claude). */
+	| { type: "start"; agent: string; seed?: SessionSeed; model?: ModelChoice }
+	/** Sandbox only: switch the open chat's model (only when idle); answered with model_set. */
+	| { type: "set_model"; model: ModelChoice }
 	/**
 	 * Switch role within the current chat (Teacher ⇄ Driller): a divider (context_reset), then a fresh session of
 	 * the seed's role with its first prompt. Drilla (kind drill), Nästa item / Tillbaka till Teachern (kind teach). Only when idle.
@@ -51,7 +60,7 @@ export type ClientMessage =
 	/** QR for the phone upload page (answered with phone_token). */
 	| { type: "phone_token_request"; target: PhoneTarget }
 	/** Reopen a saved chat; agent = fallback role for a new chat if the saved chat no longer exists. */
-	| { type: "resume"; chat: string; agent: string }
+	| { type: "resume"; chat: string; agent: string; model?: ModelChoice }
 	/**
 	 * files: vault paths of attachments stored via POST /api/upload (roles with uploads: material).
 	 * display_files: attachment names as shown on the user bubble (saved in the chat transcript).
@@ -495,6 +504,10 @@ export type ServerMessage =
 	| { type: "context_reset"; label: string }
 	/** Mastery/progress/difficulties/graph changed: refetch the course graph (subject omitted = any). */
 	| { type: "graph_changed"; subject?: string }
+	/** Sandbox: the open chat's model changed (set_model); model as in started ("provider/id"). */
+	| { type: "model_set"; model: string; thinking: string }
+	/** Sandbox: a prototype block of a puppet reply (saved in the transcript). */
+	| ({ type: "prototype"; id: string } & PrototypeBlock)
 	/** Pause reminder state (on connect and on every change): answered points since max(now − 1 h, taken_at). */
 	| { type: "pause"; threshold: number; taken_at: string | null; entries: { at: string; points: number }[] };
 

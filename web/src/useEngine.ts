@@ -10,7 +10,9 @@ import type {
 	JobsStateMessage,
 	McqAnswer,
 	McqResult,
+	ModelChoice,
 	PhoneTarget,
+	PrototypeBlock,
 	ServerMessage,
 	SessionSeed,
 	SyncState,
@@ -75,8 +77,12 @@ export type ExercisePart = {
 	result?: ExerciseResult;
 };
 
+/** Sandbox prototype block of a puppet reply (Plans/sandbox-plan.md step 4). */
+export type PrototypePart = { kind: "prototype"; id: string } & PrototypeBlock;
+
 export type Part =
 	| { kind: "text"; text: string }
+	| PrototypePart
 	| { kind: "thinking"; text: string }
 	| { kind: "tool"; id: string; name: string; args: unknown; status: "running" | "ok" | "error"; result?: string; details?: unknown }
 	| McqPart
@@ -188,6 +194,8 @@ const CHAT_KEYS: Record<Page, string> = { main: "engine.chat", memorera: "engine
 /** A new chat on the Memorera page defaults to the CardMaker. */
 const PAGE_FALLBACK: Record<Page, string> = { main: FALLBACK_AGENT, memorera: "CardMaker" };
 const TOAST_MS = 8000;
+/** Sandbox: the model of new chats (Claude / Puppet). Only ever set on the sandbox origin (its own port). */
+const MODEL_KEY = "engine.model";
 const INTERRUPTED_NOTICE = "Den senaste turen avbröts (Engine eller sidan startades om).";
 
 function initialAgent(page: Page): string {
@@ -264,6 +272,12 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 		}
 		case "context_reset":
 			return [...items, { role: "divider", label: msg.label }];
+		case "model_set":
+			return [...items, { role: "system", text: `Modell: ${msg.model}` }];
+		case "prototype": {
+			const { type: _t, ...block } = msg;
+			return updateTurn(items, (parts) => [...parts, { kind: "prototype", ...block }]);
+		}
 		default:
 			return items;
 	}
@@ -360,6 +374,9 @@ export function useEngine(page: Page = "main") {
 	const [now, setNow] = useState(() => Date.now());
 	const wsRef = useRef<WebSocket | undefined>(undefined);
 	const wantedAgent = useRef(initialAgent(page));
+	/** Sandbox: the model choice sent with start/resume (unset outside the sandbox). */
+	const wantedModel = useRef(storeGet(MODEL_KEY) as ModelChoice | null);
+	const modelOpt = useCallback(() => (wantedModel.current ? { model: wantedModel.current } : {}), []);
 	const toastId = useRef(0);
 	const previewId = useRef(0);
 	const previewWaiters = useRef(new Map<string, (r: { latex: string | null; error?: string }) => void>());
@@ -393,6 +410,9 @@ export function useEngine(page: Page = "main") {
 			// Chat items (shared with the transcript replay).
 			setItems((it) => reduceItems(it, msg));
 			switch (msg.type) {
+				case "model_set":
+					setAgent((a) => (a ? { ...a, model: msg.model, thinking: msg.thinking } : a));
+					break;
 				case "started":
 					setAgent({ agent: msg.agent, model: msg.model, thinking: msg.thinking, tools: msg.tools, uploads: msg.uploads });
 					if (msg.auto_prompt) setRunning(true);
@@ -419,7 +439,7 @@ export function useEngine(page: Page = "main") {
 					rememberChat(null);
 					setItems(msg.type === "chat_taken_over" ? [{ role: "notice", text: "Chatten öppnades i en annan flik." }] : []);
 					setRunning(false);
-					sendRaw({ type: "start", agent: wantedAgent.current });
+					sendRaw({ type: "start", agent: wantedAgent.current, ...modelOpt() });
 					break;
 				case "graph_changed":
 					setGraphVersion((v) => v + 1);
@@ -461,7 +481,7 @@ export function useEngine(page: Page = "main") {
 				}
 			}
 		},
-		[addToast, sendRaw, rememberChat, page, AGENT_KEY],
+		[addToast, sendRaw, rememberChat, page, AGENT_KEY, modelOpt],
 	);
 
 	// Agent list for the picker.
@@ -488,7 +508,9 @@ export function useEngine(page: Page = "main") {
 				const chat = storeGet(CHAT_KEY);
 				ws.send(
 					JSON.stringify(
-						(chat ? { type: "resume", chat, agent: wantedAgent.current } : { type: "start", agent: wantedAgent.current }) satisfies ClientMessage,
+						(chat
+							? { type: "resume", chat, agent: wantedAgent.current, ...modelOpt() }
+							: { type: "start", agent: wantedAgent.current, ...modelOpt() }) satisfies ClientMessage,
 					),
 				);
 			};
@@ -504,7 +526,7 @@ export function useEngine(page: Page = "main") {
 			window.clearTimeout(retry);
 			wsRef.current?.close();
 		};
-	}, [handle, CHAT_KEY]);
+	}, [handle, CHAT_KEY, modelOpt]);
 
 	const send = useCallback(
 		async (text: string, attachments: Attachment[]) => {
@@ -621,8 +643,8 @@ export function useEngine(page: Page = "main") {
 		rememberChat(null);
 		setItems([]);
 		setRunning(false);
-		sendRaw({ type: "start", agent: wantedAgent.current });
-	}, [sendRaw, rememberChat]);
+		sendRaw({ type: "start", agent: wantedAgent.current, ...modelOpt() });
+	}, [sendRaw, rememberChat, modelOpt]);
 
 	/** Switching agent starts a new chat; the choice is remembered. */
 	const switchAgent = useCallback(
@@ -632,9 +654,9 @@ export function useEngine(page: Page = "main") {
 			rememberChat(null);
 			setItems([]);
 			setRunning(false);
-			sendRaw({ type: "start", agent: name });
+			sendRaw({ type: "start", agent: name, ...modelOpt() });
 		},
-		[sendRaw, rememberChat],
+		[sendRaw, rememberChat, modelOpt],
 	);
 
 	/** Reopen a saved chat (Chattar panel); replaces the current chat. */
@@ -642,9 +664,9 @@ export function useEngine(page: Page = "main") {
 		(id: string) => {
 			setItems([]);
 			setRunning(false);
-			sendRaw({ type: "resume", chat: id, agent: wantedAgent.current });
+			sendRaw({ type: "resume", chat: id, agent: wantedAgent.current, ...modelOpt() });
 		},
-		[sendRaw],
+		[sendRaw, modelOpt],
 	);
 
 	/** A remembered agent that no longer exists (e.g. a removed role) falls back to the page's default. */
@@ -665,9 +687,9 @@ export function useEngine(page: Page = "main") {
 			rememberChat(null);
 			setItems([]);
 			setRunning(false);
-			sendRaw({ type: "start", agent: name, seed });
+			sendRaw({ type: "start", agent: name, seed, ...modelOpt() });
 		},
-		[sendRaw, rememberChat, page, AGENT_KEY],
+		[sendRaw, rememberChat, page, AGENT_KEY, modelOpt],
 	);
 
 	/** Switch role within the current chat (Drilla / Nästa item / Tillbaka till Teachern): divider + fresh session. */
@@ -686,6 +708,18 @@ export function useEngine(page: Page = "main") {
 		},
 		[sendRaw],
 	);
+
+	/** Sandbox: Claude / Puppet for the open chat (set_model, only when idle) and for new chats. */
+	const setModel = useCallback(
+		(model: ModelChoice) => {
+			wantedModel.current = model;
+			storeSet(MODEL_KEY, model);
+			sendRaw({ type: "set_model", model });
+		},
+		[sendRaw],
+	);
+	/** The open chat's model as a choice (from the started / model_set model string). */
+	const modelChoice: ModelChoice = agent?.model.startsWith("puppet/") ? "puppet" : "claude";
 
 	const jobsStart = useCallback(() => sendRaw({ type: "jobs_start" }), [sendRaw]);
 	const jobsPause = useCallback(() => sendRaw({ type: "jobs_pause" }), [sendRaw]);
@@ -741,6 +775,8 @@ export function useEngine(page: Page = "main") {
 		startSeeded,
 		switchTo,
 		drillNext,
+		setModel,
+		modelChoice,
 		graphVersion,
 		jobsStart,
 		jobsPause,
