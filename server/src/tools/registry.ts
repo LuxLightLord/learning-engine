@@ -64,7 +64,7 @@ export interface ToolUi {
 	cardIdForAttempt(attemptId: string): string | undefined;
 	/** Show the Grader's tenta card and wait for the photos (same rejection rules as askMcq). */
 	askWritten(card: WrittenCard, signal: AbortSignal | undefined, restore: CardRestore): Promise<WrittenAnswer>;
-	/** show_example: the worked-example player (Plans/worked-examples-plan.md). */
+	/** show_example: the worked-example player (Archive/worked-examples-plan.md). */
 	showExample(view: ExampleView): void;
 	/** A step of a shown example got a new state (step: 1-based). */
 	updateExample(id: string, step: number, state: ExampleStepState): void;

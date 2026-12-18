@@ -1,6 +1,6 @@
 /**
  * Tests of the worked examples' hidden lines, the bundled-lines queue and the pause / feedback rules
- * (Plans/worked-examples-plan.md, Phase 2): `npx tsx src/teaching/exampleLines.test.ts` (from server/).
+ * (Archive/worked-examples-plan.md, Phase 2): `npx tsx src/teaching/exampleLines.test.ts` (from server/).
  */
 import assert from "node:assert/strict";
 import type { ChatEvent, ExampleContent, ExampleStepState } from "../protocol.ts";

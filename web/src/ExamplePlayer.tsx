@@ -1,5 +1,5 @@
 /**
- * The worked-example player (Plans/worked-examples-plan.md, a React port of the prototype in
+ * The worked-example player (Archive/worked-examples-plan.md, a React port of the prototype in
  * E:\Learning\Sandbox\proto\worked-example\gen.mjs): subgoal steps in a list (chips when narrow), a board that fills up
  * step by step (earlier steps dimmed), colour pulses on \hl / \hlb, a Varför? box per step, Föregående / Nästa steg /
  * Spela upp / Visa allt, and ←/→ while the focus is in the block. The lines of the current step appear one by one

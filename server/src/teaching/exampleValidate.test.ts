@@ -1,5 +1,5 @@
 /**
- * Tests of show_example's validation and the highlight macros (Plans/worked-examples-plan.md, Phase 1 step 7):
+ * Tests of show_example's validation and the highlight macros (Archive/worked-examples-plan.md, Phase 1 step 7):
  * `npx tsx src/teaching/exampleValidate.test.ts` (from server/).
  */
 import assert from "node:assert/strict";

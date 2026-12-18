@@ -295,7 +295,7 @@ const TEACH_PROMPT = { test: "Testa mig", continue: "Fortsätt" } as const;
 const guardText = (attemptId: string) =>
 	`[Engine] No give_feedback for attempt [${attemptId}]. The user has seen no feedback on that card: call give_feedback now.`;
 
-/** Worked examples (Plans/worked-examples-plan.md): refusal texts. */
+/** Worked examples (Archive/worked-examples-plan.md): refusal texts. */
 const REFUSED_OLD_EXAMPLE = "Exemplet hör till ett tidigare sammanhang i chatten.";
 const REFUSED_EXPLAIN_WAITING = "En förklaring väntar redan på Teachern.";
 
@@ -1173,7 +1173,7 @@ export class ChatRuntime {
 		this.runDetached(prompt, photos);
 	}
 
-	// ---------- worked examples (Plans/worked-examples-plan.md, Phase 2) ----------
+	// ---------- worked examples (Archive/worked-examples-plan.md, Phase 2) ----------
 
 	/** The ids of the examples shown in the current pi session (its show_example results). */
 	private sessionExamples(): Set<string> {
@@ -1287,7 +1287,7 @@ export class ChatRuntime {
 	}
 
 	/**
-	 * Fråga om steget (Plans/worked-examples-plan.md, Phase 3): answered by a side session in memory with the main
+	 * Fråga om steget (Archive/worked-examples-plan.md, Phase 3): answered by a side session in memory with the main
 	 * session's model, system prompt, tools and a copy of its messages (so the prompt cache hits); only
 	 * answer_step_question works there. The answer is shown under the step and saved; the main conversation gets one
 	 * trace line (queued for the next prompt). One question at a time per example; also while a turn runs.

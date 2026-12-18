@@ -32,7 +32,7 @@ const FEEDBACK_TOOL = "give_feedback";
 /** show_example: a placeholder while its call streams / runs, then the player (its example message replaces it). */
 export const SHOW_EXAMPLE_TOOL = "show_example";
 
-/** The worked-example player (Plans/worked-examples-plan.md). id = the example id (view.kind is the example's own kind). */
+/** The worked-example player (Archive/worked-examples-plan.md). id = the example id (view.kind is the example's own kind). */
 export type ExamplePart = { kind: "example"; id: string; view: ExampleView };
 
 /** give_feedback's box under a card (Archive/conversation-flow-plan.md 1.4). sent: the follow-up answer is on its way. */

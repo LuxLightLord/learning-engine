@@ -1,5 +1,5 @@
 /**
- * show_example's validation (Plans/worked-examples-plan.md, Proposed details): the structure rules (steps, lines,
+ * show_example's validation (Archive/worked-examples-plan.md, Proposed details): the structure rules (steps, lines,
  * pauses) and every LaTeX string parsed with KaTeX (display LaTeX, LaTeX column cells, and the $…$ math in every prose
  * field). An error is a ToolError naming the step and line, so the model fixes it before the user sees anything.
  * Pure (no database): tested by exampleValidate.test.ts.

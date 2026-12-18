@@ -1,5 +1,5 @@
 /**
- * Worked examples (Plans/worked-examples-plan.md, Phase 2): the hidden texts the Teacher gets about the user's work in
+ * Worked examples (Archive/worked-examples-plan.md, Phase 2): the hidden texts the Teacher gets about the user's work in
  * an example, the queue of bundled lines (prepended to the next prompt) and the pause rules. Pure (tested by
  * exampleLines.test.ts).
  */

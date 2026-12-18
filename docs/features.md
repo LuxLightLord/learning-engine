@@ -70,7 +70,7 @@ Metod / Vanliga fel / Koppling → a muted Källor line; ask questions in the ch
 The topic ends with a tenta check graded by the Grader (**Till tentan**, see below); back in the Teacher
 (**Tillbaka till Teachern**) it marks the node done or reopens weak items. The Teacher prompt includes a one-shot example (`examples: [_TeacherExample]`).
 
-- **Worked example** (`show_example`; `Plans/worked-examples-plan.md`): a step player in the chat, wider than the
+- **Worked example** (`show_example`; `Archive/worked-examples-plan.md`): a step player in the chat, wider than the
   text column (up to 1200 px; the step list on the left from 1000 px block width, numbered chips when narrower).
   Subgoal steps, a board that fills up (earlier steps dimmed), colour pulses on what changes (`\hl{…}` blue,
   `\hlb{…}` orange), a **Varför?** box per step, **Föregående / Nästa steg / Spela upp / Visa allt** and ←/→ while

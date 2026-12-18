@@ -18,7 +18,7 @@ const INLINE: Components = { p: ({ children }) => <span>{children}</span> };
 
 /**
  * Memoized: re-parsing markdown + KaTeX on every parent render (e.g. each keystroke in the chat box) is slow.
- * example: the worked-example player's math (\hl / \hlb highlights, Plans/worked-examples-plan.md); inline: no paragraphs.
+ * example: the worked-example player's math (\hl / \hlb highlights, Archive/worked-examples-plan.md); inline: no paragraphs.
  */
 export const Markdown = memo(function Markdown({ text, example, inline }: { text: string; example?: boolean; inline?: boolean }) {
 	const katexOpts = example ? { macros: { ...katexMacros(), ...EXAMPLE_MACROS }, trust: exampleTrust, strict: false } : { macros: katexMacros() };

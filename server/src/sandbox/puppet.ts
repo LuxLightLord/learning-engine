@@ -42,7 +42,7 @@ export interface PuppetRequestView {
 	full_path: string;
 	/** Tool names of the session (a reply may only call these). */
 	tools: string[];
-	/** A step-question side session (Plans/worked-examples-plan.md Phase 3): answer with answer_step_question. */
+	/** A step-question side session (Archive/worked-examples-plan.md Phase 3): answer with answer_step_question. */
 	side?: boolean;
 }
 

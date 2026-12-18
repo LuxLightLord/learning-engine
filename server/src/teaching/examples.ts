@@ -1,5 +1,5 @@
 /**
- * Worked examples in the Teacher's förklaring (Plans/worked-examples-plan.md): show_example shows the step player in the
+ * Worked examples in the Teacher's förklaring (Archive/worked-examples-plan.md): show_example shows the step player in the
  * chat and returns at once; every example is stored per item (worked_examples) with the user's state per step, so the
  * player is restored after a reload and the Teacher sees the item's earlier examples (get_item, start_teaching).
  */

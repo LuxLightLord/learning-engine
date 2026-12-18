@@ -1,5 +1,5 @@
 /**
- * Worked examples (Plans/worked-examples-plan.md): the TeX rules shared by the server's validation and the web's player
+ * Worked examples (Archive/worked-examples-plan.md): the TeX rules shared by the server's validation and the web's player
  * (pure, no imports; the web imports this file directly). In step LaTeX `\hl{…}` marks what changes (blue) and
  * `\hlb{…}` a second thing (orange); both become `\htmlClass{hl-a|hl-b}{…}`, and KaTeX trusts only those two classes.
  */

@@ -188,7 +188,7 @@ export interface FeedbackBox {
 	continue_button: boolean;
 }
 
-// ---------- worked examples (show_example, Plans/worked-examples-plan.md) ----------
+// ---------- worked examples (show_example, Archive/worked-examples-plan.md) ----------
 
 /** A board line: display LaTeX, a prose note (Markdown + $…$), or two columns (a cell starting with "!" is prose). */
 export type ExampleLine = string | { note: string } | { cols: [string, string] };
@@ -620,7 +620,7 @@ export type ServerMessage =
 	| ({ type: "feedback" } & FeedbackBox)
 	/** The feedback box's follow-up question was answered / skipped / stopped. */
 	| { type: "feedback_update"; id: string; follow_up: FollowUpView }
-	/** show_example: the worked-example player (saved in the transcript; Plans/worked-examples-plan.md). */
+	/** show_example: the worked-example player (saved in the transcript; Archive/worked-examples-plan.md). */
 	| ({ type: "example" } & ExampleView)
 	/** A hidden Förklara turn started (no chat bubble; the tabs show the working indicator). */
 	| { type: "example_turn"; id: string; step: number }

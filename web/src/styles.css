@@ -425,7 +425,7 @@ header .model-choice { font-size: 0.85em; color: var(--muted); }
 .drill-reason { color: var(--muted); font-size: 0.85em; margin: -4px 0 8px; }
 .teach-actions { margin: 4px 0 10px; }
 
-/* Worked-example player (show_example, Plans/worked-examples-plan.md; ported from the prototype's gen.mjs). The chat pane
+/* Worked-example player (show_example, Archive/worked-examples-plan.md; ported from the prototype's gen.mjs). The chat pane
    is a size container: the block is wider than the text column (up to 1200 px, the pane minus a margin), centred on it. */
 .chat { container-type: inline-size; container-name: chatpane; }
 .example-wrap { --ex-w: min(1200px, calc(100cqw - 48px)); width: var(--ex-w); max-width: none; margin: 12px 0 12px calc((100% - var(--ex-w)) / 2); }

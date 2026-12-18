@@ -1,5 +1,5 @@
 /**
- * /playground: the worked-example player (Plans/worked-examples-plan.md) in its states, with made-up data from the
+ * /playground: the worked-example player (Archive/worked-examples-plan.md) in its states, with made-up data from the
  * sandbox prototypes (E:\Learning\Sandbox\proto\worked-example\: konvradie, leibniz, likformig).
  */
 import type { ExampleContent, ExampleStepState } from "../../../server/src/protocol.ts";
