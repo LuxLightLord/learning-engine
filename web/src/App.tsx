@@ -20,6 +20,7 @@ import { IdleContext, MockCard } from "./MockCard.tsx";
 import { QrButton, readImage, type RequestPhoneToken, type SubscribePhone } from "./PhotoDrop.tsx";
 import { WrittenCard } from "./WrittenCard.tsx";
 import { GraphPane } from "./GraphPane.tsx";
+import { heldCards } from "./heldCards.ts";
 import { MemorizePane } from "./MemorizePane.tsx";
 import { JobsPanel, jobsBadge } from "./JobsPanel.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -313,6 +314,7 @@ const Item = memo(function Item({
 	activeDone,
 	continueBox,
 	superseded,
+	held,
 }: {
 	item: ChatItem;
 	h: ItemHandlers;
@@ -320,6 +322,8 @@ const Item = memo(function Item({
 	/** The feedback box that shows Fortsätt (only passed to the item holding it); enabled when idle. */
 	continueBox?: { id: string; enabled: boolean };
 	superseded?: string;
+	/** Cards (comma-joined ids) whose key waits for the feedback. */
+	held?: string;
 }) {
 	switch (item.role) {
 		case "user":
@@ -358,9 +362,9 @@ const Item = memo(function Item({
 								<div className="thinking-text">{p.text}</div>
 							</details>
 						) : p.kind === "mcq" ? (
-							<McqCard key={i} part={p} onAnswer={h.onMcqAnswer} />
+							<McqCard key={i} part={p} onAnswer={h.onMcqAnswer} keyHidden={!!held?.split(",").includes(p.id)} />
 						) : p.kind === "exercise" ? (
-							<ExerciseCard key={i} part={p} onAnswer={h.onExerciseAnswer} requestPreview={h.requestPreview} />
+							<ExerciseCard key={i} part={p} onAnswer={h.onExerciseAnswer} requestPreview={h.requestPreview} keyHidden={!!held?.split(",").includes(p.id)} />
 						) : p.kind === "feedback" ? (
 							<FeedbackBlock
 								key={i}
@@ -628,6 +632,7 @@ export function App({ page = "main" }: { page?: Page }) {
 	);
 	const doneBox = useMemo(() => latestActionBox(items), [items]);
 	const superseded = useMemo(() => supersededGradings(items), [items]);
+	const held = useMemo(() => heldCards(items, running), [items, running]);
 
 	// Phone photos for the composer (📱) become attachments.
 	useEffect(
@@ -752,6 +757,7 @@ export function App({ page = "main" }: { page?: Page }) {
 										activeDone={doneActive?.index === i ? doneActive.id : undefined}
 										continueBox={continueBox?.index === i ? { id: continueBox.id, enabled: continueEnabled } : undefined}
 										superseded={superseded.get(i)}
+										held={held.get(i)}
 									/>
 								))}
 								{showTestMe && (

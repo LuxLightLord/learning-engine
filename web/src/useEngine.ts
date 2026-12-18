@@ -65,6 +65,8 @@ export type McqPart = {
 	status: "open" | "sent" | "done" | "aborted";
 	answer?: McqAnswer;
 	result?: McqResult;
+	/** The stored attempt (from the result): matches give_feedback's box to the card. */
+	attempt_id?: string;
 };
 
 export type ExercisePart = {
@@ -81,6 +83,8 @@ export type ExercisePart = {
 	status: "open" | "sent" | "done" | "aborted";
 	answer?: ExerciseAnswer;
 	result?: ExerciseResult;
+	/** The stored attempt (from the result): matches give_feedback's box to the card. */
+	attempt_id?: string;
 };
 
 /** Sandbox prototype block of a puppet reply (Plans/sandbox-plan.md step 4). */
@@ -291,12 +295,12 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 			return updateFeedback(items, msg.id, (p) => ({ ...p, sent: false, follow_up: msg.follow_up }));
 		case "exercise_result": {
 			// A later result for a done card is a re-judge (give_feedback): it replaces the shown result.
-			const { type: _t, id, attempt_id: _a, ...result } = msg;
-			return updateExercise(items, id, (p) => ({ ...p, status: "done", result }));
+			const { type: _t, id, attempt_id, ...result } = msg;
+			return updateExercise(items, id, (p) => ({ ...p, status: "done", result, ...(attempt_id ? { attempt_id } : {}) }));
 		}
 		case "mcq_result": {
-			const { type: _t, id, attempt_id: _a, ...result } = msg;
-			return updateMcq(items, id, (p) => ({ ...p, status: "done", result }));
+			const { type: _t, id, attempt_id, ...result } = msg;
+			return updateMcq(items, id, (p) => ({ ...p, status: "done", result, ...(attempt_id ? { attempt_id } : {}) }));
 		}
 		case "context_reset":
 			return [...items, { role: "divider", label: msg.label }];

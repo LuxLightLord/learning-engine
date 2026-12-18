@@ -25,7 +25,8 @@ export function typingInField(): boolean {
  * Svara, Vet inte. Keys while open: 1–5 pick, ←/→ slider ±10 (only with a slider), Enter = Svara. After answering: right/wrong, key,
  * item · level, "Varför?" for the explanation and "Dina tankar".
  */
-export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: string, answer: McqAnswer) => void }) {
+/** keyHidden: the key highlight and Varför? wait for the feedback (Plans/conversation-flow-plan.md); the verdict shows. */
+export function McqCard({ part, onAnswer, keyHidden }: { part: McqPart; onAnswer: (id: string, answer: McqAnswer) => void; keyHidden?: boolean }) {
 	const [selected, setSelected] = useState<number | null>(null);
 	const [confidence, setConfidence] = useState<number | null>(null);
 	const [showWhy, setShowWhy] = useState(false);
@@ -73,7 +74,7 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 		const cls = ["mcq-option"];
 		if (open && selected === i) cls.push("selected");
 		if (r) {
-			if (i === r.correct_index) cls.push("key");
+			if (i === r.correct_index && !keyHidden) cls.push("key");
 			if (a?.answer_index === i && i !== r.correct_index) cls.push("wrong");
 			if (a?.answer_index === i) cls.push("chosen");
 		} else if (!open && a?.answer_index === i) cls.push("chosen");
@@ -146,10 +147,14 @@ export function McqCard({ part, onAnswer }: { part: McqPart; onAnswer: (id: stri
 							· {r.item} · {LEVEL_SV[r.level] ?? r.level}
 						</span>
 					</div>
-					<button className="mcq-why-toggle" onClick={() => setShowWhy((s) => !s)}>
-						{showWhy ? "Dölj" : "Varför?"}
-					</button>
-					{showWhy && (
+					{keyHidden ? (
+						<div className="muted small key-waits">Facit visas efter återkopplingen.</div>
+					) : (
+						<button className="mcq-why-toggle" onClick={() => setShowWhy((s) => !s)}>
+							{showWhy ? "Dölj" : "Varför?"}
+						</button>
+					)}
+					{showWhy && !keyHidden && (
 						<div className="mcq-why">
 							<Markdown text={r.explanation} />
 						</div>

@@ -57,6 +57,9 @@ export function Playground() {
 						<McqCard part={s.part} onAnswer={noop} />
 					</State>
 				))}
+				<State label="Fel · facit väntar på återkopplingen">
+					<McqCard part={{ ...mcqStates.find((x) => x.label === "Fel")!.part, id: "pg-mcq-held" }} onAnswer={noop} keyHidden />
+				</State>
 			</Section>
 			<Section title="ExerciseCard">
 				{exerciseStates.map((s) => (
@@ -64,6 +67,9 @@ export function Playground() {
 						<ExerciseCard part={s.part} onAnswer={noop} requestPreview={fakePreview} />
 					</State>
 				))}
+				<State label="Delvis rätt · facit väntar på återkopplingen">
+					<ExerciseCard part={{ ...exerciseStates.find((x) => x.label === "Delvis rätt")!.part, id: "pg-ex-held" }} onAnswer={noop} requestPreview={fakePreview} keyHidden />
+				</State>
 			</Section>
 			<Section title="FeedbackBlock">
 				{feedbackStates.map((s) => (

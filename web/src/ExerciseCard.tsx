@@ -153,7 +153,7 @@ export function AnswerField({
 const checkedBy = (c: ExerciseResultPart["checked_by"]) => (c === "sympy" ? "SymPy" : "AI");
 
 /** One part's row after answering (multi-part cards): label, answer, ✓/✗/Rättas…, who checked, key, note. */
-function PartResult({ p, type }: { p: ExerciseResultPart; type: ExerciseAnswerType | undefined }) {
+function PartResult({ p, type, keyHidden }: { p: ExerciseResultPart; type: ExerciseAnswerType | undefined; keyHidden?: boolean }) {
 	const mark =
 		p.status === "correct"
 			? { text: "✓", cls: "right" }
@@ -174,10 +174,12 @@ function PartResult({ p, type }: { p: ExerciseResultPart; type: ExerciseAnswerTy
 				{mark && <span className={`mcq-verdict ${mark.cls}`}>{mark.text}</span>}
 				{p.checked_by && <span className="muted small">rättad av {checkedBy(p.checked_by)}</span>}
 			</div>
-			<div className="exercise-key">
-				<span className="muted">Svar: </span>
-				<Markdown text={p.answer_display} />
-			</div>
+			{!keyHidden && (
+				<div className="exercise-key">
+					<span className="muted">Svar: </span>
+					<Markdown text={p.answer_display} />
+				</div>
+			)}
 			{p.note && <div className="muted small">{p.note}</div>}
 		</div>
 	);
@@ -187,16 +189,19 @@ function PartResult({ p, type }: { p: ExerciseResultPart; type: ExerciseAnswerTy
  * Teacher exercise card. Open: problem, 1+ calculator-style answer fields (each with a live SymPy
  * preview), Thoughtbox, Svara, Vet inte. Empty fields = "vet inte" for that part. Keys: Enter in a field
  * = next field, in the last field (or outside a field) = Svara. After answering: Rätt / Delvis rätt / Fel
- * (or "Rättas…" until the Teacher judges), each part's answer and key, and "Visa lösning".
+ * (or "Rättas…" until the Teacher judges), each part's answer and key, and "Visa lösning". keyHidden: the keys and
+ * the solution wait for the feedback (Plans/conversation-flow-plan.md); the verdict and the answers show.
  */
 export function ExerciseCard({
 	part,
 	onAnswer,
 	requestPreview,
+	keyHidden,
 }: {
 	part: ExercisePart;
 	onAnswer: (id: string, answer: ExerciseAnswer) => void;
 	requestPreview: RequestPreview;
+	keyHidden?: boolean;
 }) {
 	const n = part.parts.length;
 	const [texts, setTexts] = useState<string[]>(() => part.parts.map(() => ""));
@@ -315,18 +320,24 @@ export function ExerciseCard({
 								</div>
 							)}
 							{single.note && <div className="muted small">{single.note}</div>}
-							<div className="exercise-key">
-								<span className="muted">Svar: </span>
-								<Markdown text={single.answer_display} />
-							</div>
+							{!keyHidden && (
+								<div className="exercise-key">
+									<span className="muted">Svar: </span>
+									<Markdown text={single.answer_display} />
+								</div>
+							)}
 						</>
 					) : (
-						r.parts.map((p, i) => <PartResult key={i} p={p} type={part.parts[i]?.answer_type} />)
+						r.parts.map((p, i) => <PartResult key={i} p={p} type={part.parts[i]?.answer_type} keyHidden={keyHidden} />)
 					)}
-					<button className="mcq-why-toggle" onClick={() => setShowSolution((s) => !s)}>
-						{showSolution ? "Dölj lösning" : "Visa lösning"}
-					</button>
-					{showSolution && (
+					{keyHidden ? (
+						<div className="muted small key-waits">Facit visas efter återkopplingen.</div>
+					) : (
+						<button className="mcq-why-toggle" onClick={() => setShowSolution((s) => !s)}>
+							{showSolution ? "Dölj lösning" : "Visa lösning"}
+						</button>
+					)}
+					{showSolution && !keyHidden && (
 						<div className="mcq-why">
 							<Markdown text={r.solution} />
 						</div>
