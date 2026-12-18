@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { McqAnswer } from "../../server/src/protocol.ts";
 import { DifficultyChip } from "./DrillPicker.tsx";
+import { getDraft, useDraft } from "./drafts.ts";
 import { Markdown } from "./Markdown.tsx";
 import { Thoughtbox, thoughtsOf, useThoughtbox } from "./Thoughtbox.tsx";
 import type { McqPart } from "./useEngine.ts";
@@ -8,6 +9,9 @@ import type { McqPart } from "./useEngine.ts";
 const LEVEL_SV: Record<number, string> = { 1: "känner till", 2: "förstår", 3: "kan tillämpa" };
 const letter = (i: number) => String.fromCharCode(65 + i);
 const SLIDER_STEP = 10;
+
+/** An MCQ card's unsent input (drafts.ts). */
+type McqDraft = { selected: number | null; confidence: number | null; thoughts: string };
 
 /** Points with a Swedish decimal comma: 2 → "2 p", 0.5 → "0,5 p". */
 export const fmtPoints = (n: number) => `${String(n).replace(".", ",")} p`;
@@ -27,14 +31,17 @@ export function typingInField(): boolean {
  */
 /** keyHidden: the key highlight and Varför? wait for the feedback (Plans/conversation-flow-plan.md); the verdict shows. */
 export function McqCard({ part, onAnswer, keyHidden }: { part: McqPart; onAnswer: (id: string, answer: McqAnswer) => void; keyHidden?: boolean }) {
-	const [selected, setSelected] = useState<number | null>(null);
-	const [confidence, setConfidence] = useState<number | null>(null);
+	const open = part.status === "open";
+	/** Unsent input from before (drafts.ts), read once while the card is open. */
+	const [draft] = useState(() => (open ? getDraft<McqDraft>(part.id) : undefined));
+	const [selected, setSelected] = useState<number | null>(() => (typeof draft?.selected === "number" && draft.selected < part.options.length ? draft.selected : null));
+	const [confidence, setConfidence] = useState<number | null>(() => (typeof draft?.confidence === "number" ? draft.confidence : null));
 	const [showWhy, setShowWhy] = useState(false);
 	const [showThoughts, setShowThoughts] = useState(false);
-	const tb = useThoughtbox(part.id);
+	const tb = useThoughtbox(part.id, typeof draft?.thoughts === "string" ? draft.thoughts : "");
 	const statusRef = useRef(part.status);
 	statusRef.current = part.status;
-	const open = part.status === "open";
+	useDraft(part.id, open, { selected, confidence, thoughts: tb.value } satisfies McqDraft, selected === null && confidence === null && !tb.value.trim());
 	const canSubmit = open && selected !== null && (!part.confidence || confidence !== null);
 
 	const answer = (a: Omit<McqAnswer, "thoughts">) => {

@@ -262,6 +262,13 @@ Chats are saved locally and survive a restart (design: `Plans/chat-persistence.m
   in the background, and a chat waiting on a card stays open until you answer it. The tab you leave gets a toast
   "'<titel>' fortsätter i bakgrunden". **Only Stop (and deleting the chat) ends a turn.** Such a chat stays in
   memory until its turn ends, Stop, or an Engine restart (then card-restore takes over).
+- **Half-written card answers are kept** in this browser (`localStorage` `engine.draft.<cardId>`, R5 of
+  `Plans/chat-runtime-plan.md`): an open MCQ card's chosen option, confidence and thoughts, an exercise card's
+  answer fields (with math) and thoughts, and a feedback box's follow-up answer come back when you leave the card
+  (another chat, reload) and return. **Not photos.** The draft is removed once the card is answered, stopped or
+  closed; drafts older than 14 days are pruned when a page loads. Drafts are per browser, not shared between devices.
+- **Chat links:** `/?chat=<id>` (also `/memorera?chat=<id>`) opens that chat in the page. The `?chat=` is then
+  removed from the address bar; a reload keeps the chat as usual.
 - **Interrupted turns:** if the Engine (or the page) stopped mid-turn without such a card, open cards show
   as aborted and a notice says the last turn was interrupted. Nothing is sent until you write.
 - **Chattar** (header): saved chats, newest first, filter by agent, search in titles, click to reopen.

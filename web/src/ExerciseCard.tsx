@@ -2,6 +2,7 @@ import katex from "katex";
 import { useEffect, useRef, useState } from "react";
 import type { ExerciseAnswer, ExerciseAnswerType, ExerciseResultPart } from "../../server/src/protocol.ts";
 import { DifficultyChip } from "./DrillPicker.tsx";
+import { getDraft, useDraft } from "./drafts.ts";
 import { Markdown } from "./Markdown.tsx";
 import { katexMacros } from "./mathMacros.ts";
 import { MathEditor } from "./MathEditor.tsx";
@@ -11,6 +12,9 @@ import { Thoughtbox, thoughtsOf, useThoughtbox } from "./Thoughtbox.tsx";
 import type { ExercisePart } from "./useEngine.ts";
 
 const PREVIEW_DEBOUNCE_MS = 300;
+
+/** An exercise card's unsent input (drafts.ts): the answer fields' texts (LaTeX / Markdown) and the thoughts. */
+type ExerciseDraft = { texts: string[]; thoughts: string };
 const DNE = "dne";
 const DNE_LATEX = String.raw`\text{existerar ej}`;
 
@@ -204,15 +208,20 @@ export function ExerciseCard({
 	keyHidden?: boolean;
 }) {
 	const n = part.parts.length;
-	const [texts, setTexts] = useState<string[]>(() => part.parts.map(() => ""));
+	const open = part.status === "open";
+	/** Unsent input from before (drafts.ts), read once while the card is open. */
+	const [draft] = useState(() => (open ? getDraft<ExerciseDraft>(part.id) : undefined));
+	const [texts, setTexts] = useState<string[]>(() =>
+		part.parts.map((_, i) => (Array.isArray(draft?.texts) && typeof draft.texts[i] === "string" ? draft.texts[i] : "")),
+	);
 	const [previews, setPreviews] = useState<(Preview | undefined)[]>(() => part.parts.map(() => undefined));
 	const [showSolution, setShowSolution] = useState(false);
 	const [showThoughts, setShowThoughts] = useState(false);
 	const fields = useRef<({ focus(): void } | null)[]>([]);
-	const tb = useThoughtbox(part.id);
+	const tb = useThoughtbox(part.id, typeof draft?.thoughts === "string" ? draft.thoughts : "");
 	const statusRef = useRef(part.status);
 	statusRef.current = part.status;
-	const open = part.status === "open";
+	useDraft(part.id, open, { texts, thoughts: tb.value } satisfies ExerciseDraft, texts.every((t) => !t.trim()) && !tb.value.trim());
 
 	const setText = (i: number, t: string) => setTexts((xs) => xs.map((x, j) => (j === i ? t : x)));
 	const setPreview = (i: number, p: Preview | undefined) => setPreviews((xs) => xs.map((x, j) => (j === i ? p : x)));

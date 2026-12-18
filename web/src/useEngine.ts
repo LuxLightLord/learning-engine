@@ -248,6 +248,19 @@ function storeSet(key: string, value: string | null): void {
 	}
 }
 
+/**
+ * Chat link (R14): `?chat=<id>` (also `/memorera?chat=<id>`) is read once at page load, stored as this page's open chat
+ * (so the connection resumes it, and a reload keeps it as today), and removed from the address bar.
+ */
+function takeChatLink(chatKey: string): void {
+	const url = new URL(location.href);
+	const id = url.searchParams.get("chat");
+	if (id === null) return;
+	if (/^[0-9a-f-]{36}$/i.test(id)) storeSet(chatKey, id);
+	url.searchParams.delete("chat");
+	history.replaceState(history.state, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
 /** Pure chat-item update for one server message (live stream and transcript replay). */
 function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 	switch (msg.type) {
@@ -429,7 +442,10 @@ export function useEngine(page: Page = "main") {
 	const AGENT_KEY = AGENT_KEYS[page];
 	const CHAT_KEY = CHAT_KEYS[page];
 	const [items, setItems] = useState<ChatItem[]>([]);
-	const [chatId, setChatId] = useState<string | null>(() => storeGet(CHAT_KEY));
+	const [chatId, setChatId] = useState<string | null>(() => {
+		takeChatLink(CHAT_KEY);
+		return storeGet(CHAT_KEY);
+	});
 	const [running, setRunning] = useState(false);
 	const [connected, setConnected] = useState(false);
 	/** Not connected because the Engine is still starting (/api/health ready: false; Plans/desktop-app-plan.md step 2). */

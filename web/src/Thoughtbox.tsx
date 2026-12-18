@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
 import { MathEditor } from "./MathEditor.tsx";
 
-/** State of a card's Thoughtbox, owned by the card. */
-export function useThoughtbox(_cardId: string) {
-	const [value, setValue] = useState("");
+/** State of a card's Thoughtbox, owned by the card. initial: a restored draft (drafts.ts); the card saves tb.value on change. */
+export function useThoughtbox(_cardId: string, initial = "") {
+	const [value, setValue] = useState(initial);
 	const latest = useRef(value);
 	latest.current = value;
 	return { value, setValue, latest };

@@ -4,6 +4,7 @@
  * follow-up question with its own answer field (Svara / Hoppa över). The latest teaching box ends with Fortsätt.
  */
 import { useState } from "react";
+import { getDraft, useDraft } from "./drafts.ts";
 import { Markdown } from "./Markdown.tsx";
 import { MathEditor } from "./MathEditor.tsx";
 import type { FeedbackPart } from "./useEngine.ts";
@@ -27,9 +28,14 @@ export function FeedbackBlock({
 	onContinue?: () => void;
 	continueActive?: boolean;
 }) {
-	const [text, setText] = useState("");
 	const f = part.follow_up;
 	const waiting = f?.state === "waiting";
+	/** The follow-up answer survives leaving the chat (drafts.ts; key = the box id). */
+	const [text, setText] = useState(() => {
+		const d = waiting ? getDraft<{ text: string }>(part.id) : undefined;
+		return typeof d?.text === "string" ? d.text : "";
+	});
+	useDraft(part.id, waiting, { text }, !text.trim());
 	const busy = !!part.sent;
 	const submit = () => {
 		const t = text.trim();
