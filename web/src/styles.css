@@ -398,7 +398,7 @@ header .model-choice { font-size: 0.85em; color: var(--muted); }
 /* Sandbox prototype blocks (Plans/sandbox-plan.md step 4). */
 .prototype { border: 1px dashed #e8820c; border-radius: 8px; padding: 6px 8px; margin: 8px 0; }
 .prototype-title { font-size: 0.8em; color: #e8820c; margin-bottom: 4px; }
-.prototype-frame { width: 100%; border: 0; display: block; background: transparent; }
+.prototype-host { display: block; min-width: 0; }
 /* /playground (sandbox only). */
 .pg { padding: 12px 20px 60px; height: calc(100vh - 16px); overflow: auto; box-sizing: border-box; }
 .pg h1 { margin: 4px 0; }

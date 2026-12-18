@@ -160,8 +160,28 @@ is idle). With Puppet, an AI in a terminal plays the agent, with the real tools 
                     { "title": "Kort", "component": "McqCard", "props": { } }] }
    ```
    Tool calls run for real in the sandbox Engine; their results come with the next `wait`. Prototype blocks show
-   free HTML in a sandboxed frame (clicks on `[data-action]` and submitted forms come back as a user message
-   `[prototyp "<title>"] <action>: <value>`) or a component from `web/src/playground/registry.ts`.
+   free HTML (below) or a component from `web/src/playground/registry.ts`.
+
+**Prototype HTML rules.** The HTML is rendered in a Shadow DOM inside the chat page (no iframe): the app's CSS and
+variables (`--text`, `--accent`, …) apply, the block's own `<style>` stays inside it, and its height follows the
+content. KaTeX fonts are already loaded by the page (an `@font-face` in the block is ignored).
+
+- Actions: a click on a `[data-action]` element sends `data-value`, else `data-value-from="<name>"` (that math
+  editor's value), else the element's value or text; a submitted `<form>` sends its fields as `name=value, …`
+  (math editors included, in document order; `data-action` on the form names it, default `submit`). Both come back
+  as the user message `[prototyp "<title>"] <action>: <value>`. While a turn runs, clicks are refused (a toast).
+- Math text fields: `<math-editor name="svar" placeholder="…" rows="2"></math-editor>` becomes the app's
+  MathEditor (Ctrl+M, `$`, ∑; the value is Markdown with `$…$`; Enter makes a new line, a button or form sends).
+  Also works for editors a script adds later; the value is kept per name.
+- `<script>`s run once per mount, in order, with two variables: `root` (the shadow root: use
+  `root.getElementById` / `root.querySelector`, **not** `document`) and `proto`:
+  `proto.send(action, value)`, `proto.value(name)` (a math editor's value, `""` before it's mounted),
+  `proto.tex(latex, display = false)` (KaTeX HTML with the app's macros, `\htmlClass` allowed),
+  `proto.on(target, type, fn)` (a listener removed when the block unmounts).
+- Listen to keys on `root` (`proto.on(root, "keydown", …)`), **not** on `document`: a `document` listener would
+  also fire while typing in the chat. Scripts run in the app's own window (no isolation); a thrown error shows
+  "Prototypen kraschade: …" in the block.
+- `/playground` → *Prototyp (HTML)* has a sample block.
 
 The chat shows "väntar på puppet…" while a turn runs, and a warning toast when a request comes in and no
 `puppet wait` is listening. Stop cancels the request. There is no timeout.

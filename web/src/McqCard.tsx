@@ -18,7 +18,9 @@ export const fmtPoints = (n: number) => `${String(n).replace(".", ",")} p`;
 
 /** Is the keyboard focus in a text field (keys then belong to it, not the card)? */
 export function typingInField(): boolean {
-	const el = document.activeElement as HTMLElement | null;
+	let el = document.activeElement as HTMLElement | null;
+	// Into open shadow roots (sandbox prototype blocks), not into a math field's own.
+	while (el && el.tagName !== "MATH-FIELD" && el.shadowRoot?.activeElement) el = el.shadowRoot.activeElement as HTMLElement;
 	if (!el) return false;
 	if (el.tagName === "TEXTAREA" || el.tagName === "MATH-FIELD" || el.isContentEditable) return true;
 	return el.tagName === "INPUT" && (el as HTMLInputElement).type !== "range";

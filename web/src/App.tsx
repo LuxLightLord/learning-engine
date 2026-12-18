@@ -499,7 +499,8 @@ export function App({ page = "main" }: { page?: Page }) {
 	useEffect(() => {
 		const onKey = (ev: globalThis.KeyboardEvent) => {
 			if (ev.key !== "End" || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
-			const t = ev.target as HTMLElement | null;
+			// composedPath: the real target also inside a prototype's shadow root.
+			const t = (ev.composedPath()[0] ?? ev.target) as HTMLElement | null;
 			if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
 			ev.preventDefault();
 			scrollToBottom(true);

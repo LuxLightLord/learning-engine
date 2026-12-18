@@ -2,13 +2,14 @@
  * /playground (Plans/sandbox-plan.md step 4), sandbox only: the existing cards with made-up data in their states
  * (fixtures.ts), and the components promoted from prototypes (registry.ts, promoted: true). Answers go nowhere.
  */
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ExerciseCard } from "../ExerciseCard.tsx";
 import { FeedbackBlock } from "../FeedbackBlock.tsx";
 import { GradingResult } from "../GradingResult.tsx";
 import { McqCard } from "../McqCard.tsx";
 import { MemorizeCard } from "../MemorizeCard.tsx";
-import { PrototypeBoundary } from "../PrototypeView.tsx";
+import { PrototypeBoundary, PrototypeView } from "../PrototypeView.tsx";
+import type { PrototypePart } from "../useEngine.ts";
 import { useSandbox } from "../sandbox.tsx";
 import { WrittenCard } from "../WrittenCard.tsx";
 import { MockCard } from "../MockCard.tsx";
@@ -19,6 +20,44 @@ const noop = () => undefined;
 const fakePreview = async (_t: unknown, text: string) => ({ latex: text });
 const noPhone = async () => ({ url: null, qr_svg: null, error: "Ingen mobiluppladdning i playground." });
 const noSubscribe = () => noop;
+
+/** A sample HTML prototype block (Plans/sandbox-fixes-plan.md Phase 1): the rules of README → Sandbox in use. */
+const protoSample: PrototypePart = {
+	kind: "prototype",
+	id: "pg-proto-html",
+	title: "Exempel",
+	html: `<div class="pg-proto" tabindex="0" style="display:flex;flex-direction:column;gap:8px;outline:none">
+	<div>Formel: <span id="formel"></span></div>
+	<div style="display:flex;gap:6px"><button data-action="ledtråd" data-value="1">Visa ledtråd</button><button data-action="nivå">Svår</button></div>
+	<form data-action="svar" style="display:flex;flex-direction:column;gap:6px">
+		<label>Namn <input name="namn" value="Leo"></label>
+		<math-editor name="svar" placeholder="Ditt svar (Ctrl+M eller $ för matte)" rows="2"></math-editor>
+		<button type="submit">Skicka formuläret</button>
+	</form>
+	<math-editor name="fraga" placeholder="Fråga något…"></math-editor>
+	<button data-action="fråga" data-value-from="fraga">Skicka frågan</button>
+	<div class="muted">Klicka i blocket och tryck ←/→ (inte i ett textfält): <b id="count">0</b></div>
+</div>
+<script>
+root.getElementById("formel").innerHTML = proto.tex("\\\\sum_{k=0}^{\\\\infty}\\\\frac{x^k}{k!}=e^x");
+let n = 0;
+proto.on(root, "keydown", (e) => {
+	if (e.target.closest("math-editor, input, textarea")) return;
+	if (e.key === "ArrowRight") n++;
+	else if (e.key === "ArrowLeft") n--;
+	else return;
+	root.getElementById("count").textContent = String(n);
+});
+</script>`,
+};
+
+/** A prototype whose script throws: the error box. */
+const protoCrash: PrototypePart = {
+	kind: "prototype",
+	id: "pg-proto-crash",
+	title: "Skriptfel",
+	html: `<p>Innehållet visas ändå.</p><script>root.querySelector("#finns-inte").textContent = "x";</script>`,
+};
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
 	return (
@@ -42,6 +81,12 @@ export function Playground() {
 	const sandbox = useSandbox();
 	useEffect(() => {
 		document.title = "Playground · Learning Engine";
+	}, []);
+	const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
+	const protoAction = useCallback((text: string) => {
+		const id = Date.now() + Math.random();
+		setToasts((t) => [...t, { id, text }]);
+		setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5000);
 	}, []);
 	if (sandbox === undefined) return <div className="pg">…</div>;
 	if (!sandbox) return <div className="pg">Sidan finns inte (playground finns bara i sandlådan).</div>;
@@ -121,6 +166,14 @@ export function Playground() {
 				<State label="Öppen">{registry.Thoughtbox!.render({})}</State>
 				<State label="Låst">{registry.Thoughtbox!.render({ disabled: true })}</State>
 			</Section>
+			<Section title="Prototyp (HTML)">
+				<State label="Knappar, formulär med matte, data-value-from, proto.tex, proto.on (handlingar visas som toast)">
+					<PrototypeView part={protoSample} onAction={protoAction} />
+				</State>
+				<State label="Skriptfel">
+					<PrototypeView part={protoCrash} onAction={protoAction} />
+				</State>
+			</Section>
 			<Section title="Promoverade komponenter (från prototyper)">
 				{promoted.length === 0 ? (
 					<div className="muted">Inga än.</div>
@@ -132,6 +185,13 @@ export function Playground() {
 					))
 				)}
 			</Section>
+			<div className="toasts">
+				{toasts.map((t) => (
+					<div key={t.id} className="toast" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}>
+						{t.text}
+					</div>
+				))}
+			</div>
 		</div>
 	);
 }
