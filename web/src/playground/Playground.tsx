@@ -15,6 +15,8 @@ import { WrittenCard } from "../WrittenCard.tsx";
 import { MockCard } from "../MockCard.tsx";
 import { exerciseStates, feedbackStates, gradingStates, installMockStub, memorizeStates, mcqStates, mockStates, writtenStates } from "./fixtures.ts";
 import { registry } from "./registry.ts";
+import { ExamplePlayer } from "../ExamplePlayer.tsx";
+import { exampleStates } from "./exampleFixtures.ts";
 
 const noop = () => undefined;
 const fakePreview = async (_t: unknown, text: string) => ({ latex: text });
@@ -59,11 +61,11 @@ const protoCrash: PrototypePart = {
 	html: `<p>Innehållet visas ändå.</p><script>root.querySelector("#finns-inte").textContent = "x";</script>`,
 };
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, children, wide }: { title: string; children: React.ReactNode; wide?: boolean }) {
 	return (
 		<section className="pg-section">
 			<h2>{title}</h2>
-			<div className="pg-grid">{children}</div>
+			<div className={wide ? "pg-wide" : "pg-grid"}>{children}</div>
 		</section>
 	);
 }
@@ -159,6 +161,17 @@ export function Playground() {
 				{mockStates.map((s) => (
 					<State key={s.data.run_id} label={s.label}>
 						<MockCard data={s.data} onSubmit={noop} requestToken={noPhone} subscribePhone={noSubscribe} />
+					</State>
+				))}
+			</Section>
+			<Section title="ExamplePlayer (show_example)" wide>
+				{exampleStates.map((s) => (
+					<State key={s.part.id} label={`${s.label} · i en chattkolumn (blocket blir bredare än kolumnen; listan till vänster från 1000 px)`}>
+						<div className="pg-chatpane">
+							<div className="pg-column">
+								<ExamplePlayer part={s.part} />
+							</div>
+						</div>
 					</State>
 				))}
 			</Section>

@@ -31,6 +31,7 @@ import type { CardKind } from "./cards.ts";
 import { finishMcq, mcqNotAnswered, type McqState } from "../mastery/tools.ts";
 import { exerciseNotAnswered, type ExerciseState, finishExercise } from "../teaching/tools.ts";
 import { finishWritten, writtenNotAnswered, type WrittenState } from "../grading/tools.ts";
+import { SHOW_EXAMPLE_TOOL } from "../teaching/examples.ts";
 import { FEEDBACK_TOOL, finishFollowUp, FOLLOW_UP_STOPPED, type FollowUpAnswer, type FollowUpState } from "../teaching/feedback.ts";
 import type { CardRestore, ToolUi } from "../tools/registry.ts";
 import { AgentLoadError, type AgentDefinition, loadAgent } from "../vault/agents.ts";
@@ -179,6 +180,8 @@ const LOGGED: ReadonlySet<ServerMessage["type"]> = new Set<ServerMessage["type"]
 	"exercise_result",
 	"feedback",
 	"feedback_update",
+	"example",
+	"example_update",
 	"written",
 	"context_reset",
 	"auto_prompt",
@@ -224,6 +227,11 @@ function translate(event: AgentSessionEvent): ServerMessage | undefined {
 			const e = event.assistantMessageEvent;
 			if (e.type === "text_delta") return { type: "text_delta", delta: e.delta };
 			if (e.type === "thinking_delta") return { type: "thinking_delta", delta: e.delta };
+			// show_example's args take long to write: the player's placeholder shows from the call's first token (not saved).
+			if (e.type === "toolcall_start") {
+				const call = e.partial.content[e.contentIndex];
+				if (call?.type === "toolCall" && call.name === SHOW_EXAMPLE_TOOL && call.id) return { type: "tool_streaming", id: call.id, name: call.name };
+			}
 			return undefined;
 		}
 		case "message_end": {
@@ -647,6 +655,8 @@ export class ChatRuntime {
 		},
 		askWritten: (card: WrittenCard, signal, restore) => this.ask<WrittenAnswer>("written", card.id, { type: "written", ...card }, signal, restore),
 		trackFreeRun: (id) => this.freeRuns.push(id),
+		showExample: (view) => this.send({ type: "example", ...view }),
+		updateExample: (id, step, state) => this.send({ type: "example_update", id, step, state }),
 	};
 
 	/** Log once (chat messages) and send to every viewer. */

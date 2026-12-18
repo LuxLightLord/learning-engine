@@ -29,7 +29,8 @@ import { PauseBadge, PauseModal } from "./PauseModal.tsx";
 import { MathEditor } from "./MathEditor.tsx";
 import { PrototypeView } from "./PrototypeView.tsx";
 import { useSandbox } from "./sandbox.tsx";
-import { DRILL_AGENT, useEngine, type Attachment, type ChatItem, type Page, type Part } from "./useEngine.ts";
+import { ExamplePlayer } from "./ExamplePlayer.tsx";
+import { DRILL_AGENT, SHOW_EXAMPLE_TOOL, useEngine, type Attachment, type ChatItem, type Page, type Part } from "./useEngine.ts";
 
 /** Tools whose successful result is shown as a visible summary box (end of a calibration / lesson). */
 const CALIBRATION_SUMMARY_TOOL = "finish_calibration";
@@ -175,6 +176,8 @@ interface ItemHandlers {
 	onSwitch: (seed: SessionSeed) => void;
 	/** Sandbox: a click / form in an HTML prototype block, sent as a user prompt. */
 	onPrototypeAction: (text: string) => void;
+	/** The worked example that arrived live last: its first step animates. */
+	liveExample?: string;
 }
 
 const isTentaReady = (p: Part): boolean =>
@@ -356,6 +359,14 @@ const Item = memo(function Item({
 							<Markdown key={i} text={p.text} />
 						) : p.kind === "prototype" ? (
 							<PrototypeView key={i} part={p} onAction={h.onPrototypeAction} />
+						) : p.kind === "example" ? (
+							<ExamplePlayer key={p.id} part={p} animateFirst={h.liveExample === p.id} />
+						) : p.kind === "tool" && p.name === SHOW_EXAMPLE_TOOL && p.status !== "error" ? (
+							p.status === "running" ? (
+								<div key={i} className="example-pending">
+									Skriver exempel…
+								</div>
+							) : null
 						) : p.kind === "thinking" ? (
 							<details key={i} className="thinking">
 								<summary>Thinking</summary>
@@ -470,6 +481,18 @@ export function App({ page = "main" }: { page?: Page }) {
 		lastTop.current = el.scrollTop;
 		setAtBottom(bottomNow);
 	};
+	// A worked example arrived live while following (E6): scroll its top near the top of the view and stop following, so
+	// the rest of the förklaring is written below without pulling the view away. Declared first: it runs before the follow.
+	const exampleShown = e.exampleShown;
+	useLayoutEffect(() => {
+		const el = scroller.current;
+		if (!el || !exampleShown || !pinned.current) return;
+		const block = el.querySelector<HTMLElement>(`[data-example-id="${exampleShown.id}"]`);
+		if (!block) return;
+		pinned.current = false;
+		el.scrollTop += block.getBoundingClientRect().top - el.getBoundingClientRect().top - 12;
+		lastTop.current = el.scrollTop;
+	}, [exampleShown]);
 	useLayoutEffect(() => {
 		const el = scroller.current;
 		if (el && pinned.current) el.scrollTop = el.scrollHeight;
@@ -621,8 +644,9 @@ export function App({ page = "main" }: { page?: Page }) {
 			onSeed: startSeeded,
 			onSwitch: switchTo,
 			onPrototypeAction,
+			liveExample: exampleShown?.id,
 		}),
-		[answerMcq, answerExercise, answerWritten, followUpAnswer, teachNext, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo, onPrototypeAction],
+		[answerMcq, answerExercise, answerWritten, followUpAnswer, teachNext, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo, onPrototypeAction, exampleShown],
 	);
 	const doneBox = useMemo(() => latestActionBox(items), [items]);
 	const superseded = useMemo(() => supersededGradings(items), [items]);

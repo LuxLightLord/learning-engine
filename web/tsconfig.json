@@ -11,5 +11,5 @@
     "noEmit": true,
     "types": ["vite/client"]
   },
-  "include": ["src", "../server/src/protocol.ts"]
+  "include": ["src", "../server/src/protocol.ts", "../server/src/teaching/exampleTex.ts"]
 }

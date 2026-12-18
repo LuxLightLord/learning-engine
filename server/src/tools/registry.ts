@@ -12,9 +12,12 @@ import { REVIEW_TOOL_FACTORIES, REVIEW_TOOLS } from "../graph/review.ts";
 import { GRADING_TOOL_FACTORIES, GRADING_TOOLS } from "../grading/tools.ts";
 import { MEMORIZE_TOOL_FACTORIES, MEMORIZE_TOOLS } from "../memorize/tools.ts";
 import { FEEDBACK_TOOL_FACTORIES, type FollowUpAnswer } from "../teaching/feedback.ts";
+import { EXAMPLE_TOOL_FACTORIES } from "../teaching/examples.ts";
 import type {
 	ExerciseAnswer,
 	ExerciseCard,
+	ExampleStepState,
+	ExampleView,
 	ExerciseResult,
 	FeedbackBox,
 	FollowUpView,
@@ -61,6 +64,10 @@ export interface ToolUi {
 	cardIdForAttempt(attemptId: string): string | undefined;
 	/** Show the Grader's tenta card and wait for the photos (same rejection rules as askMcq). */
 	askWritten(card: WrittenCard, signal: AbortSignal | undefined, restore: CardRestore): Promise<WrittenAnswer>;
+	/** show_example: the worked-example player (Plans/worked-examples-plan.md). */
+	showExample(view: ExampleView): void;
+	/** A step of a shown example got a new state (step: 1-based). */
+	updateExample(id: string, step: number, state: ExampleStepState): void;
 	/** A free grading run was opened in this chat (closed when a new chat starts). */
 	trackFreeRun?(runId: string): void;
 }
@@ -111,6 +118,7 @@ for (const [name, build] of [
 	...MASTERY_TOOL_FACTORIES,
 	...TEACHING_TOOL_FACTORIES,
 	...FEEDBACK_TOOL_FACTORIES,
+	...EXAMPLE_TOOL_FACTORIES,
 	...REVIEW_TOOL_FACTORIES,
 	...GRADING_TOOL_FACTORIES,
 	...MEMORIZE_TOOL_FACTORIES,

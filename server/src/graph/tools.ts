@@ -16,6 +16,7 @@ import { difficultiesOf, localDate, masteryOf } from "../mastery/store.ts";
 import { supabase } from "../supabase.ts";
 import type { ToolContext } from "../tools/registry.ts";
 import { ok, stringEnum, ToolError } from "../tools/util.ts";
+import { earlierExamples, earlierLine } from "../teaching/examples.ts";
 import { deleteNote, KIND_SV, notePath, renderNotes } from "../vault/knowledge.ts";
 import {
 	allEdges,
@@ -774,7 +775,7 @@ export const listGraph = defineTool({
 export const getItem = defineTool({
 	name: "get_item",
 	label: "Get item",
-	description: "Full details of an item: summary, aliases, topic, prerequisites, items that require it, subjects, sources, exam statistics.",
+	description: "Full details of an item: summary, aliases, topic, prerequisites, items that require it, subjects, sources, exam statistics, the worked examples shown for it before (show_example; newest first, at most 5).",
 	parameters: Type.Object({ item: Type.String({ description: "Item id or name" }) }),
 	async execute(_id, p) {
 		const item = await resolveItem(p.item);
@@ -793,6 +794,7 @@ export const getItem = defineTool({
 			q<{ subject_id: string; parts: number; points: number }[]>(supabase.from("item_exam_weight").select("*").eq("item_id", item.id), "item_exam_weight"),
 			difficultiesOf([item.id]),
 		]);
+		const examples = earlierLine((await earlierExamples([item.id])).get(item.id));
 		const out = [
 			`# ${item.name} [${item.id}]`,
 			`Kind: ${item.kind} (${KIND_SV[item.kind]}) · Topic: ${topics.find((t) => t.id === item.topic_id)?.name}`,
@@ -802,6 +804,7 @@ export const getItem = defineTool({
 			`Subjects: ${links.map((l) => `${l.subjects?.code} (${l.role}${l.proof_required ? ", proof required" : ""})`).join(", ") || "–"}`,
 			`Sources: ${sources.map((s) => `${s.location} (${s.documents?.title} [${s.document_id}])`).join("; ") || "–"}`,
 			`Exams: ${weights.map((w) => `${w.parts} parts, ${w.points} p`).join("; ") || "–"}`,
+			examples ?? "Earlier worked examples: –",
 			`Note: ${notePath(item.id) ?? "–"}`,
 			"",
 			"Summary (as first written; the user may have edited the note since):",

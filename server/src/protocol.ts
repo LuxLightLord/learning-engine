@@ -182,6 +182,60 @@ export interface FeedbackBox {
 	continue_button: boolean;
 }
 
+// ---------- worked examples (show_example, Plans/worked-examples-plan.md) ----------
+
+/** A board line: display LaTeX, a prose note (Markdown + $…$), or two columns (a cell starting with "!" is prose). */
+export type ExampleLine = string | { note: string } | { cols: [string, string] };
+
+/** A pause in a step: free-text explanation (judged by the Teacher) or a quick choice (exactly one correct option). */
+export type ExamplePause =
+	| { kind: "explain"; prompt: string }
+	| { kind: "choice"; prompt: string; options: { text: string; correct: boolean; explanation: string }[] };
+
+export interface ExampleStep {
+	/** Subgoal label (Markdown + $…$). */
+	label: string;
+	lines: ExampleLine[];
+	/** The Varför? box (Markdown + $…$). */
+	why: string;
+	/** A section heading before this step (e.g. "Varför behövs villkoren?"). */
+	section?: string;
+	pause?: ExamplePause;
+}
+
+/** What the Teacher wrote (show_example's args without run and item; stored as worked_examples.content). */
+export interface ExampleContent {
+	title: string;
+	/** Markdown + LaTeX. */
+	task: string;
+	kind: "method" | "theorem" | "definition";
+	/** Two column headings (definitions: example / non-example). */
+	columns?: [string, string];
+	steps: ExampleStep[];
+}
+
+/** The user's state of one step (worked_examples.state[i]). */
+export interface ExampleStepState {
+	/** Förklara pause: the user's explanation (Markdown + $…$). */
+	pause_answer?: string;
+	verdict?: "rätt" | "delvis" | "fel";
+	feedback?: string;
+	skipped?: boolean;
+	/** Quick choice: the chosen option's index. */
+	choice?: number;
+	/** Fråga om steget: questions and answers. */
+	questions: { q: string; a: string }[];
+}
+
+/** The player's data: the content, the item name, and the per-step state. id = worked_examples.id. */
+export interface ExampleView extends ExampleContent {
+	id: string;
+	/** The show_example call that showed it (the placeholder it replaces). */
+	tool_call_id: string;
+	item: string;
+	state: ExampleStepState[];
+}
+
 // ---------- Grader (Plans/grader.md) ----------
 
 /** One problem on a tenta card or a mock card. */
@@ -526,6 +580,8 @@ export type ServerMessage =
 	| { type: "text_delta"; delta: string }
 	| { type: "thinking_delta"; delta: string }
 	| { type: "tool_start"; id: string; name: string; args: unknown }
+	/** A show_example call started streaming (its args are still being written): the "Skriver exempel…" placeholder. Not saved. */
+	| { type: "tool_streaming"; id: string; name: string }
 	/** details: the tool's structured details (e.g. subject/topic for the summary boxes). */
 	| { type: "tool_end"; id: string; name: string; isError: boolean; result: string; details?: unknown }
 	/** problems: list of agent definition problems (missing note, unknown tool/skill, …) */
@@ -549,6 +605,10 @@ export type ServerMessage =
 	| ({ type: "feedback" } & FeedbackBox)
 	/** The feedback box's follow-up question was answered / skipped / stopped. */
 	| { type: "feedback_update"; id: string; follow_up: FollowUpView }
+	/** show_example: the worked-example player (saved in the transcript; Plans/worked-examples-plan.md). */
+	| ({ type: "example" } & ExampleView)
+	/** A step of a worked example got a new state (step: 1-based, as "steg N" everywhere). */
+	| { type: "example_update"; id: string; step: number; state: ExampleStepState }
 	/** Tenta card (Grader): the server waits for written_answer. */
 	| ({ type: "written" } & WrittenCard)
 	/** QR for the phone upload page; url/qr_svg null with error when there is no LAN address. */

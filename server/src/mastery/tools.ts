@@ -26,6 +26,7 @@ import type { DrillDifficulty, McqAnswer } from "../protocol.ts";
 import { supabase } from "../supabase.ts";
 import type { FinishOpts, ToolContext, ToolUi } from "../tools/registry.ts";
 import { ok, stringEnum, ToolError } from "../tools/util.ts";
+import { earlierExamples, earlierLine } from "../teaching/examples.ts";
 import { KIND_SV, renderNotes } from "../vault/knowledge.ts";
 import {
 	activeOrNewRun,
@@ -147,9 +148,14 @@ export async function topicScope(subjectCode: string, topicRef: string): Promise
 }
 
 /** Scope listing: per item kind, topic, role, depth, summary, prerequisites, levels, open difficulties, exam parts (reserved exams excluded). */
-export async function formatScope(sc: TopicScope, opts: { compactPrerequisites?: boolean } = {}): Promise<string[]> {
+export async function formatScope(sc: TopicScope, opts: { compactPrerequisites?: boolean; examples?: boolean } = {}): Promise<string[]> {
 	const ids = sc.scope.map((i) => i.id);
-	const [mastery, diffs, parts] = await Promise.all([masteryOf(ids), difficultiesOf(ids, true), unreservedExamParts(ids)]);
+	const [mastery, diffs, parts, examples] = await Promise.all([
+		masteryOf(ids),
+		difficultiesOf(ids, true),
+		unreservedExamParts(ids),
+		opts.examples ? earlierExamples(sc.own.map((i) => i.id)) : undefined,
+	]);
 	const ownIds = new Set(sc.own.map((i) => i.id));
 	const name = (id: string) => sc.items.find((i) => i.id === id)?.name ?? id;
 	const out = [
@@ -182,6 +188,7 @@ export async function formatScope(sc: TopicScope, opts: { compactPrerequisites?:
 			...fmtLevels(row, "  "),
 			`  Open difficulties: ${openDiffs}`,
 			`  Tagged exam parts: ${parts.filter((x) => x.item_id === i.id).length}`,
+			...(examples ? [`  ${earlierLine(examples.get(i.id)) ?? "Earlier worked examples: –"}`] : []),
 		);
 	}
 	return out;

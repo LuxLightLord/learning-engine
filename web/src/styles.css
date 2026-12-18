@@ -405,6 +405,9 @@ header .model-choice { font-size: 0.85em; color: var(--muted); }
 .pg-section h2 { font-size: 1.1em; border-bottom: 1px solid #444; padding-bottom: 4px; margin-top: 28px; }
 .pg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; align-items: start; }
 .pg-label { font-size: 0.8em; color: #e8820c; margin-bottom: 4px; }
+.pg-wide { display: flex; flex-direction: column; gap: 16px; }
+.pg-chatpane { container-type: inline-size; border: 1px dashed #444; padding: 8px 0; }
+.pg-column { max-width: 860px; margin: 0 auto; padding: 0 16px; }
 
 /* give_feedback's box (Plans/conversation-flow-plan.md 1.4; variant B of the prototype) */
 .feedback { margin: 10px 0; border-left: 3px solid var(--accent); background: #24262b; border-radius: 6px; padding: 8px 14px 12px; }
@@ -421,3 +424,59 @@ header .model-choice { font-size: 0.85em; color: var(--muted); }
 .feedback-follow-closed { color: var(--muted); font-size: 0.9em; margin-top: 4px; }
 .drill-reason { color: var(--muted); font-size: 0.85em; margin: -4px 0 8px; }
 .teach-actions { margin: 4px 0 10px; }
+
+/* Worked-example player (show_example, Plans/worked-examples-plan.md; ported from the prototype's gen.mjs). The chat pane
+   is a size container: the block is wider than the text column (up to 1200 px, the pane minus a margin), centred on it. */
+.chat { container-type: inline-size; container-name: chatpane; }
+.example-wrap { --ex-w: min(1200px, calc(100cqw - 48px)); width: var(--ex-w); max-width: none; margin: 12px 0 12px calc((100% - var(--ex-w)) / 2); }
+.example { container-type: inline-size; container-name: example; outline: none; background: var(--panel); border-radius: 10px; padding: 14px 16px; }
+.example:focus-visible { box-shadow: 0 0 0 1px #4a4d55; }
+.example .md p { margin: 0.3em 0; }
+.ex-title { font-weight: 600; font-size: 1.05em; margin-bottom: 4px; }
+.ex-task { margin-bottom: 12px; line-height: 1.5; }
+.ex-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.ex-goals { margin: 0; padding: 0; list-style: none; font-size: 0.9em; display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; }
+.ex-goals li { padding: 4px 10px; border-radius: 6px; color: var(--muted); cursor: pointer; transition: all .3s; background: #24262b; border-bottom: 3px solid transparent; }
+.ex-goals li.done { color: var(--text); }
+.ex-goals li.cur { background: #353841; color: #fff; border-bottom-color: var(--accent); font-weight: 600; }
+.ex-goals li .ex-goal-label { display: none; }
+.ex-goals li.cur .ex-goal-label { display: inline; }
+@container example (min-width: 1000px) {
+	.ex-grid { grid-template-columns: 210px 1fr; gap: 16px; }
+	.ex-goals { display: block; }
+	.ex-goals li { background: none; border-bottom: none; border-left: 3px solid transparent; padding: 6px 8px; }
+	.ex-goals li.cur { border-left-color: var(--accent); }
+	.ex-goals li .ex-goal-label { display: inline; }
+}
+.ex-board { min-width: 0; }
+.ex-step { margin-bottom: 14px; transition: opacity .4s; }
+.ex-step.past { opacity: .45; }
+.ex-step.past .ex-why { display: none; }
+.ex-lab { font-size: .8em; color: var(--accent); margin-bottom: 2px; }
+.ex-sec { margin: 16px 0 6px; padding-top: 8px; border-top: 1px dashed #555; color: #bb9af7; font-weight: 600; }
+.ex-line .katex-display { margin: .4em 0; overflow-x: auto; overflow-y: hidden; padding: 3px 0; }
+.ex-note { color: var(--muted); font-size: .92em; margin: .2em 0; }
+.ex-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ex-cols > div { background: #26282d; border-radius: 6px; padding: 0 8px; overflow-x: auto; min-width: 0; }
+.ex-colh { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 4px 0 8px; font-weight: 600; text-align: center; }
+.ex-colh > div:first-child { color: var(--ok); }
+.ex-colh > div:last-child { color: var(--err); }
+.ex-why { background: #24262b; border-left: 3px solid var(--warn); padding: 6px 10px; border-radius: 4px; font-size: .92em; line-height: 1.5; margin-top: 4px; }
+.ex-why b { color: var(--warn); }
+/* Highlights cover the full height of what they mark (inline-block), and pulse on the current step. */
+.example .hl-a, .example .hl-b { border-radius: 3px; padding: 2px; display: inline-block; }
+.example .hl-a { color: #9ec1ff; }
+.example .hl-b { color: #ffc777; }
+.ex-step.cur .hl-a { animation: ex-hla 1.6s ease-out calc(var(--d, 0s) + .3s) both; }
+.ex-step.cur .hl-b { animation: ex-hlb 1.6s ease-out calc(var(--d, 0s) + .9s) both; }
+@keyframes ex-hla { 0% { background: transparent; } 30% { background: rgba(122, 162, 247, .45); } 100% { background: rgba(122, 162, 247, .12); } }
+@keyframes ex-hlb { 0% { background: transparent; } 30% { background: rgba(224, 175, 104, .45); } 100% { background: rgba(224, 175, 104, .12); } }
+/* Animated step: the lines appear one by one (~0.9 s each), then the Varför? box. */
+.ex-step.anim .ex-line { --d: calc(var(--i) * 0.9s + 0.15s); animation: ex-in .5s ease-out var(--d) both; }
+.ex-step.anim .ex-why { animation: ex-fade .6s ease-out calc(var(--n) * 0.9s + 0.45s) both; }
+@keyframes ex-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes ex-fade { from { opacity: 0; } to { opacity: 1; } }
+.ex-ctl { display: flex; gap: 8px; align-items: center; margin-top: 12px; border-top: 1px solid #3a3d44; padding-top: 10px; flex-wrap: wrap; }
+.ex-sp { flex: 1; }
+.ex-cnt { color: var(--muted); font-size: .85em; }
+.example-pending { margin: 12px 0; padding: 14px 16px; border-radius: 10px; background: var(--panel); color: var(--muted); font-style: italic; }

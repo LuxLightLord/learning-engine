@@ -4,6 +4,7 @@ import type {
 	ChatStatus,
 	ClientMessage,
 	DrillDifficulty,
+	ExampleView,
 	ExerciseAnswer,
 	ExerciseAnswerType,
 	ExerciseResult,
@@ -28,6 +29,11 @@ const EXERCISE_TOOL = "ask_exercise";
 const WRITTEN_TOOL = "ask_written";
 /** Shown as the feedback box (from its feedback message), never as a tool line (D8). */
 const FEEDBACK_TOOL = "give_feedback";
+/** show_example: a placeholder while its call streams / runs, then the player (its example message replaces it). */
+export const SHOW_EXAMPLE_TOOL = "show_example";
+
+/** The worked-example player (Plans/worked-examples-plan.md). id = the example id (view.kind is the example's own kind). */
+export type ExamplePart = { kind: "example"; id: string; view: ExampleView };
 
 /** give_feedback's box under a card (Plans/conversation-flow-plan.md 1.4). sent: the follow-up answer is on its way. */
 export type FeedbackPart = { kind: "feedback"; sent?: boolean } & FeedbackBox;
@@ -99,7 +105,17 @@ export type Part =
 	| McqPart
 	| ExercisePart
 	| WrittenPart
-	| FeedbackPart;
+	| FeedbackPart
+	| ExamplePart;
+
+/** Update the example part with this id anywhere in the chat. */
+function updateExample(items: ChatItem[], id: string, fn: (p: ExamplePart) => ExamplePart): ChatItem[] {
+	return items.map((it) =>
+		it.role === "assistant" && it.parts.some((p) => p.kind === "example" && p.id === id)
+			? { ...it, parts: it.parts.map((p) => (p.kind === "example" && p.id === id ? fn(p) : p)) }
+			: it,
+	);
+}
 
 /** Update the feedback part with this id anywhere in the chat. */
 function updateFeedback(items: ChatItem[], id: string, fn: (p: FeedbackPart) => FeedbackPart): ChatItem[] {
@@ -272,9 +288,16 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 			return appendDelta(items, "text", msg.delta);
 		case "thinking_delta":
 			return appendDelta(items, "thinking", msg.delta);
+		case "tool_streaming":
+			// show_example's placeholder from the call's first token (tool_start later fills in the args).
+			return updateTurn(items, (parts) => (parts.some((p) => p.kind === "tool" && p.id === msg.id) ? parts : [...parts, { kind: "tool", id: msg.id, name: msg.name, args: undefined, status: "running" }]));
 		case "tool_start":
 			if (msg.name === MCQ_TOOL || msg.name === EXERCISE_TOOL || msg.name === WRITTEN_TOOL || msg.name === FEEDBACK_TOOL) return items; // shown as a card / box when its message arrives
-			return updateTurn(items, (parts) => [...parts, { kind: "tool", id: msg.id, name: msg.name, args: msg.args, status: "running" }]);
+			return updateTurn(items, (parts) =>
+				parts.some((p) => p.kind === "tool" && p.id === msg.id)
+					? parts.map((p) => (p.kind === "tool" && p.id === msg.id ? { ...p, args: msg.args } : p))
+					: [...parts, { kind: "tool", id: msg.id, name: msg.name, args: msg.args, status: "running" }],
+			);
 		case "tool_end":
 			// A card that never got its result was aborted (Stop, chat closed, error).
 			if (msg.name === MCQ_TOOL) return updateMcq(items, msg.id, (p) => (p.status === "done" ? p : { ...p, status: "aborted" }));
@@ -307,6 +330,18 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 		}
 		case "feedback_update":
 			return updateFeedback(items, msg.id, (p) => ({ ...p, sent: false, follow_up: msg.follow_up }));
+		case "example": {
+			// The player replaces show_example's placeholder (its tool part); its tool_end then finds nothing to update.
+			const { type: _t, ...view } = msg;
+			const part: ExamplePart = { kind: "example", id: view.id, view };
+			return updateTurn(items, (parts) =>
+				parts.some((p) => p.kind === "tool" && p.id === view.tool_call_id)
+					? parts.map((p) => (p.kind === "tool" && p.id === view.tool_call_id ? part : p))
+					: [...parts, part],
+			);
+		}
+		case "example_update":
+			return updateExample(items, msg.id, (p) => ({ ...p, view: { ...p.view, state: p.view.state.map((s, i) => (i === msg.step - 1 ? msg.state : s)) } }));
 		case "exercise_result": {
 			// A later result for a done card is a re-judge (give_feedback): it replaces the shown result.
 			const { type: _t, id, attempt_id, ...result } = msg;
@@ -459,6 +494,8 @@ export function useEngine(page: Page = "main") {
 	/** Bumped on graph_changed: the course graph refetches. */
 	const [graphVersion, setGraphVersion] = useState(0);
 	const [pause, setPause] = useState<PauseInfo | undefined>();
+	/** The latest worked example that arrived live (not from a replay): the chat scrolls it into view (E6). */
+	const [exampleShown, setExampleShown] = useState<{ id: string } | undefined>();
 	/** The busy saved chats (header counter, Chattar markers). */
 	const [chatsStatus, setChatsStatus] = useState<ChatStatus[]>([]);
 	const [now, setNow] = useState(() => Date.now());
@@ -515,6 +552,9 @@ export function useEngine(page: Page = "main") {
 					break;
 				case "auto_prompt":
 					setRunning(true);
+					break;
+				case "example":
+					setExampleShown({ id: msg.id });
 					break;
 				case "history":
 					setItems(replayHistory(msg.events, msg.interrupted, msg.restored, msg.running));
@@ -883,6 +923,7 @@ export function useEngine(page: Page = "main") {
 
 	return {
 		items,
+		exampleShown,
 		chatId,
 		chatsStatus,
 		running,
