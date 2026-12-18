@@ -202,6 +202,9 @@ class Viewer implements ChatViewer {
 				case "example_explain":
 					await this.chat().exampleExplain(msg.example_id, msg.step, msg.text);
 					break;
+				case "example_question":
+					await this.chat().exampleQuestion(msg.example_id, msg.step, msg.text);
+					break;
 				case "example_event":
 					await this.chat().exampleEvent(msg.example_id, msg.step, msg.choice, msg.skipped);
 					break;

@@ -145,3 +145,18 @@ export const pauseStates: { label: string; part: ExamplePart; closed?: boolean }
 	{ label: "Överhoppad", part: part("pg-ex-skipped", "Konvergensradie", paused(explainPause), st({ skipped: true })) },
 	{ label: "Tidigare sammanhang: stängd (Inte besvarad)", part: part("pg-ex-closed", "Konvergensradie", paused(choicePause)), closed: true },
 ];
+
+/** Fråga om steget (Phase 3): answered questions, and one being answered. */
+const qa = (pending: boolean): ExampleStepState[] => [
+	{
+		questions: [
+			{ q: "Varför tar vi med $x^k$ i kvoten?", a: "För att kvoten då blir ett uttryck i $|x|$: gränsvärdet $\\frac{|x|}{3}$ visar direkt för vilka $x$ serien konvergerar." },
+			pending ? { q: "Fungerar rotkriteriet också?", a: "", pending: true } : { q: "Fungerar rotkriteriet också?", a: "Ja: $\\sqrt[k]{|x|^k/(k3^k)}\\to|x|/3$, samma radie." },
+		],
+	},
+	...method.steps.slice(1).map(() => ({ questions: [] })),
+];
+export const questionStates: { label: string; part: ExamplePart }[] = [
+	{ label: "Fråga om steget: två besvarade frågor", part: part("pg-ex-qa", "Konvergensradie", method, qa(false)) },
+	{ label: "Fråga om steget: en fråga besvaras (Svarar…, ny fråga låst)", part: part("pg-ex-qa-pending", "Konvergensradie", method, qa(true)) },
+];

@@ -17,6 +17,34 @@ export function choiceLine(id: string, step: number, chosen: number, correct: nu
 
 export const skipLine = (id: string, step: number) => `[Exempel ${id}] Hoppade över pausen i steg ${step}.`;
 
+/** The side session's prompt for Fråga om steget. */
+export const questionPrompt = (id: string, step: number, label: string, text: string) =>
+	`[Fråga om steg ${step} (${label}) i exempel ${id}] "${text}". Answer only with answer_step_question.`;
+
+/** The side session's reminder when it ended without answer_step_question (once). */
+export const questionReminder = "[Engine] You must answer with answer_step_question (answer + trace); no other tool works in this session.";
+
+/** The trace queued for the main conversation: `[Exempel <id>] Fråga om steg 1 (Bilda kvoten): "…" → <trace>` */
+export const traceLine = (id: string, step: number, label: string, q: string, trace: string) => `[Exempel ${id}] Fråga om steg ${step} (${label}): "${q}" → ${trace}`;
+
+type Msg = { role: string; content?: unknown; toolCallId?: string };
+
+/**
+ * What a side session can continue from (the main session's messages, or its session entries with msgOf): everything
+ * before an assistant message whose tool calls don't all have results yet (a turn in progress).
+ */
+export function completeMessages<T>(items: readonly T[], msgOf: (x: T) => Msg | undefined = (x) => x as unknown as Msg): T[] {
+	for (let i = items.length - 1; i >= 0; i--) {
+		const m = msgOf(items[i]!);
+		if (m?.role !== "assistant") continue;
+		const ids = (Array.isArray(m.content) ? m.content : []).filter((c: { type?: string }) => c.type === "toolCall").map((c: { id?: string }) => c.id);
+		const answered = new Set(items.slice(i + 1).flatMap((x) => (msgOf(x)?.role === "toolResult" ? [msgOf(x)!.toolCallId] : [])));
+		if (ids.every((id) => answered.has(id))) return items.slice();
+		return completeMessages(items.slice(0, i), msgOf);
+	}
+	return items.slice();
+}
+
 /** The engine's reminder when a Förklara turn ended without give_example_feedback (once, like D7). */
 export const explainGuardText = (id: string, step: number) =>
 	`[Engine] No give_example_feedback for example ${id} step ${step}. The user sees "Teachern läser…" under the step: call give_example_feedback now.`;

@@ -4,20 +4,14 @@
  */
 import assert from "node:assert/strict";
 import type { ChatEvent, ExampleContent, ExampleStepState } from "../protocol.ts";
-import { bundle, choiceLine, explainPrompt, feedbackError, pauseRefusal, queueFromEvents, resolved, skipLine } from "./exampleLines.ts";
+import { bundle, choiceLine, completeMessages, explainPrompt, feedbackError, pauseRefusal, questionPrompt, queueFromEvents, resolved, skipLine, traceLine } from "./exampleLines.ts";
+import { onlyTool } from "../tools/util.ts";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 
 let passed = 0;
 let failed = 0;
-function test(name: string, fn: () => void) {
-	try {
-		fn();
-		passed++;
-		console.log(`✓ ${name}`);
-	} catch (err) {
-		failed++;
-		console.error(`✗ ${name}\n  ${(err as Error).message}`);
-	}
-}
+const tests: [string, () => void | Promise<void>][] = [];
+const test = (name: string, fn: () => void | Promise<void>) => tests.push([name, fn]);
 
 const content: ExampleContent = {
 	title: "T",
@@ -87,5 +81,41 @@ test("give_example_feedback rules", () => {
 	assert.match(feedbackError(content, s, 2, "f")!, /already judged/);
 });
 
+test("step questions: prompt and trace formats", () => {
+	assert.equal(questionPrompt("E1", 1, "Bilda kvoten", "Varför?"), '[Fråga om steg 1 (Bilda kvoten) i exempel E1] "Varför?". Answer only with answer_step_question.');
+	assert.equal(traceLine("E1", 1, "Bilda kvoten", "Varför?", "Frågade om kvoten."), '[Exempel E1] Fråga om steg 1 (Bilda kvoten): "Varför?" → Frågade om kvoten.');
+});
+
+test("completeMessages drops a turn whose tool calls have no results yet", () => {
+	const u = { role: "user" };
+	const done = { role: "assistant", content: [{ type: "toolCall", id: "a" }] };
+	const res = { role: "toolResult", toolCallId: "a" };
+	const open = { role: "assistant", content: [{ type: "text" }, { type: "toolCall", id: "b" }] };
+	assert.deepEqual(completeMessages([u, done, res]), [u, done, res]);
+	assert.deepEqual(completeMessages([u, done, res, open]), [u, done, res]);
+	assert.deepEqual(completeMessages([u, done]), [u]);
+	assert.equal(completeMessages([u, { role: "assistant", content: [{ type: "text" }] }]).length, 2);
+});
+
+test("the side session's tools: same definitions, only answer_step_question runs", async () => {
+	const mk = (name: string) => ({ name, label: name, description: `d ${name}`, parameters: {}, execute: async () => ({ content: [], details: name }) }) as unknown as ToolDefinition;
+	const tools = onlyTool([mk("show_example"), mk("answer_step_question")], "answer_step_question");
+	const run = (t: ToolDefinition) => (t.execute as unknown as (...a: unknown[]) => Promise<{ details: string }>)("id", {});
+	assert.equal(tools[0]!.description, "d show_example");
+	assert.deepEqual(tools[0]!.parameters, {});
+	await assert.rejects(() => run(tools[0]!), /Only answer_step_question works/);
+	assert.equal((await run(tools[1]!)).details, "answer_step_question");
+});
+
+for (const [name, fn] of tests) {
+	try {
+		await fn();
+		passed++;
+		console.log(`✓ ${name}`);
+	} catch (err) {
+		failed++;
+		console.error(`✗ ${name}\n  ${(err as Error).message}`);
+	}
+}
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

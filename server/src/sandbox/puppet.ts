@@ -25,6 +25,8 @@ export interface PuppetSessionInfo {
 	chatId: () => string | null;
 	/** A warning toast in the chat (no puppet wait is listening). */
 	warn: (text: string) => void;
+	/** A worked example's step-question side session (its requests are marked side). */
+	side?: boolean;
 }
 
 /** One item of `new`: what came in since the last assistant reply. */
@@ -40,6 +42,8 @@ export interface PuppetRequestView {
 	full_path: string;
 	/** Tool names of the session (a reply may only call these). */
 	tools: string[];
+	/** A step-question side session (Plans/worked-examples-plan.md Phase 3): answer with answer_step_question. */
+	side?: boolean;
 }
 
 interface PendingRequest {
@@ -173,6 +177,7 @@ function request(context: TranscriptLike, sessionId: string | undefined, signal:
 		new: newItems(messages),
 		full_path: fullPath,
 		tools: tools.map((t) => t.name),
+		...(info?.side ? { side: true } : {}),
 	};
 	mkdirSync(PUPPET_DIR, { recursive: true });
 	writeFileSync(fullPath, `${JSON.stringify({ ...view, system_prompt, tool_definitions: tools, messages }, null, 2)}\n`);

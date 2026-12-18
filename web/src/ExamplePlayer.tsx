@@ -187,12 +187,95 @@ function PauseBox({
 	);
 }
 
+/** Fråga om steget: the Q&A under the step and the question box (Phase 3). busy: a question of this example is being answered. */
+function StepQuestions({
+	exampleId,
+	step,
+	state,
+	closed,
+	busy,
+	onQuestion,
+}: {
+	exampleId: string;
+	step: number;
+	state: ExampleStepState;
+	closed: boolean;
+	busy: boolean;
+	onQuestion?: (id: string, step: number, text: string) => void;
+}) {
+	const draftKey = `${exampleId}#q${step}`;
+	const [text, setText] = useState(() => {
+		const d = getDraft<{ text: string }>(draftKey);
+		return typeof d?.text === "string" ? d.text : "";
+	});
+	const [open, setOpen] = useState(() => !!text);
+	useDraft(draftKey, open, { text }, !text.trim());
+	const [sending, setSending] = useState(false);
+	const count = state.questions.length;
+	// The server's update (the pending question) or the timeout after a refusal unlocks.
+	useEffect(() => setSending(false), [count]);
+	useEffect(() => {
+		if (!sending) return;
+		const t = window.setTimeout(() => setSending(false), SENDING_MS);
+		return () => window.clearTimeout(t);
+	}, [sending]);
+	const send = () => {
+		const t = text.trim();
+		if (!t || busy || sending || !onQuestion) return;
+		setSending(true);
+		onQuestion(exampleId, step, t);
+		setText("");
+		setOpen(false);
+	};
+	return (
+		<>
+			{count > 0 && (
+				<div className="ex-qa">
+					{state.questions.map((x, i) => (
+						<div key={i}>
+							<div className="ex-q">
+								<span className="muted small">Du: </span>
+								<Markdown text={x.q} example inline />
+							</div>
+							{x.pending ? <div className="ex-a pending">Svarar…</div> : <div className="ex-a"><Markdown text={x.a} example /></div>}
+						</div>
+					))}
+				</div>
+			)}
+			{!closed && onQuestion && (
+				<div className="ex-ask">
+					{open ? (
+						<>
+							<div className="ex-editor">
+								<MathEditor value={text} setValue={setText} onEnter={send} placeholder="Vad undrar du om det här steget? ($ för matte)" autoFocus />
+							</div>
+							<div className="ex-pause-row">
+								<button className="send" disabled={!text.trim() || busy || sending} onClick={send} title={busy ? "Väntar på svaret på din förra fråga" : undefined}>
+									Skicka
+								</button>
+								<button className="ex-skip" onClick={() => setOpen(false)}>
+									Avbryt
+								</button>
+							</div>
+						</>
+					) : (
+						<button className="ex-ask-open" onClick={() => setOpen(true)}>
+							💬 Fråga om steget
+						</button>
+					)}
+				</div>
+			)}
+		</>
+	);
+}
+
 export function ExamplePlayer({
 	part: { view: part },
 	animateFirst = false,
 	closed = false,
 	onExplain,
 	onEvent,
+	onQuestion,
 }: {
 	part: ExamplePart;
 	animateFirst?: boolean;
@@ -200,8 +283,11 @@ export function ExamplePlayer({
 	closed?: boolean;
 	onExplain?: (id: string, step: number, text: string) => void;
 	onEvent?: (id: string, step: number, choice: number | undefined) => void;
+	onQuestion?: (id: string, step: number, text: string) => void;
 }) {
 	const steps = part.steps;
+	/** One question at a time per example. */
+	const asking = part.state.some((s) => s.questions.some((q) => q.pending));
 	const last = steps.length - 1;
 	const stateOf = (i: number): ExampleStepState => part.state[i] ?? { questions: [] };
 	/** Per step: free to pass (no pause, answered, skipped, or closed). */
@@ -340,6 +426,7 @@ export function ExamplePlayer({
 											<b>Varför?</b> <Markdown text={s.why} example inline />
 										</div>
 									)}
+									{current && <StepQuestions exampleId={part.id} step={k + 1} state={stateOf(k)} closed={closed} busy={asking} onQuestion={onQuestion} />}
 								</div>
 							);
 						})}

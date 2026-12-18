@@ -82,6 +82,8 @@ export type ClientMessage =
 	| { type: "example_explain"; example_id: string; step: number; text: string }
 	/** Worked example: a quick choice (option index) or Hoppa över on a pause; saved, no turn (a hidden line before the next prompt). */
 	| { type: "example_event"; example_id: string; step: number; choice?: number; skipped?: boolean }
+	/** Worked example: Fråga om steget (answered by a side session with the Teacher's context; one at a time per example). */
+	| { type: "example_question"; example_id: string; step: number; text: string }
 	/** Answer to a waiting follow-up question in a feedback box (id = the give_feedback call); text null = Hoppa över. */
 	| { type: "follow_up_answer"; id: string; text: string | null }
 	/** Live preview of an exercise answer: text = the field's LaTeX, converted to SymPy syntax and rendered by SymPy ("Tolkat som:"). */
@@ -232,8 +234,8 @@ export interface ExampleStepState {
 	 * turn runs. Cleared with the verdict, or when the turn ends without one (the pause is open again).
 	 */
 	pending?: "queued" | "reading";
-	/** Fråga om steget: questions and answers. */
-	questions: { q: string; a: string }[];
+	/** Fråga om steget: questions and answers (pending: the side session is answering; a is "" meanwhile). */
+	questions: { q: string; a: string; pending?: boolean }[];
 }
 
 /** The player's data: the content, the item name, and the per-step state. id = worked_examples.id. */

@@ -5,7 +5,7 @@
  * only Stop (and delete) ends it. The registry (registry.ts) owns the open runtimes.
  */
 import { randomUUID } from "node:crypto";
-import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, AgentSessionEvent, FileEntry } from "@earendil-works/pi-coding-agent";
 import { createSessionForAgent, modelForChoice } from "../agentSession.ts";
 import { config } from "../config.ts";
 import { clearPreset, parseReply, presetReply, PUPPET_PROVIDER, registerPuppetSession, takePrototypes, unregisterPuppetSession } from "../sandbox/puppet.ts";
@@ -32,8 +32,20 @@ import type { CardKind } from "./cards.ts";
 import { finishMcq, mcqNotAnswered, type McqState } from "../mastery/tools.ts";
 import { exerciseNotAnswered, type ExerciseState, finishExercise } from "../teaching/tools.ts";
 import { finishWritten, writtenNotAnswered, type WrittenState } from "../grading/tools.ts";
-import { EXAMPLE_FEEDBACK_TOOL, getExample, setStepState, SHOW_EXAMPLE_TOOL, type WorkedExample } from "../teaching/examples.ts";
-import { bundle, choiceLine, explainGuardText, explainPrompt, pauseRefusal, queueFromEvents, skipLine } from "../teaching/exampleLines.ts";
+import { ANSWER_STEP_TOOL, EXAMPLE_FEEDBACK_TOOL, getExample, setStepState, SHOW_EXAMPLE_TOOL, type WorkedExample } from "../teaching/examples.ts";
+import {
+	bundle,
+	choiceLine,
+	completeMessages,
+	explainGuardText,
+	explainPrompt,
+	pauseRefusal,
+	questionPrompt,
+	questionReminder,
+	queueFromEvents,
+	skipLine,
+	traceLine,
+} from "../teaching/exampleLines.ts";
 import { FEEDBACK_TOOL, finishFollowUp, FOLLOW_UP_STOPPED, type FollowUpAnswer, type FollowUpState } from "../teaching/feedback.ts";
 import type { CardRestore, ToolUi } from "../tools/registry.ts";
 import { AgentLoadError, type AgentDefinition, loadAgent } from "../vault/agents.ts";
@@ -287,6 +299,30 @@ const guardText = (attemptId: string) =>
 const REFUSED_OLD_EXAMPLE = "Exemplet hör till ett tidigare sammanhang i chatten.";
 const REFUSED_EXPLAIN_WAITING = "En förklaring väntar redan på Teachern.";
 
+/**
+ * The side session's start: the main session's current branch (system prompt and tools included) under a new session id,
+ * without a turn in progress; the same request prefix as the main session, so the prompt cache hits.
+ */
+function sideEntries(main: AgentSession): FileEntry[] {
+	const sm = main.sessionManager;
+	const header = sm.getHeader();
+	const branch = completeMessages(sm.getBranch(), (e) => (e.type === "message" ? (e.message as { role: string }) : undefined));
+	return [...(header ? [{ ...header, id: randomUUID() }] : []), ...branch];
+}
+
+/** The side session's token use (the prompt cache should hit: cacheRead ≈ the copied context). */
+function logSideUsage(side: AgentSession, from: number): void {
+	const u = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	for (const m of side.messages.slice(from)) {
+		if (m.role !== "assistant") continue;
+		u.input += m.usage?.input ?? 0;
+		u.output += m.usage?.output ?? 0;
+		u.cacheRead += m.usage?.cacheRead ?? 0;
+		u.cacheWrite += m.usage?.cacheWrite ?? 0;
+	}
+	console.log(`[engine] step question side session: input ${u.input}, cacheRead ${u.cacheRead}, cacheWrite ${u.cacheWrite}, output ${u.output}`);
+}
+
 /** The last assistant message ended normally (not an error or Stop): the guards may remind. */
 function endedNormally(session: AgentSession): boolean {
 	const last = [...session.messages].reverse().find((m) => m.role === "assistant");
@@ -378,6 +414,9 @@ export class ChatRuntime {
 	private queuedExplain: { id: string; step: number; prompt: string } | undefined;
 	/** The running hidden Förklara turn; the guard reminds once if it ends without give_example_feedback. */
 	private explainTurn: { id: string; step: number; fed: boolean; reminded: boolean } | undefined;
+	/** Fråga om steget: the examples with a question being answered, and the side sessions (disposed with the runtime). */
+	private readonly asking = new Set<string>();
+	private readonly sideSessions = new Set<AgentSession>();
 	private readonly offJobs: () => void;
 
 	constructor(
@@ -754,6 +793,8 @@ export class ChatRuntime {
 		if (this.disposed) return;
 		this.disposeSession();
 		this.disposed = true;
+		for (const s of this.sideSessions) s.dispose();
+		this.sideSessions.clear();
 		this.offJobs();
 		this.closeFreeRuns();
 		if (this.chatId) chats.flushChat(this.chatId);
@@ -1243,6 +1284,87 @@ export class ChatRuntime {
 		const saved = await setStepState(ex, n, next);
 		this.send({ type: "example_update", id: ex.id, step: n, state: saved });
 		this.queueExampleLine(line);
+	}
+
+	/**
+	 * Fråga om steget (Plans/worked-examples-plan.md, Phase 3): answered by a side session in memory with the main
+	 * session's model, system prompt, tools and a copy of its messages (so the prompt cache hits); only
+	 * answer_step_question works there. The answer is shown under the step and saved; the main conversation gets one
+	 * trace line (queued for the next prompt). One question at a time per example; also while a turn runs.
+	 */
+	async exampleQuestion(id: unknown, step: unknown, text: unknown): Promise<void> {
+		const ex = await this.exampleFor(id, step);
+		const n = step as number;
+		const s = ex.content.steps[n - 1];
+		if (!s) throw new Error("Invalid step.");
+		const q = typeof text === "string" ? text.trim() : "";
+		if (!q) throw new Error("Skriv en fråga.");
+		if (this.asking.has(ex.id)) throw new Refused("Vänta på svaret på din förra fråga.");
+		const main = this.session;
+		const def = this.def;
+		if (!main || !def) throw new Error("No active chat. Start one first.");
+		this.asking.add(ex.id);
+		try {
+			// A question left pending by a restart is dropped (only one runs per example, and none is running now).
+			const prev = ex.state[n - 1] ?? { questions: [] };
+			const cur = { ...prev, questions: prev.questions.filter((x) => !x.pending) };
+			const index = cur.questions.length;
+			const saved = await setStepState(ex, n, { ...cur, questions: [...cur.questions, { q, a: "", pending: true }] });
+			this.send({ type: "example_update", id: ex.id, step: n, state: saved });
+			void this.answerQuestion(main, def, ex.id, n, s.label, q, index).finally(() => this.asking.delete(ex.id));
+		} catch (err) {
+			this.asking.delete(ex.id);
+			throw err;
+		}
+	}
+
+	/** Run the side session for one question and put its answer (or the failure) under the step. */
+	private async answerQuestion(main: AgentSession, def: AgentDefinition, id: string, step: number, label: string, q: string, index: number): Promise<void> {
+		let got: { answer: string; trace: string } | undefined;
+		let side: AgentSession | undefined;
+		try {
+			side = await createSessionForAgent(def, {
+				toolContext: { side: { answer: (answer, trace) => (got = { answer, trace }) } },
+				model: this.modelChoice,
+				inMemory: sideEntries(main),
+				onlyTool: ANSWER_STEP_TOOL,
+			});
+			this.sideSessions.add(side);
+			if (config.sandbox) {
+				registerPuppetSession(side.sessionId, {
+					agent: def.name,
+					side: true,
+					chatId: () => this.chatId ?? null,
+					warn: (text) => this.send({ type: "toast", text, level: "warning" }),
+				});
+			}
+			const copied = side.messages.length;
+			await side.prompt(questionPrompt(id, step, label, q), { expandPromptTemplates: false });
+			if (!got && !this.disposed) await side.prompt(questionReminder, { expandPromptTemplates: false });
+			logSideUsage(side, copied);
+		} catch (err) {
+			console.warn(`[engine] step question (example ${id} step ${step}): ${(err as Error).message}`);
+		} finally {
+			if (side) {
+				unregisterPuppetSession(side.sessionId);
+				this.sideSessions.delete(side);
+				side.dispose();
+			}
+		}
+		try {
+			const ex = await getExample(id);
+			const cur = ex.state[step - 1] ?? { questions: [] };
+			const answer = got;
+			const questions = answer
+				? cur.questions.map((x, i) => (i === index ? { q: x.q, a: answer.answer } : x))
+				: cur.questions.filter((_, i) => i !== index);
+			const saved = await setStepState(ex, step, { ...cur, questions });
+			this.send({ type: "example_update", id, step, state: saved });
+			if (answer) this.queueExampleLine(traceLine(id, step, label, q, answer.trace));
+			else this.send({ type: "toast", text: "Kunde inte svara på frågan, försök igen.", level: "warning" });
+		} catch (err) {
+			console.warn(`[engine] step question (example ${id} step ${step}): ${(err as Error).message}`);
+		}
 	}
 
 	/**

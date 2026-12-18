@@ -419,14 +419,19 @@ function applyClientEvent(items: ChatItem[], ev: ChatEvent): ChatItem[] {
 	}
 }
 
-/** Example steps still marked pending (queued / reading) lose the mark: nothing is judging them any more. */
+/**
+ * Example steps still marked pending (a Förklara answer being judged, a question being answered) lose the mark: nothing
+ * is working on them any more (restart). A pending question is dropped.
+ */
 function clearStalePending(items: ChatItem[]): ChatItem[] {
 	return items.map((it) =>
-		it.role === "assistant" && it.parts.some((p) => p.kind === "example" && p.view.state.some((s) => s.pending))
+		it.role === "assistant" && it.parts.some((p) => p.kind === "example" && p.view.state.some((s) => s.pending || s.questions.some((q) => q.pending)))
 			? {
 					...it,
 					parts: it.parts.map((p) =>
-						p.kind === "example" ? { ...p, view: { ...p.view, state: p.view.state.map(({ pending: _p, ...s }) => s) } } : p,
+						p.kind === "example"
+							? { ...p, view: { ...p.view, state: p.view.state.map(({ pending: _p, ...s }) => ({ ...s, questions: s.questions.filter((q) => !q.pending) })) } }
+							: p,
 					),
 				}
 			: it,
@@ -764,6 +769,8 @@ export function useEngine(page: Page = "main") {
 
 	/** Worked example: the Förklara pause's explanation (the server judges it in a hidden turn, queued while busy). */
 	const exampleExplain = useCallback((id: string, step: number, text: string) => sendRaw({ type: "example_explain", example_id: id, step, text }), [sendRaw]);
+	/** Worked example: Fråga om steget (answered by a side session; the answer comes as example_update). */
+	const exampleQuestion = useCallback((id: string, step: number, text: string) => sendRaw({ type: "example_question", example_id: id, step, text }), [sendRaw]);
 	/** Worked example: a quick choice (option index) or Hoppa över (choice undefined). */
 	const exampleEvent = useCallback(
 		(id: string, step: number, choice: number | undefined) =>
@@ -965,6 +972,7 @@ export function useEngine(page: Page = "main") {
 		quietTurn,
 		exampleExplain,
 		exampleEvent,
+		exampleQuestion,
 		chatId,
 		chatsStatus,
 		running,

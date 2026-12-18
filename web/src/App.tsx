@@ -181,6 +181,8 @@ interface ItemHandlers {
 	/** Worked example pauses: the Förklara explanation; a quick choice (index) or Hoppa över (undefined). */
 	onExampleExplain: (id: string, step: number, text: string) => void;
 	onExampleEvent: (id: string, step: number, choice: number | undefined) => void;
+	/** Fråga om steget. */
+	onExampleQuestion: (id: string, step: number, text: string) => void;
 }
 
 /** Worked examples above the last divider (an earlier session): their open pauses are closed. Ids per chat item index. */
@@ -385,6 +387,7 @@ const Item = memo(function Item({
 								closed={!!closedExamples?.split(",").includes(p.id)}
 								onExplain={h.onExampleExplain}
 								onEvent={h.onExampleEvent}
+								onQuestion={h.onExampleQuestion}
 							/>
 						) : p.kind === "tool" && p.name === SHOW_EXAMPLE_TOOL && p.status !== "error" ? (
 							p.status === "running" ? (
@@ -633,7 +636,7 @@ export function App({ page = "main" }: { page?: Page }) {
 		[engineSwitchTo],
 	);
 	// Stable across keystrokes so the memoized Items don't re-render.
-	const { answerMcq, answerExercise, answerWritten, followUpAnswer, teachNext, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, exampleExplain, exampleEvent } = e;
+	const { answerMcq, answerExercise, answerWritten, followUpAnswer, teachNext, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, exampleExplain, exampleEvent, exampleQuestion } = e;
 	/** Memorera "Lämna in för rättning": a fresh Grader chat in this tab. */
 	const engineCardSubmit = e.cardSubmit;
 	const cardSubmit = useCallback(
@@ -674,8 +677,9 @@ export function App({ page = "main" }: { page?: Page }) {
 			liveExample: exampleShown?.id,
 			onExampleExplain: exampleExplain,
 			onExampleEvent: exampleEvent,
+			onExampleQuestion: exampleQuestion,
 		}),
-		[answerMcq, answerExercise, answerWritten, followUpAnswer, teachNext, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo, onPrototypeAction, exampleShown, exampleExplain, exampleEvent],
+		[answerMcq, answerExercise, answerWritten, followUpAnswer, teachNext, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo, onPrototypeAction, exampleShown, exampleExplain, exampleEvent, exampleQuestion],
 	);
 	const doneBox = useMemo(() => latestActionBox(items), [items]);
 	const superseded = useMemo(() => supersededGradings(items), [items]);

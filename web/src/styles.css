@@ -504,3 +504,10 @@ header .model-choice { font-size: 0.85em; color: var(--muted); }
 .ex-all > div.bad { border-left: 3px solid var(--err); }
 .ex-all > div.mine { outline: 1px solid #777; }
 .ex-goals li.locked { opacity: .45; cursor: default; }
+/* Fråga om steget (Phase 3). */
+.ex-qa { margin-top: 8px; font-size: .92em; display: flex; flex-direction: column; gap: 6px; }
+.ex-q { color: var(--muted); }
+.ex-a { background: #22303f; border-left: 3px solid var(--accent); padding: 6px 10px; border-radius: 4px; line-height: 1.5; margin-top: 2px; }
+.ex-a.pending { color: var(--muted); font-style: italic; }
+.ex-ask { margin-top: 8px; }
+.ex-ask-open { background: transparent; border: 1px solid #555; color: var(--muted); font-size: .85em; padding: 3px 10px; }

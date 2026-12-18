@@ -4,6 +4,7 @@ import {
 	DefaultResourceLoader,
 	getAgentDir,
 	ModelRuntime,
+	type FileEntry,
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
@@ -11,6 +12,7 @@ import { config } from "./config.ts";
 import type { ModelChoice } from "./protocol.ts";
 import { PUPPET_MODEL, PUPPET_PROVIDER, registerPuppet } from "./sandbox/puppet.ts";
 import { customToolsFor, type ToolContext } from "./tools/registry.ts";
+import { onlyTool } from "./tools/util.ts";
 import { AgentLoadError, type AgentDefinition } from "./vault/agents.ts";
 
 let modelRuntimePromise: Promise<ModelRuntime> | undefined;
@@ -65,6 +67,10 @@ export interface SessionOptions {
 	sessionFile?: string;
 	/** Sandbox only: claude (default) or puppet. */
 	model?: ModelChoice;
+	/** Keep the session in memory only (no session file), starting from these entries: the step-question side session. */
+	inMemory?: FileEntry[];
+	/** Only this custom tool runs; every other tool keeps its definition (same request, so the prompt cache hits) but refuses. */
+	onlyTool?: string;
 }
 
 /** Creates a persistent pi session for an agent definition loaded from the vault. */
@@ -97,9 +103,10 @@ export async function createSessionForAgent(def: AgentDefinition, opts: SessionO
 		thinkingLevel: def.thinking,
 		resourceLoader,
 		tools: def.tools,
-		customTools: customToolsFor(def.tools, opts.toolContext ?? {}),
-		sessionManager:
-			opts.sessionFile && existsSync(opts.sessionFile)
+		customTools: onlyTool(customToolsFor(def.tools, opts.toolContext ?? {}), opts.onlyTool),
+		sessionManager: opts.inMemory
+			? SessionManager.inMemory(cwd, undefined, opts.inMemory)
+			: opts.sessionFile && existsSync(opts.sessionFile)
 				? SessionManager.open(opts.sessionFile, sessionsDir)
 				: SessionManager.create(cwd, sessionsDir),
 	});

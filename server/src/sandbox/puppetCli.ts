@@ -22,7 +22,7 @@ import path from "node:path";
 import { CliError, PUPPET_DIR, sandboxEnv } from "./env.ts";
 
 type NewItem = { role: "user"; text: string } | { role: "tool_result"; tool: string; tool_call_id: string; is_error: boolean; text: string };
-type RequestView = { request_id: string; chat_id: string | null; agent: string; new: NewItem[]; full_path: string; tools: string[] };
+type RequestView = { request_id: string; chat_id: string | null; agent: string; new: NewItem[]; full_path: string; tools: string[]; side?: boolean };
 type ChatRef = { chat_id: string; title: string; agent: string; model: string };
 type ChatState = {
 	id: string;
@@ -74,7 +74,7 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
 
 function print(r: RequestView): void {
 	const chat = r.chat_id ? `chat ${r.chat_id} · ${link(r.chat_id)}` : "chat (not saved yet)";
-	const out: string[] = [`=== Request ${r.request_id} · ${r.agent} · ${chat} ===`, ""];
+	const out: string[] = [`=== Request ${r.request_id} · ${r.agent}${r.side ? " · SIDE (step question: answer with answer_step_question)" : ""} · ${chat} ===`, ""];
 	if (r.new.length === 0) out.push("(nothing new since the last reply)");
 	for (const n of r.new) {
 		if (n.role === "user") out.push("--- user ---", n.text, "");

@@ -78,6 +78,8 @@ export interface ToolContext {
 	jobId?: string;
 	/** Set for chat sessions; headless sessions have no UI. */
 	ui?: ToolUi;
+	/** Set for a worked example's step-question side session (answer_step_question hands its answer here). */
+	side?: { answer(answer: string, trace: string): void };
 }
 
 /** A tool, or a factory that builds it for a session's context. */

@@ -11,11 +11,13 @@ import { supabase } from "../supabase.ts";
 import type { ToolContext } from "../tools/registry.ts";
 import { ok, stringEnum, ToolError } from "../tools/util.ts";
 import { feedbackError } from "./exampleLines.ts";
-import { CHOICE_OPTIONS, EXAMPLE_KINDS, MAX_EXPLAIN_PAUSES, MAX_STEPS, validateExample } from "./exampleValidate.ts";
+import { CHOICE_OPTIONS, EXAMPLE_KINDS, MAX_EXPLAIN_PAUSES, MAX_STEPS, texError, validateExample } from "./exampleValidate.ts";
+import { proseMath } from "./exampleTex.ts";
 import { getActiveTeachingRun } from "./store.ts";
 
 export const SHOW_EXAMPLE_TOOL = "show_example";
 export const EXAMPLE_FEEDBACK_TOOL = "give_example_feedback";
+export const ANSWER_STEP_TOOL = "answer_step_question";
 
 /** A worked_examples row. */
 export interface WorkedExample {
@@ -177,7 +179,34 @@ function buildGiveExampleFeedback(ctx: ToolContext) {
 	});
 }
 
+function buildAnswerStepQuestion(ctx: ToolContext) {
+	return defineTool({
+		name: ANSWER_STEP_TOOL,
+		label: "Answer step question",
+		description:
+			"Only in a step-question session: answer the user's question about one step (Swedish, Markdown + LaTeX, short) and give a one-sentence trace for the main conversation.",
+		parameters: Type.Object({
+			answer: Type.String({ description: "Swedish, Markdown + $…$ math, short; shown under the step" }),
+			trace: Type.String({ description: "One Swedish sentence for the main conversation: what the user asked about and the gist of the answer" }),
+		}),
+		async execute(_id, p) {
+			if (!ctx.side) throw new ToolError("answer_step_question only works in a step-question session.");
+			const answer = p.answer.trim();
+			const trace = p.trace.trim();
+			if (!answer) throw new ToolError("The answer must not be empty.");
+			if (!trace) throw new ToolError("The trace must not be empty.");
+			for (const m of proseMath(answer)) {
+				const e = texError(m.tex, m.display);
+				if (e) throw new ToolError(`LaTeX error in $${m.tex}$: ${e}`);
+			}
+			ctx.side.answer(answer, trace);
+			return ok("Answer shown under the step.", undefined, true);
+		},
+	});
+}
+
 export const EXAMPLE_TOOL_FACTORIES: [string, (ctx: ToolContext) => ToolDefinition<any, any>][] = [
 	[SHOW_EXAMPLE_TOOL, buildShowExample],
 	[EXAMPLE_FEEDBACK_TOOL, buildGiveExampleFeedback],
+	[ANSWER_STEP_TOOL, buildAnswerStepQuestion],
 ];
