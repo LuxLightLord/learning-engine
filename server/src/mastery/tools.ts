@@ -54,10 +54,6 @@ const clip = (s: string | null | undefined, max: number) => {
 	return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 /** Thoughtbox text: trimmed, empty → null (plan P2). */
-/** Appended to Teacher check results: comments must be visible chat text, not only in the thinking. */
-export const COMMENT_REMINDER =
-	" If the answer or the reasoning shows something beyond the card (a misconception, a lucky guess, a gap or a good insight), write your comment now as visible chat text: the user doesn't see your thinking.";
-
 export const normalizeThoughts = (t: unknown): string | null => (typeof t === "string" && t.trim() ? t.trim() : null);
 export const levelLabel = (l: number) => `${l} (${LEVEL_SV[l as Level] ?? "?"})`;
 const letter = (i: number) => String.fromCharCode(65 + i);

@@ -17,7 +17,7 @@ server/   Node + TypeScript (Express + ws, pi SDK)
   src/graph/             subjects, knowledge graph, documents, exams (store + tools)
   src/jobs/              job runner, queue_import / job_status / finish_job
   src/mastery/           calibration runs, ask_mcq, set_mastery (+ inference), difficulties, topic scope
-  src/teaching/          teaching runs/notes/progress, exercise cards (ask_exercise, judge_exercise),
+  src/teaching/          teaching runs/notes/progress, exercise cards (ask_exercise), give_feedback,
                          drill runs (drill.ts: start_drill)
   src/grading/           Grader: grading runs, graded problems, mock timer/panel (store) + tools
   src/memorize/          Memorera: cards/filters/state/overview (store), FSRS + queue (scheduler), fitting

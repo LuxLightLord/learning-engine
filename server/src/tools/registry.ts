@@ -49,7 +49,7 @@ export interface ToolUi {
 	showResult(id: string, result: McqResult, attemptId?: string): void;
 	/** Show an exercise card and wait for the answer (same rejection rules as askMcq). */
 	askExercise(card: ExerciseCard, signal: AbortSignal | undefined, restore: CardRestore): Promise<ExerciseAnswer>;
-	/** Show (or update, after judge_exercise / give_feedback) the result on an exercise card. attemptId: the stored attempt. */
+	/** Show (or update, after give_feedback) the result on an exercise card. attemptId: the stored attempt. */
 	showExerciseResult(id: string, result: ExerciseResult, attemptId?: string): void;
 	/** Show give_feedback's box under the card. */
 	showFeedback(box: FeedbackBox): void;

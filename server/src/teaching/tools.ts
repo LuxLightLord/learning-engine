@@ -6,7 +6,7 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { getSubjectById, isUuid, loadGraph, q, resolveItem } from "../graph/store.ts";
-import { COMMENT_REMINDER, formatScope, normalizeThoughts, topicScope } from "../mastery/tools.ts";
+import { formatScope, normalizeThoughts, topicScope } from "../mastery/tools.ts";
 import { localDate } from "../mastery/store.ts";
 import { emitPauseChanged } from "../pause.ts";
 import { gradedProblemsOfRun, latestFinishedTentaCheck } from "../grading/store.ts";
@@ -28,7 +28,6 @@ import {
 	type Exercise,
 	getActiveTeachingRun,
 	getAnyActiveRun,
-	getExerciseAttempt,
 	latestFinishedCalibration,
 	normalizePlan,
 	notesOfRun,
@@ -309,8 +308,6 @@ export const finishTeaching = defineTool({
 /** What a card result is built from besides the attempt's parts: per-part labels and keys, solution, item name. */
 export type ResultBase = { keys: { label: string | null; display: string }[]; solution: string; item: string };
 
-/** Open exercise cards waiting for judge_exercise: attempt id → card. */
-const awaitingJudgement = new Map<string, { cardId: string; ui: ToolUi; base: ResultBase }>();
 
 type PartStatus = ExerciseResultPart["status"];
 const partStatus = (p: AttemptPart): PartStatus =>
@@ -431,7 +428,7 @@ function buildAskExercise(ctx: ToolContext) {
 		name: "ask_exercise",
 		label: "Ask exercise",
 		description:
-			'Show an exercise card and wait for the answer. The card has the problem, 1–6 answer parts (answers), each with its own type and key and a math field (MathLive) with a live preview, and "Vet inte". Each part is checked separately by SymPy against its answer_spec; a label is required for every part when there are 2+ parts; a part left empty counts as "vet inte" for that part. The result (Rätt / Delvis rätt / Fel), the answers, each part\'s key and (on "Visa lösning") your solution are shown on the card. The card has a Thoughtbox where the user may type their reasoning; it is returned as reasoning. The user\'s answers are returned as LaTeX (text parts as Markdown with $…$ math). Returns right/wrong per part, and needs_judgement with an attempt id for the parts SymPy can\'t decide (always for type text): then judge them with judge_exercise. The exercise and attempt are stored. The card shows the points.',
+			'Show an exercise card and wait for the answer. The card has the problem, 1–6 answer parts (answers), each with its own type and key and a math field (MathLive) with a live preview, and "Vet inte". Each part is checked separately by SymPy against its answer_spec; a label is required for every part when there are 2+ parts; a part left empty counts as "vet inte" for that part. The result (Rätt / Delvis rätt / Fel), the answers, each part\'s key and (on "Visa lösning") your solution are shown on the card. The card has a Thoughtbox where the user may type their reasoning; it is returned as reasoning. The user\'s answers are returned as LaTeX (text parts as Markdown with $…$ math). Returns right/wrong per part, and needs_judgement with an attempt id for the parts SymPy can\'t decide (always for type text): then judge them in the judgements of give_feedback. The exercise and attempt are stored. The card shows the points.',
 		parameters: Type.Object({
 			run_id: Type.String({ description: "The teaching or drill run" }),
 			item: Type.String({ description: "Item id or name the exercise practises" }),
@@ -656,56 +653,5 @@ export async function finishExercise(cardId: string, s: ExerciseState, answer: E
 	return ok(out.join("\n"), details);
 }
 
-export const judgeExercise = defineTool({
-	name: "judge_exercise",
-	label: "Judge exercise",
-	description:
-		"Judge the parts of an exercise attempt that SymPy couldn't decide (needs_judgement), all of them in one call. Strict: equivalent to the key and in the asked form. Parts SymPy decided stay as they are. Each note (Swedish, short) is shown on the card.",
-	parameters: Type.Object({
-		attempt_id: Type.String(),
-		parts: Type.Array(
-			Type.Object({
-				part: Type.Integer({ minimum: 1, description: "Part number, 1-based" }),
-				correct: Type.Boolean(),
-				note: Type.String({ description: "Swedish, short: why it is right/wrong" }),
-			}),
-			{ minItems: 1, description: "Every undecided part, once" },
-		),
-	}),
-	async execute(_id, p) {
-		const a = await getExerciseAttempt(p.attempt_id);
-		if (a.answer === null) throw new ToolError("This attempt is a \"Vet inte\"; there is nothing to judge.");
-		if (!a.parts) throw new ToolError(`Attempt ${a.id} has no per-part data; it can't be judged.`);
-		const parts = a.parts.map((x) => ({ ...x }));
-		const seen = new Set<number>();
-		for (const j of p.parts) {
-			if (!Number.isInteger(j.part) || j.part < 1 || j.part > parts.length) {
-				throw new ToolError(`Part ${j.part} doesn't exist (the exercise has ${parts.length} part${parts.length > 1 ? "s" : ""}).`);
-			}
-			if (seen.has(j.part)) throw new ToolError(`Part ${j.part} is listed twice.`);
-			seen.add(j.part);
-			const x = parts[j.part - 1]!;
-			if (x.answer === null) throw new ToolError(`Part ${j.part} was left empty (vet inte); there is nothing to judge.`);
-			if (x.checked_by !== null) throw new ToolError(`Part ${j.part} was already checked (${x.checked_by}: ${x.correct ? "right" : "wrong"}).`);
-		}
-		const missing = parts.map((x, i) => (x.answer !== null && x.checked_by === null && !seen.has(i + 1) ? i + 1 : 0)).filter((n) => n > 0);
-		if (missing.length) throw new ToolError(`Judge all undecided parts in one call; missing: part ${missing.join(", ")}.`);
-		for (const j of p.parts) parts[j.part - 1] = { ...parts[j.part - 1]!, correct: j.correct, checked_by: "ai", note: j.note.trim() || null };
-		const s = summarize(parts);
-		await q(
-			supabase.from("exercise_attempts").update({ parts, correct: s.correct, checked_by: s.checked_by, check_note: s.check_note }).eq("id", a.id),
-			"exercise_attempts",
-		);
-		const card = awaitingJudgement.get(a.id);
-		if (card) {
-			awaitingJudgement.delete(a.id);
-			card.ui.showExerciseResult(card.cardId, cardResult(card.base, parts));
-		}
-		if (parts.length === 1) return ok(`Attempt [${a.id}] judged ${parts[0]!.correct ? "RIGHT" : "WRONG"}.${COMMENT_REMINDER}`);
-		const judged = [...p.parts].sort((x, y) => x.part - y.part).map((j) => `part ${j.part} ${j.correct ? "RIGHT" : "WRONG"}`);
-		return ok(`Attempt [${a.id}] judged: ${judged.join(", ")} → ${overallText(parts)}.${COMMENT_REMINDER}`);
-	},
-});
-
-export const TEACHING_TOOLS = [startTeaching, setLessonPlan, addTeachingNoteTool, completeItem, finishTeaching, judgeExercise];
+export const TEACHING_TOOLS = [startTeaching, setLessonPlan, addTeachingNoteTool, completeItem, finishTeaching];
 export const TEACHING_TOOL_FACTORIES: [string, (ctx: ToolContext) => ToolDefinition<any, any>][] = [["ask_exercise", buildAskExercise]];

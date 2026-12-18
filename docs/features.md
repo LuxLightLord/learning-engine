@@ -62,8 +62,10 @@ prerequisites) is the first, greyed column. Topic edges are derived from item pr
 
 Started from the graph (or pick **Teacher** and write "Undervisa Taylorutveckling (TMA976)"). One topic
 per teaching run: it proposes a lesson plan for you to approve, then teaches item by item from the
-items' sources (`Plans/teaching-flow.md`): an explanation first (it waits for your questions), then MCQ cards
-(no confidence slider) and stepwise **exercise cards**, and an item-done box with a drill recommendation.
+items' sources (`Plans/teaching-flow.md`): an explanation first (ask questions in the chat), then **Testa mig**
+(a button under the chat while the item has no card yet) starts MCQ cards (no confidence slider) and stepwise
+**exercise cards**, one card per turn: each gets a **feedback box** that ends with **Fortsätt** for the next card
+(chat in between is fine). The item ends with an item-done box with a drill recommendation.
 The topic ends with a tenta check graded by the Grader (**Till tentan**, see below); back in the Teacher
 (**Tillbaka till Teachern**) it marks the node done or reopens weak items. The Teacher prompt includes a one-shot example (`examples: [_TeacherExample]`).
 
@@ -74,7 +76,15 @@ The topic ends with a tenta check graded by the Grader (**Till tentan**, see bel
 - Answers are checked by the SymPy helper (`sympy/`): expressions, ODE solutions (substitution +
   number of independent constants, optional initial `conditions` like `y'(0)=0`), tuples/sets, limits
   (incl. ±∞, existerar ej) and intervals. Tests: `python sympy/test_checker.py`.
-  Undecidable answers (and `text` answers) show "Rättas…" until the Teacher judges them.
+  Undecidable answers (and `text` answers) show "Rättas…" until the Teacher judges them (in `give_feedback`).
+- **Feedback box** ("Återkoppling", `give_feedback`; `Plans/conversation-flow-plan.md`): the agent's comment on
+  an answered card, never in its thinking. It may ask a **follow-up question** with its own answer field
+  (**Svara** / **Hoppa över**; the chat is locked while it waits, Stop closes it as Avbruten; restored after a
+  reload). While the feedback isn't done, the card shows the verdict but hides the key and the solution
+  ("Facit visas efter återkopplingen."). An objection ("facit är fel") is answered in a new box: the agent may
+  change any judgement (also SymPy's, or an MCQ's key), shown as "↻ Bedömningen ändrad: …", and the card and the
+  stats follow. If the Driller or the Teacher ends a turn without feedback on a card, the Engine reminds it once
+  (a hidden message). The Quizzer's feedback is optional and doesn't stop the calibration.
 - **Item-done box** after each item: **Drilla <item>** and **Nästa item** (or **Till tentan**), the
   Teacher's recommendation highlighted. Drilla switches the same chat to the Driller at Lätt (the drill
   run gets `teaching_run_id`, migration `0011_teaching_drill.sql`); the drill bar then has **Tillbaka
@@ -105,7 +115,7 @@ Math is typed WYSIWYG, like in Desmos (design: `Plans/live-math-typing.md` in th
 - **Tankar (Thoughtbox)** on every open MCQ and exercise card: type your reasoning while you solve. It's
   sent to the agent with the answer (Svara / Vet inte) and stored with the attempt
   (`quiz_attempts.thoughts` / `exercise_attempts.thoughts`, migration `0006_thoughts.sql`). The Quizzer
-  and the Teacher use it as evidence and comment briefly when it shows something. Answered cards show
+  and the Teacher use it as evidence and comment on it in the feedback box when it shows something. Answered cards show
   it under **Dina tankar**.
 - **Spelling:** the editors use the browser's own spellcheck (`lang="sv"`). In Chrome turn on Swedish
   under `chrome://settings/languages` → Spell check (Edge: `edge://settings/languages`; Firefox needs
@@ -123,14 +133,16 @@ migration `0010_drill.sql`.
   the graph) without starting a chat. The server sends the first prompt ("Drilla … · nivå: Medium").
 - **Levels:** **Lätt** (one or two steps, simple numbers), **Medium** (a standard textbook exercise),
   **Svår** (several steps or a non-routine twist, may combine prerequisites), **Tenta** (exam level,
-  modelled on the item's past exam parts). The selector remembers the last level (`engine.drillDifficulty`,
-  Medium the first time).
+  modelled on the item's past exam parts). A new drill from the graph always starts at Medium (Drilla
+  from the Teacher at Lätt).
 - **Cards:** mostly exercise cards, MCQ cards for conceptual checks. Every card is newly generated; real
-  exam parts are never asked in a drill (only used as models). After a small mistake the Driller asks one
-  short follow-up question; after a clear miss it explains the key idea briefly. Drill cards show their
+  exam parts are never asked in a drill (only used as models). Every card gets a feedback box (see Teacher):
+  specific praise when right, a follow-up question after a small mistake, the key idea after a clear miss. Drill cards show their
   level as a coloured chip next to the points (Lätt green, Medium blue, Svår orange, Tenta purple).
-- **Drill bar** (above the composer in a Driller chat): the level selector and **Nästa uppgift** (whenever
-  the agent is idle; it skips an open follow-up question). A level change applies from the next card. The
+- **Drill bar** (above the composer in a Driller chat): the level selector and **Nästa uppgift** (when the
+  agent is idle, and also while a follow-up question waits: it skips the question). The feedback's
+  recommended level is preselected, with "Rekommenderat: <nivå>. <skäl>" under the bar; you can change it.
+  A level change applies from the next card. The
   items stay fixed: start a new drill to change them.
 - The Driller sets mastery and difficulties like the Teacher; attempts count for the pause reminder. A drill
   run (`drill_runs`) has no summary; a new drill always starts a new run. A saved drill chat can be

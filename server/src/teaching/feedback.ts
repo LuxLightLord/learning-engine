@@ -168,7 +168,10 @@ export async function finishFollowUp(id: string, s: FollowUpState, answer: Follo
 		if (!text) throw new ToolError("Empty follow-up answer from the UI.");
 		const view: FollowUpView = { question: s.question, state: "answered", answer: text };
 		ui.updateFeedback(id, view);
-		return ok(`The user answered the follow-up: "${text}". Reply with give_feedback on the same attempt.`, details);
+		// Calibration: the answer is evidence and feedback stays optional (P3).
+		const next =
+			s.run_kind === "calibration" ? "Use it as evidence and continue (a reply with give_feedback is optional)." : "Reply with give_feedback on the same attempt.";
+		return ok(`The user answered the follow-up: "${text}". ${next}`, details);
 	}
 	const next = answer.skipped === "next";
 	ui.updateFeedback(id, { question: s.question, state: next ? "next" : "skipped" });

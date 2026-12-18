@@ -15,14 +15,14 @@ and use it daily for TMA976 (Mathematical Analysis, continuation).
 |---|---|---|
 | Extract | **Extractor** | Reads the course's Canvas page, the official syllabus, PDFs (lecture notes, book chapters, ~60 past exams with solutions) and photos of lecture notes. Builds a knowledge graph of topics → items (definitions, theorems, methods) with item-level prerequisites, tags every past exam part with the items it tests, and ranks the most examined items (frequency × points). |
 | Calibrate | **Quizzer** | Adaptive multiple-choice quiz, top-down from a topic into its prerequisites, to find my knowledge frontier. Records mastery per item on three levels (knows / understands / applies), tested or inferred. |
-| Teach | **Teacher** | One topic at a time along a lesson plan I approve, grounded in the course's own notes and notation: explanation first, then MCQs and stepwise exercise cards. Answers are checked symbolically with **SymPy** (expressions, ODE solutions, limits, sets, intervals); only undecidable answers fall back to AI judgement. |
-| Drill | **Driller** | Freshly generated exercises at a chosen difficulty (easy → exam level) for the items I pick. |
+| Teach | **Teacher** | One topic at a time along a lesson plan I approve, grounded in the course's own notes and notation: explanation first, then (on **Testa mig**) MCQs and stepwise exercise cards, one per **Fortsätt**. Answers are checked symbolically with **SymPy** (expressions, ODE solutions, limits, sets, intervals); only undecidable answers fall back to AI judgement. |
+| Drill | **Driller** | Freshly generated exercises at a chosen difficulty (easy → exam level) for the items I pick; after each card it recommends the next level. |
 | Grade | **Grader** | Grades **handwritten solutions from photos** (uploaded from the phone via a QR code) like a strict examiner, with points per part. Runs timed **mock exams** on past exams that were reserved and hidden from all teaching agents. |
 | Memorize | **CardMaker** | Flashcards generated from the knowledge graph (definitions, theorems, step-by-step proof ladders, formulas), scheduled with FSRS (parameters fitted on my review log) or SM-2. |
 
 Also: a course graph view (topics laid out by dependency, with mastery, exam weight and open difficulties per node),
 Desmos-like math typing in answer fields, the chat and a "Thoughtbox" for thinking aloud while solving (sent to the
-agent with the answer), a break reminder, and state shared between my desktop and laptop.
+agent with the answer), a **feedback box** under every answered card (the agents' comments, a follow-up question with its own answer field, and changed judgements after an objection), a break reminder, and state shared between my desktop and laptop.
 
 | | |
 |---|---|
