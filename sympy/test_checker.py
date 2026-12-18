@@ -1,6 +1,6 @@
 """
 Quick checks of checker.py (run: python sympy/test_checker.py). Exit code 1 on a failure.
-Cases from Plans/teaching-flow.md §3.4: initial conditions on the ode answer type.
+Cases from Archive/teaching-flow.md §3.4: initial conditions on the ode answer type.
 """
 
 import sys

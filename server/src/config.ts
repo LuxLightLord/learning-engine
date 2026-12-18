@@ -7,13 +7,13 @@ import { parseEnv } from "node:util";
 /** Engine root folder (parent of server/). */
 export const ENGINE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-/** Sandbox mode (Plans/sandbox-plan.md): ENGINE_ENV=sandbox reads .env.sandbox instead of .env. */
+/** Sandbox mode (Archive/sandbox-plan.md): ENGINE_ENV=sandbox reads .env.sandbox instead of .env. */
 export const IS_SANDBOX = process.env.ENGINE_ENV === "sandbox";
 /** The env file of this mode. */
 export const ENV_FILE = path.join(ENGINE_ROOT, IS_SANDBOX ? ".env.sandbox" : ".env");
 
 export interface Config {
-	/** Sandbox mode: local Supabase, the vault clone, no vault sync (Plans/sandbox-plan.md). */
+	/** Sandbox mode: local Supabase, the vault clone, no vault sync (Archive/sandbox-plan.md). */
 	sandbox: boolean;
 	supabaseUrl: string;
 	supabaseServiceRoleKey: string;
@@ -21,11 +21,11 @@ export interface Config {
 	port: number;
 	/** Local, gitignored folder for persistent pi chat sessions (D5: not synced). */
 	sessionsDir: string;
-	/** Port of the phone upload listener on the LAN (QR codes; default 5175, Plans/grader.md §2.4). */
+	/** Port of the phone upload listener on the LAN (QR codes; default 5175, Archive/grader.md §2.4). */
 	phonePort: number;
 	/**
 	 * prod: the Engine also serves the built web (web/dist) on webPort, with /api and /ws. dev: Vite serves the web on
-	 * webPort and proxies to port (npm run dev). Set by the tray (WEB_MODE); default dev (Plans/desktop-app-plan.md step 3).
+	 * webPort and proxies to port (npm run dev). Set by the tray (WEB_MODE); default dev (Archive/desktop-app-plan.md step 3).
 	 */
 	webMode: "prod" | "dev";
 	/** The web address's port (WEB_PORT; default 5173, the sandbox 5183): the same in both modes. */

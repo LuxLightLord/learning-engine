@@ -1,4 +1,4 @@
-// npm run web:build-if-changed (Plans/desktop-app-plan.md step 3): builds web/dist only when the web code changed
+// npm run web:build-if-changed (Archive/desktop-app-plan.md step 3): builds web/dist only when the web code changed
 // since the last build (web/dist/.build-stamp holds the "web" fingerprint of that build).
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";

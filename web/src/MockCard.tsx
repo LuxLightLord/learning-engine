@@ -35,7 +35,7 @@ export function submitText(numbers: number[], photos: Map<number, ImageAttachmen
 }
 
 /**
- * Mock exam card (show_mock, Plans/grader.md §2.2): exam label, aids, a timer (Start / Paus, red overtime)
+ * Mock exam card (show_mock, Archive/grader.md §2.2): exam label, aids, a timer (Start / Paus, red overtime)
  * persisted on the server, the problems (hidden while the timer isn't running), Avsluta skrivningen →
  * a photo area per problem + one QR whose phone page picks the problem → Lämna in.
  */

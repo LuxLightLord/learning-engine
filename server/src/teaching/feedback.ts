@@ -1,5 +1,5 @@
 /**
- * give_feedback (Plans/conversation-flow-plan.md 1.1): the only channel for feedback on a card. Shows the feedback
+ * give_feedback (Archive/conversation-flow-plan.md 1.1): the only channel for feedback on a card. Shows the feedback
  * box under the card, judges / re-judges the attempt, and may ask one follow-up question that waits for the answer.
  * The rules come from the attempt's run (D1): drill → required, a level, ends the turn; teaching → required, no
  * level, ends the turn; calibration → optional, no level, never ends the turn.

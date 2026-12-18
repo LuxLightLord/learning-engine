@@ -1,5 +1,5 @@
 /**
- * Rich-text editor with inline math boxes (Plans/live-math-typing.md, M2/M4/M7/M8, L1–L5): TipTap with only
+ * Rich-text editor with inline math boxes (Archive/live-math-typing.md, M2/M4/M7/M8, L1–L5): TipTap with only
  * Document, Paragraph, Text, HardBreak, UndoRedo, Placeholder and an `inlineMath` atom (attr `latex`). The value is
  * Markdown with `$…$` (mathMarkdown.ts).
  *

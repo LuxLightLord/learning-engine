@@ -1,5 +1,5 @@
 /**
- * Components a puppet reply can show by name: { title, component, props } (Plans/sandbox-plan.md step 4).
+ * Components a puppet reply can show by name: { title, component, props } (Archive/sandbox-plan.md step 4).
  * The existing cards are here display-only (answers aren't sent anywhere); components promoted from prototypes are
  * added with promoted: true and get their own section on /playground.
  * No JSX in this file (registry.ts, as in the plan): createElement as h.

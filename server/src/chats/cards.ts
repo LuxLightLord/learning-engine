@@ -1,5 +1,5 @@
 /**
- * Saved card state (Plans/card-restore.md §A): per chat the server-side state of its open cards (ask_mcq,
+ * Saved card state (Archive/card-restore.md §A): per chat the server-side state of its open cards (ask_mcq,
  * ask_exercise, ask_written, and give_feedback's waiting follow-up), so a card can be shown again and finished after a restart or reload.
  * File: .sessions/chats/<chatId>.cards.json = { [cardId]: SavedCard }. Contains the keys: server-only.
  */
@@ -13,7 +13,7 @@ const cardsPath = (chatId: string) => path.join(CHATS_DIR, `${chatId}.cards.json
 
 /** The chat card kinds (not the Memorera card kinds in protocol.ts). */
 export type CardKind = "mcq" | "exercise" | "written" | "follow_up";
-/** give_feedback: a waiting follow-up question (Plans/conversation-flow-plan.md 1.2). */
+/** give_feedback: a waiting follow-up question (Archive/conversation-flow-plan.md 1.2). */
 export type CardTool = "ask_mcq" | "ask_exercise" | "ask_written" | "give_feedback";
 
 export interface SavedCard {

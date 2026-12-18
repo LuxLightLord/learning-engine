@@ -1,5 +1,5 @@
 /**
- * Sandbox mode (Plans/sandbox-plan.md): GET /api/health says sandbox: true. Every page shows the orange SANDBOX bar.
+ * Sandbox mode (Archive/sandbox-plan.md): GET /api/health says sandbox: true. Every page shows the orange SANDBOX bar.
  * The answer is asked once per page load (retried until the server answers).
  */
 import { useEffect, useState } from "react";

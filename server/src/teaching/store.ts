@@ -206,7 +206,7 @@ export async function setTopicDone(subjectId: string, topicId: string, done: boo
 	emitGraphChanged();
 }
 
-// ---------- drill runs (migration 0010; Plans/drill-mode.md) ----------
+// ---------- drill runs (migration 0010; Archive/drill-mode.md) ----------
 
 /** A light drill run: the drilled items, the start level and the time. Always "active" (no status). */
 export interface DrillRun {
@@ -342,7 +342,7 @@ export async function getAnyRun(id: string): Promise<AnyRun> {
 
 /**
  * A drill run is always active (it has no status). A grading run is always usable too: mastery and
- * difficulties may follow a regrade after finish_grading (Plans/grader.md).
+ * difficulties may follow a regrade after finish_grading (Archive/grader.md).
  */
 export async function getAnyActiveRun(id: string): Promise<AnyRun> {
 	const r = await getAnyRun(id);

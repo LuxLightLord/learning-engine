@@ -1,5 +1,5 @@
 /**
- * Supabase access for the Grader (migration 0012, Plans/grader.md): grading runs (tenta check, mock exam,
+ * Supabase access for the Grader (migration 0012, Archive/grader.md): grading runs (tenta check, mock exam,
  * free grading), graded problems, the mock timer, the Provtenta panel and "seen"/"used" lookups. Tools are
  * in grading/tools.ts.
  */

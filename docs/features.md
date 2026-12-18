@@ -62,7 +62,7 @@ prerequisites) is the first, greyed column. Topic edges are derived from item pr
 
 Started from the graph (or pick **Teacher** and write "Undervisa Taylorutveckling (TMA976)"). One topic
 per teaching run: it proposes a lesson plan for you to approve, then teaches item by item from the
-items' sources (`Plans/teaching-flow.md`): an explanation first (**Vad säger den** → a **worked example** → Intuition /
+items' sources (`Archive/teaching-flow.md`): an explanation first (**Vad säger den** → a **worked example** → Intuition /
 Metod / Vanliga fel / Koppling → a muted Källor line; ask questions in the chat), then **Testa mig**
 (a button under the chat while the item has no card yet) starts MCQ cards (no confidence slider) and stepwise
 **exercise cards**, one card per turn: each gets a **feedback box** that ends with **Fortsätt** for the next card
@@ -100,7 +100,7 @@ The topic ends with a tenta check graded by the Grader (**Till tentan**, see bel
   number of independent constants, optional initial `conditions` like `y'(0)=0`), tuples/sets, limits
   (incl. ±∞, existerar ej) and intervals. Tests: `python sympy/test_checker.py`.
   Undecidable answers (and `text` answers) show "Rättas…" until the Teacher judges them (in `give_feedback`).
-- **Feedback box** ("Återkoppling", `give_feedback`; `Plans/conversation-flow-plan.md`): the agent's comment on
+- **Feedback box** ("Återkoppling", `give_feedback`; `Archive/conversation-flow-plan.md`): the agent's comment on
   an answered card, never in its thinking. It may ask a **follow-up question** with its own answer field
   (**Svara** / **Hoppa över**; the chat is locked while it waits, Stop closes it as Avbruten; restored after a
   reload). While the feedback isn't done, the card shows the verdict but hides the key and the solution
@@ -119,7 +119,7 @@ The topic ends with a tenta check graded by the Grader (**Till tentan**, see bel
 
 ## Matte-inmatning
 
-Math is typed WYSIWYG, like in Desmos (design: `Plans/live-math-typing.md` in the vault). Library: MathLive
+Math is typed WYSIWYG, like in Desmos (design: `Archive/live-math-typing.md` in the vault). Library: MathLive
 (fields) and TipTap (the editor around them).
 
 - **Answer fields** (exercise cards, Memorera SymPy cards): the whole field is a math field. `/` makes a
@@ -146,7 +146,7 @@ Math is typed WYSIWYG, like in Desmos (design: `Plans/live-math-typing.md` in th
 
 ## Drill (Driller)
 
-Drill the items you choose at a level you choose (design: `Plans/drill-mode.md` in the vault). Needs
+Drill the items you choose at a level you choose (design: `Archive/drill-mode.md` in the vault). Needs
 migration `0010_drill.sql`.
 
 - **Start a drill** (three ways): in a node's side panel, check one or more items, pick the level and press
@@ -174,7 +174,7 @@ migration `0010_drill.sql`.
 
 ## Grader (tentakontroll, provtenta, fri rättning)
 
-Grades handwritten work from photos like a strict examiner (design: `Plans/grader.md` in the vault;
+Grades handwritten work from photos like a strict examiner (design: `Archive/grader.md` in the vault;
 migration `0012_grader.sql`). Opus, thinking high.
 
 - **Tentakontroll:** after the topic's last item, **Till tentan** (item-done box, or the box shown when a
@@ -210,7 +210,7 @@ migration `0012_grader.sql`). Opus, thinking high.
 
 ## Memorera (flashcards, FSRS)
 
-Design: `Plans/memorera.md` in the vault; migration `0013_memorize.sql`. Open it with **Memorera** in the header
+Design: `Archive/memorera.md` in the vault; migration `0013_memorize.sql`. Open it with **Memorera** in the header
 (a new tab, `/memorera`): the card pane on the left and **its own chat** (CardMaker by default; its open chat is
 kept separately from the main tab's, `engine.chat.memorera`).
 
@@ -269,7 +269,7 @@ A break reminder (from Lin_Alg): after enough points in the last hour, take a sh
 
 ## Sparade chattar
 
-Chats are saved locally and survive a restart (design: `Plans/chat-persistence.md` in the vault).
+Chats are saved locally and survive a restart (design: `Archive/chat-persistence.md` in the vault).
 
 - **Where:** `.sessions/chats/<id>.json` (title, agent, pi session files) + `<id>.events.jsonl` (the UI
   transcript: everything the chat showed, your messages and card answers). The model context is the
@@ -279,14 +279,14 @@ Chats are saved locally and survive a restart (design: `Plans/chat-persistence.m
   (prompt, model, tools) is re-read from the vault. **New chat**, an agent switch and a seeded start
   begin a fresh chat. A chat is saved from its first message on; empty chats are not saved.
 - **Open cards survive:** an open card (MCQ, exercise, tenta card) survives a restart or reload and can be
-  answered when the chat is reopened; the agent then continues its turn (design: `Plans/card-restore.md`).
-- **Leaving a chat never stops it** (design: `Plans/chat-runtime-plan.md`): New chat, opening another chat, a
+  answered when the chat is reopened; the agent then continues its turn (design: `Archive/card-restore.md`).
+- **Leaving a chat never stops it** (design: `Archive/chat-runtime-plan.md`): New chat, opening another chat, a
   graph start, the agent picker, a reload or closing the tab only move *that tab*. A working turn runs to its end
   in the background, and a chat waiting on a card stays open until you answer it. The tab you leave gets a toast
   "'<titel>' fortsätter i bakgrunden". **Only Stop (and deleting the chat) ends a turn.** Such a chat stays in
   memory until its turn ends, Stop, or an Engine restart (then card-restore takes over).
 - **Half-written card answers are kept** in this browser (`localStorage` `engine.draft.<cardId>`, R5 of
-  `Plans/chat-runtime-plan.md`): an open MCQ card's chosen option, confidence and thoughts, an exercise card's
+  `Archive/chat-runtime-plan.md`): an open MCQ card's chosen option, confidence and thoughts, an exercise card's
   answer fields (with math) and thoughts, and a feedback box's follow-up answer come back when you leave the card
   (another chat, reload) and return. **Not photos.** The draft is removed once the card is answered, stopped or
   closed; drafts older than 14 days are pruned when a page loads. Drafts are per browser, not shared between devices.

@@ -1,5 +1,5 @@
 /**
- * Automatic FSRS fitting (Plans/memorera.md §3) with @open-spaced-repetition/binding (FSRS-7, as the scheduler).
+ * Automatic FSRS fitting (Archive/memorera.md §3) with @open-spaced-repetition/binding (FSRS-7, as the scheduler).
  * Runs on Engine start and every 24 h. Fits when the log has ≥ 1000 reviews and (no fit yet, or ≥ 1000 new
  * reviews since the last fit, or ≥ 30 days since it and ≥ 100 new reviews). The new parameters are kept only
  * if they predict the log better (lower log loss with FSRSBinding.evaluate on the whole log, old vs new; as

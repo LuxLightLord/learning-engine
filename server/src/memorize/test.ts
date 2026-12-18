@@ -2,7 +2,7 @@
  * Unit tests of the Memorera scheduler (no DB, no model): `npx tsx src/memorize/test.ts` (from server/).
  * Ladder unlocking, the recall-twice step, midnight due dates, next_card mixing, the daily new-card limit,
  * learn-ahead, describe_wait, intro_days and the new-card order; the queue runs with algo "fsrs" in the FSRS
- * tests. SM-2 (Plans/sm2-switch.md): Lin_Alg's schedule() (expected values from the Python), the queue with
+ * tests. SM-2 (Archive/sm2-switch.md): Lin_Alg's schedule() (expected values from the Python), the queue with
  * algo "sm2", and the backfill replay.
  */
 import assert from "node:assert/strict";
@@ -206,7 +206,7 @@ await test("new-card order: week, topics round-robin within a week, items, ladde
 	assert.deepEqual(order, ["d", "a", "c", "g", "b", "e", "f"]);
 });
 
-// ---------- SM-2 (Plans/sm2-switch.md) ----------
+// ---------- SM-2 (Archive/sm2-switch.md) ----------
 
 const sm2At = (reps: number, due: number, extra: Partial<Sm2Card> = {}): Sm2Card => ({
 	reps,

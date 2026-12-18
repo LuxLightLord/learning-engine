@@ -3,7 +3,7 @@ import type { GradingResultData, GradingSummaryData, SessionSeed } from "../../s
 import { Markdown } from "./Markdown.tsx";
 import { fmtPoints } from "./McqCard.tsx";
 
-/** The Grader's result card (grade_problem) and summary box (finish_grading). Plans/grader.md §2.1 / §4.2. */
+/** The Grader's result card (grade_problem) and summary box (finish_grading). Archive/grader.md §2.1 / §4.2. */
 
 const pts = (n: number) => String(Math.round(n * 100) / 100).replace(".", ",");
 

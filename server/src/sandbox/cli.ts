@@ -1,5 +1,5 @@
 /**
- * Sandbox commands (Plans/sandbox-plan.md), run from the Engine root:
+ * Sandbox commands (Archive/sandbox-plan.md), run from the Engine root:
  *
  *   npm run dev:sandbox                      checks Docker + local Supabase, then `npm run dev` with ENGINE_ENV=sandbox
  *   npm run sandbox:snapshot                 READ-ONLY dump of the real DB + fetch of the real vault, then reset

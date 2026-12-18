@@ -1,5 +1,5 @@
 /**
- * Supabase access for Memorera (migration 0013, Plans/memorera.md): cards CRUD, the filter (course content
+ * Supabase access for Memorera (migration 0013, Archive/memorera.md): cards CRUD, the filter (course content
  * items × topics × card kinds × "bara undervisade"), the queue state per card, reviews, pauses, settings
  * (app_settings 'memorize' and 'fsrs') and the overview data. The scheduling rules are in scheduler.ts.
  */
@@ -86,7 +86,7 @@ export interface CardRow {
 	points: number;
 	job_id: string | null;
 	fsrs: FsrsCard | null;
-	/** SM-2 state (Plans/sm2-switch.md); null = new. */
+	/** SM-2 state (Archive/sm2-switch.md); null = new. */
 	sm2: Sm2Card | null;
 	introduced_at: string | null;
 	paused_until: string | null;
@@ -145,7 +145,7 @@ export async function prerequisiteCardIds(): Promise<Set<string>> {
 }
 
 /**
- * The card's reference: its own, else borrowed down its ladder (Plans/memorera-references.md R2):
+ * The card's reference: its own, else borrowed down its ladder (Archive/memorera-references.md R2):
  * the card with after_id = this card, then the one after that (up to 2 steps). from = the card it came from.
  * Queries the cards table directly, so the proof card is found even when the filter hides it.
  */
@@ -290,7 +290,7 @@ export async function putFsrsSetting(v: FsrsSetting): Promise<void> {
 	await writeSetting("fsrs", v);
 }
 
-// ---------- card groups (Plans/card-groups.md) ----------
+// ---------- card groups (Archive/card-groups.md) ----------
 
 export interface GroupRow {
 	id: string;
@@ -737,7 +737,7 @@ export async function applyReview(input: ReviewInput, now = Date.now()): Promise
 	const card = await getCard(input.card_id);
 	const prereq = (await q<{ id: string }[]>(supabase.from("cards").select("id").eq("after_id", card.id).limit(1), "cards")).length > 0;
 	const cfg = await fsrsConfig();
-	// Both schedulers update on every review (Plans/sm2-switch.md); the setting only picks the active one.
+	// Both schedulers update on every review (Archive/sm2-switch.md); the setting only picks the active one.
 	const fsrs = await review(cfg, card.fsrs, input.rating as Grade, now, prereq);
 	const sm2 = sm2Review(card.sm2, input.rating as Grade, now, prereq);
 	const at = new Date(now).toISOString();
@@ -817,7 +817,7 @@ export async function memorizeOverview(horizon: number): Promise<MemorizeOvervie
 	const exams: MemorizeOverview["exams"] = [];
 	const nextExam = new Map<string, number>();
 	// Exams on the forecast: the chosen courses. Next exam per course: every course (group cards may belong to
-	// a course outside the chosen ones; Plans/card-groups.md).
+	// a course outside the chosen ones; Archive/card-groups.md).
 	const chosenCodes = new Set(sel.courses.map((c) => c.subject.code));
 	for (const cd of sel.allCourses) {
 		for (const ds of cd.subject.exam_dates ?? []) {

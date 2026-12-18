@@ -1,5 +1,5 @@
 /**
- * The chat WebSocket (Plans/chat-runtime-plan.md): one Viewer per socket (a tab). It keeps the socket-level
+ * The chat WebSocket (Archive/chat-runtime-plan.md): one Viewer per socket (a tab). It keeps the socket-level
  * subscriptions (sync, graph_changed, pause, jobs), answer previews and phone tokens (R7), and routes chat messages to
  * the ChatRuntime it shows (chats/runtime.ts). Leaving a chat never stops it; only Stop (and delete) ends a turn.
  */
@@ -26,7 +26,7 @@ import { getCard } from "./memorize/store.ts";
 const validVars = (x: unknown): string[] | undefined =>
 	Array.isArray(x) ? x.filter((v): v is string => typeof v === "string" && /^[\p{L}_][\p{L}\p{N}_]*$/u.test(v)).slice(0, 20) : undefined;
 
-/** Sandbox only (Plans/sandbox-plan.md): a start/resume/set_model model choice; undefined = claude. */
+/** Sandbox only (Archive/sandbox-plan.md): a start/resume/set_model model choice; undefined = claude. */
 function validModel(x: unknown): ModelChoice {
 	if (x === undefined || x === "claude") return "claude";
 	if (x !== "puppet") throw new Error(`Unknown model "${String(x)}" (claude | puppet).`);
@@ -281,7 +281,7 @@ class Viewer implements ChatViewer {
 	}
 
 	/**
-	 * Memorera "Lämna in för rättning" (Plans/memorera.md §2.3): a fresh Grader chat in this tab whose first prompt is
+	 * Memorera "Lämna in för rättning" (Archive/memorera.md §2.3): a fresh Grader chat in this tab whose first prompt is
 	 * "Kort: <item> – <prompt> [<card id>]" with the photos (downscaled like the mock's).
 	 */
 	private async cardSubmit(cardId: unknown, images: unknown): Promise<void> {

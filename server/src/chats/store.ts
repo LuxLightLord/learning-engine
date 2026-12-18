@@ -1,5 +1,5 @@
 /**
- * Saved chats (plan: Plans/chat-persistence.md): per chat a meta file and an append-only UI transcript
+ * Saved chats (plan: Archive/chat-persistence.md): per chat a meta file and an append-only UI transcript
  * in .sessions/chats/. The pi session files (model context) live in .sessions/ as before.
  */
 import { randomUUID } from "node:crypto";
@@ -19,7 +19,7 @@ const META_THROTTLE_MS = 5000;
 export interface ChatMeta extends ChatSummary {
 	/** pi session file paths in order; the last one is the active session. */
 	sessions: string[];
-	/** Sandbox: the chat's model (Plans/sandbox-fixes-plan.md X6); missing in chats saved before it (and outside the sandbox). */
+	/** Sandbox: the chat's model (Archive/sandbox-fixes-plan.md X6); missing in chats saved before it (and outside the sandbox). */
 	model?: ModelChoice;
 }
 

@@ -41,12 +41,12 @@ const START_DRILL_TOOL = "start_drill";
 const COMPLETE_ITEM_TOOL = "complete_item";
 /** start_teaching with details.tenta_ready: the Till tentan box (a resumed run whose items are all done). */
 const START_TEACHING_TOOL = "start_teaching";
-/** start_teaching / set_lesson_plan with details.active_item: the Teacher's Testa mig button (Plans/conversation-flow-plan.md 2.2). */
+/** start_teaching / set_lesson_plan with details.active_item: the Teacher's Testa mig button (Archive/conversation-flow-plan.md 2.2). */
 const SET_LESSON_PLAN_TOOL = "set_lesson_plan";
 const TEACHER_AGENT = "Teacher";
-/** Grader (Plans/grader.md): result card, mock card, summary box. */
+/** Grader (Archive/grader.md): result card, mock card, summary box. */
 const GRADE_TOOL = "grade_problem";
-/** Memorera hand-in (Plans/memorera.md): the same result card; the card pane reads its details. */
+/** Memorera hand-in (Archive/memorera.md): the same result card; the card pane reads its details. */
 const GRADE_CARD_TOOL = "grade_card";
 const SHOW_MOCK_TOOL = "show_mock";
 const FINISH_GRADING_TOOL = "finish_grading";
@@ -468,7 +468,7 @@ const Item = memo(function Item({
 const isImageFile = (f: File) => f.type.startsWith("image/");
 const isPdfFile = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
 
-/** page "memorera" (/memorera): the card pane instead of the course graph, with its own chat (Plans/memorera.md §5.2). */
+/** page "memorera" (/memorera): the card pane instead of the course graph, with its own chat (Archive/memorera.md §5.2). */
 export function App({ page = "main" }: { page?: Page }) {
 	const e = useEngine(page);
 	const sandbox = useSandbox();

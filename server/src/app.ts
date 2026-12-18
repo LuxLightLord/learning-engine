@@ -1,5 +1,5 @@
 /**
- * The heavy part of the Engine (Plans/desktop-app-plan.md step 2): everything that leads to the pi SDK (the chat
+ * The heavy part of the Engine (Archive/desktop-app-plan.md step 2): everything that leads to the pi SDK (the chat
  * WebSocket, the routes, the job queue, the optimizer, the phone listener). index.ts loads it with a dynamic import
  * after the server listens, then mounts it.
  */
@@ -112,7 +112,7 @@ export function createApp(): EngineApp {
 		}
 	});
 
-	// Grader (Plans/grader.md): Provtenta panel, mock creation, mock timer, exam figure pages.
+	// Grader (Archive/grader.md): Provtenta panel, mock creation, mock timer, exam figure pages.
 	const errStatus = (err: unknown) => (err instanceof ToolError ? 400 : 500);
 	api.get("/api/mock", async (req, res) => {
 		try {
@@ -166,7 +166,7 @@ export function createApp(): EngineApp {
 		}
 	});
 
-	// Memorera (Plans/memorera.md §5.1): page state, reviews, SymPy checks, pauses, settings, overview, filters.
+	// Memorera (Archive/memorera.md §5.1): page state, reviews, SymPy checks, pauses, settings, overview, filters.
 	api.get("/api/memorize/state", async (req, res) => {
 		try {
 			const current = typeof req.query.current === "string" && req.query.current ? req.query.current : undefined;
@@ -238,7 +238,7 @@ export function createApp(): EngineApp {
 			res.status(errStatus(err)).json({ error: (err as Error).message });
 		}
 	});
-	// Card groups (Plans/card-groups.md); the group list comes with GET /api/memorize/filters.
+	// Card groups (Archive/card-groups.md); the group list comes with GET /api/memorize/filters.
 	api.post("/api/memorize/groups", express.json(), async (req, res) => {
 		try {
 			const b = (req.body ?? {}) as { name?: unknown };
@@ -279,7 +279,7 @@ export function createApp(): EngineApp {
 		}
 	});
 
-	// Sandbox only (Plans/sandbox-plan.md step 3): the puppet's long-poll and reply, from this machine only.
+	// Sandbox only (Archive/sandbox-plan.md step 3): the puppet's long-poll and reply, from this machine only.
 	if (config.sandbox) {
 		const localOnly = (req: express.Request, res: express.Response, next: express.NextFunction) => {
 			const ip = req.socket.remoteAddress ?? "";
@@ -299,7 +299,7 @@ export function createApp(): EngineApp {
 				res.status(err instanceof PuppetReplyError ? 400 : 500).json({ error: (err as Error).message });
 			}
 		});
-		// Remote control of sandbox chats (Plans/sandbox-fixes-plan.md Phase 2): start / push / model / state.
+		// Remote control of sandbox chats (Archive/sandbox-fixes-plan.md Phase 2): start / push / model / state.
 		const controlRoute =
 			(fn: (req: express.Request) => unknown) =>
 			async (req: express.Request, res: express.Response): Promise<void> => {

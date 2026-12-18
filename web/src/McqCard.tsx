@@ -31,7 +31,7 @@ export function typingInField(): boolean {
  * Svara, Vet inte. Keys while open: 1–5 pick, ←/→ slider ±10 (only with a slider), Enter = Svara. After answering: right/wrong, key,
  * item · level, "Varför?" for the explanation and "Dina tankar".
  */
-/** keyHidden: the key highlight and Varför? wait for the feedback (Plans/conversation-flow-plan.md); the verdict shows. */
+/** keyHidden: the key highlight and Varför? wait for the feedback (Archive/conversation-flow-plan.md); the verdict shows. */
 export function McqCard({ part, onAnswer, keyHidden }: { part: McqPart; onAnswer: (id: string, answer: McqAnswer) => void; keyHidden?: boolean }) {
 	const open = part.status === "open";
 	/** Unsent input from before (drafts.ts), read once while the card is open. */

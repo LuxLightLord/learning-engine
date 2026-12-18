@@ -1,5 +1,5 @@
 /**
- * The action texts of an HTML prototype block (Plans/sandbox-fixes-plan.md, Phase 1), as pure functions over plain
+ * The action texts of an HTML prototype block (Archive/sandbox-fixes-plan.md, Phase 1), as pure functions over plain
  * descriptions of the DOM (PrototypeView.tsx builds them), so they can be unit-tested without a browser.
  * - click on [data-action] (not a form): data-value, else data-value-from="<name>" (that <math-editor>'s value), else
  *   the element's value, else its text;

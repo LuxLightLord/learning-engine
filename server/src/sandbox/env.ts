@@ -1,5 +1,5 @@
 /**
- * Shared helpers of the sandbox commands (Plans/sandbox-plan.md). Never imports config.ts: the commands read
+ * Shared helpers of the sandbox commands (Archive/sandbox-plan.md). Never imports config.ts: the commands read
  * .env / .env.sandbox without loading them into process.env.
  */
 import { execFile, spawn } from "node:child_process";

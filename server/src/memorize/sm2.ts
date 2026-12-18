@@ -1,5 +1,5 @@
 /**
- * SM-2 scheduler for Memorera (Plans/sm2-switch.md §2): a 1:1 port of Lin_Alg's spaced_repetition.py
+ * SM-2 scheduler for Memorera (Archive/sm2-switch.md §2): a 1:1 port of Lin_Alg's spaced_repetition.py
  * `schedule()`. Pure (no DB): `now` is passed in.
  *
  * New card: Igen 1 min, Svårt 10 min, Bra 1 d, Lätt 4 d. Afterwards: Svårt = max(i+1, i·1.2),

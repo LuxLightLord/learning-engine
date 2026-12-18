@@ -1,5 +1,5 @@
 /**
- * Made-up data for /playground (Plans/sandbox-plan.md step 4): the existing cards in their states.
+ * Made-up data for /playground (Archive/sandbox-plan.md step 4): the existing cards in their states.
  * Nothing here is real; the MockCard's live state comes from a local fetch stub (mockStates, installMockStub).
  */
 import type { GradingResultData, MemorizeCardView, MockCardData, MockState, WrittenProblem } from "../../../server/src/protocol.ts";

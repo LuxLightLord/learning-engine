@@ -1,5 +1,5 @@
 /**
- * Check of the sandbox remote control (Plans/sandbox-fixes-plan.md Phase 2: start / push / model / state and the chat's
+ * Check of the sandbox remote control (Archive/sandbox-fixes-plan.md Phase 2: start / push / model / state and the chat's
  * stored model, X6) against the running sandbox Engine, through the HTTP routes the CLI uses, one WebSocket "tab", and
  * the puppet endpoints (this script answers the puppet itself).
  *

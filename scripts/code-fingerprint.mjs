@@ -1,4 +1,4 @@
-// Code fingerprints (Plans/desktop-app-plan.md steps 3 and 6): a hash of path + mtime + size of every file in a
+// Code fingerprints (Archive/desktop-app-plan.md steps 3 and 6): a hash of path + mtime + size of every file in a
 // group, without reading the contents (fast). Used by
 //   - web:build-if-changed (the "web" group vs web/dist/.build-stamp),
 //   - the Engine's /api/health codeVersion (both groups at its start),

@@ -5,7 +5,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 
 /**
- * The sandbox's PWA (Plans/desktop-app-plan.md step 5): /manifest.webmanifest and the favicon become the orange
+ * The sandbox's PWA (Archive/desktop-app-plan.md step 5): /manifest.webmanifest and the favicon become the orange
  * "Learning Engine SANDBOX" variant (the Engine does the same in production mode).
  */
 const sandboxManifest = (): Plugin => ({
@@ -21,7 +21,7 @@ const sandboxManifest = (): Plugin => ({
 
 export default defineConfig(({ mode }) => {
 	const root = path.resolve(import.meta.dirname, "..");
-	// Sandbox mode (ENGINE_ENV=sandbox, Plans/sandbox-plan.md): only .env.sandbox, so a missing key never falls
+	// Sandbox mode (ENGINE_ENV=sandbox, Archive/sandbox-plan.md): only .env.sandbox, so a missing key never falls
 	// back to the real Engine's .env. Otherwise the Engine root .env as before.
 	const sandbox = process.env.ENGINE_ENV === "sandbox";
 	const sandboxEnv = path.join(root, ".env.sandbox");
@@ -36,7 +36,7 @@ export default defineConfig(({ mode }) => {
 			host: "127.0.0.1",
 			port: webPort,
 			strictPort: true,
-			// Started by the tray (Plans/desktop-app-plan.md step 6): its Open opens the app window instead.
+			// Started by the tray (Archive/desktop-app-plan.md step 6): its Open opens the app window instead.
 			open: process.env.ENGINE_TRAY !== "1",
 			proxy: {
 				"/ws": { target: `ws://127.0.0.1:${serverPort}`, ws: true },

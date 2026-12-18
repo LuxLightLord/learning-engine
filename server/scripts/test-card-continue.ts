@@ -1,5 +1,5 @@
 /**
- * Regression check for card restore (Plans/card-restore.md, step 0): a pi session file that ends with an open
+ * Regression check for card restore (Archive/card-restore.md, step 0): a pi session file that ends with an open
  * card tool call can be reopened and continued with `session.agent.prompt(toolResult)`. Run again after a pi update.
  *
  *   cd server && npx tsx scripts/test-card-continue.ts

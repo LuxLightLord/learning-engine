@@ -1,5 +1,5 @@
 /**
- * Grader tools (Plans/grader.md §4.1): tenta check (start_tenta_check, get_topic_exam_problems, ask_written),
+ * Grader tools (Archive/grader.md §4.1): tenta check (start_tenta_check, get_topic_exam_problems, ask_written),
  * mock exams on reserved exams (show_mock: the ONLY path to reserved problems), free grading
  * (start_free_grading), grading (grade_problem, also regrades) and finish_grading. set_mastery and the
  * difficulty tools are shared (mastery/tools.ts) and accept a grading run id.

@@ -1,5 +1,5 @@
 /**
- * Phone upload over the LAN (Plans/grader.md §2.4): a separate minimal listener on all interfaces
+ * Phone upload over the LAN (Archive/grader.md §2.4): a separate minimal listener on all interfaces
  * (PHONE_PORT, default 5175) that ONLY serves GET/POST /p/:token: a tiny upload page and its multipart
  * upload. Everything else is 404; the main app stays on 127.0.0.1.
  *

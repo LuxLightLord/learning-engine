@@ -55,7 +55,7 @@ export async function getPauseState(): Promise<PauseState> {
 				.gt("graded_at", since) as any,
 			"graded_problems",
 		),
-		// Memorera reviews (Plans/memorera.md): a card counts its points once per card within the hour (Lin_Alg's
+		// Memorera reviews (Archive/memorera.md): a card counts its points once per card within the hour (Lin_Alg's
 		// dedupe: the first review in the window); its hand-in grading (kind card) doesn't count on top.
 		q<{ card_id: string; reviewed_at: string; cards: { points: number } | null }[]>(
 			supabase

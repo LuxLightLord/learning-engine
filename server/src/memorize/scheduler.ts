@@ -1,5 +1,5 @@
 /**
- * Memorera scheduler (Plans/memorera.md §3, Plans/sm2-switch.md): two schedulers run in parallel on every
+ * Memorera scheduler (Archive/memorera.md §3, Archive/sm2-switch.md): two schedulers run in parallel on every
  * review, SM-2 (sm2.ts, a port of Lin_Alg) and ts-fsrs (FSRS-7); the global setting `scheduler` (default
  * SM-2) picks the one that drives the queue (`sched(card, algo)`: due dates, learned/unlocked, button waits,
  * forecast). The queue rules are ported from
@@ -173,7 +173,7 @@ export async function previewDue(cfg: FsrsConfig, fsrs: FsrsCard | null, now: nu
 
 export type QueueKind = "new" | "learning" | "review";
 
-/** The active scheduler (Plans/sm2-switch.md): both states update on every review, this one drives the queue. */
+/** The active scheduler (Archive/sm2-switch.md): both states update on every review, this one drives the queue. */
 export type Algo = "sm2" | "fsrs";
 export const ALGOS: readonly Algo[] = ["sm2", "fsrs"];
 

@@ -1,5 +1,5 @@
 /**
- * One open chat on the server (Plans/chat-runtime-plan.md): the pi session, its open cards, card-restore, the
+ * One open chat on the server (Archive/chat-runtime-plan.md): the pi session, its open cards, card-restore, the
  * give_feedback guard (D7), Stop, the puppet registration and the free grading runs. Several viewers (sockets, ws.ts)
  * may show the same runtime; everyone may act, the first action counts (R2). A turn keeps running without viewers;
  * only Stop (and delete) ends it. The registry (registry.ts) owns the open runtimes.
@@ -74,7 +74,7 @@ export const MAX_PHOTOS = 12;
 /** Refusal texts (R16): an action failed because of the chat's state (someone else was first). */
 const REFUSED_CARD = "Kortet besvarades redan i en annan flik.";
 const REFUSED_BUSY = "Agenten svarar redan (i en annan flik).";
-/** Sandbox push refusals (Plans/sandbox-fixes-plan.md Phase 2). */
+/** Sandbox push refusals (Archive/sandbox-fixes-plan.md Phase 2). */
 const REFUSED_PUSH_CLAUDE = "Chatten använder Claude: kör `model puppet` först.";
 const REFUSED_PUSH_BUSY = "Chatten är upptagen (arbetar / väntar på ett kort). Använd `wait`/`reply`, eller vänta.";
 
@@ -220,7 +220,7 @@ export function isInterrupted(events: ChatEvent[]): boolean {
 }
 
 /**
- * The chat's current role (Plans/resume-switched-role.md): the last non-resumed `started` event (role
+ * The chat's current role (Archive/resume-switched-role.md): the last non-resumed `started` event (role
  * switches log one), else the start role. Resumed ones are skipped: older resumes logged the start role.
  */
 export function currentRole(events: ChatEvent[], startRole: string): string {
@@ -329,7 +329,7 @@ function endedNormally(session: AgentSession): boolean {
 	return !(last?.role === "assistant" && (last.stopReason === "error" || last.stopReason === "aborted"));
 }
 
-/** An open card: live (a tool waits for resolve/reject) or restored after a restart (Plans/card-restore.md §C). */
+/** An open card: live (a tool waits for resolve/reject) or restored after a restart (Archive/card-restore.md §C). */
 type PendingCard =
 	| { kind: CardKind; resolve: (a: unknown) => void; reject: (e: Error) => void; restored?: undefined }
 	| { kind: CardKind; restored: CardRestore };
@@ -542,7 +542,7 @@ export class ChatRuntime {
 
 	/**
 	 * A restored card was answered: run the tool's second half, send its tool_end, and once every restored card has its
-	 * result, continue the turn with them (Plans/card-restore.md §C4).
+	 * result, continue the turn with them (Archive/card-restore.md §C4).
 	 */
 	private async finishRestored(id: string, restore: CardRestore, value: unknown): Promise<void> {
 		const session = this.session;
@@ -818,7 +818,7 @@ export class ChatRuntime {
 
 	/**
 	 * Close the pi session. It is disposed first (saving stops), then the open cards are rejected, so no error
-	 * result is saved and the cards stay restorable (Plans/card-restore.md §C2).
+	 * result is saved and the cards stay restorable (Archive/card-restore.md §C2).
 	 */
 	private disposeSession(): void {
 		this.unsubscribe?.();
@@ -898,7 +898,7 @@ export class ChatRuntime {
 			if (event.type === "agent_settled") return this.settle(session, event.aborted);
 			const out = translate(event);
 			if (out) this.send(out);
-			// Sandbox: a puppet reply's prototype blocks follow its text (Plans/sandbox-plan.md step 4).
+			// Sandbox: a puppet reply's prototype blocks follow its text (Archive/sandbox-plan.md step 4).
 			if (event.type === "message_end" && event.message.role === "assistant" && event.message.provider === PUPPET_PROVIDER) {
 				for (const p of takePrototypes(event.message.responseId)) this.send({ type: "prototype", id: randomUUID(), ...p });
 			}
@@ -1080,7 +1080,7 @@ export class ChatRuntime {
 		this.runDetached(text, []);
 	}
 
-	/** Teacher chats: Testa mig / Fortsätt (Plans/conversation-flow-plan.md 2.1). Only when idle; the server sends the fixed prompt. */
+	/** Teacher chats: Testa mig / Fortsätt (Archive/conversation-flow-plan.md 2.1). Only when idle; the server sends the fixed prompt. */
 	teachNext(action: keyof typeof TEACH_PROMPT): void {
 		if (!this.session || this.agentName !== SEED_AGENT.teach) throw new Error("Testa mig / Fortsätt only work in a Teacher chat.");
 		if (this.isBusy()) throw new Refused(REFUSED_BUSY);
@@ -1092,7 +1092,7 @@ export class ChatRuntime {
 	}
 
 	/**
-	 * Switch role within the current chat (Plans/teaching-flow.md): Drilla (drill seed), Nästa item and
+	 * Switch role within the current chat (Archive/teaching-flow.md): Drilla (drill seed), Nästa item and
 	 * Tillbaka till Teachern (teach seed). A divider, then a fresh session of the seed's role.
 	 */
 	async switchTo(seed: SessionSeed): Promise<void> {
@@ -1162,7 +1162,7 @@ export class ChatRuntime {
 	}
 
 	/**
-	 * Memorera "Lämna in för rättning" (Plans/memorera.md §2.3): this fresh Grader runtime's first prompt is
+	 * Memorera "Lämna in för rättning" (Archive/memorera.md §2.3): this fresh Grader runtime's first prompt is
 	 * "Kort: <item> – <prompt> [<card id>]" with the (already downscaled) photos.
 	 */
 	async cardSubmit(actor: ChatViewer, prompt: string, title: string, photos: ImageAttachment[]): Promise<void> {

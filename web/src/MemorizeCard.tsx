@@ -6,7 +6,7 @@ import { fmtPoints, typingInField } from "./McqCard.tsx";
 import { PhotoDrop, type RequestPhoneToken, type SubscribePhone } from "./PhotoDrop.tsx";
 
 /**
- * One Memorera card (Plans/memorera.md §2.2): three modes.
+ * One Memorera card (Archive/memorera.md §2.2): three modes.
  * - self-graded: Visa svar (Space) → answer + Referens → Igen/Svårt/Bra/Lätt with the waits (keys 1–4);
  * - SymPy: answer field(s) with preview → Kontrollera (Enter) / Vet inte → Rätt! (Svårt/Bra/Lätt) or Fel (Igen +
  *   Jag hade rätt); undecided = all four;

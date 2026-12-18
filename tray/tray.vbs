@@ -1,4 +1,4 @@
-' Starts the Learning Engine tray (tray.ps1) without any window (Plans/desktop-app-plan.md step 6).
+' Starts the Learning Engine tray (tray.ps1) without any window (Archive/desktop-app-plan.md step 6).
 ' Arguments are passed on: -Autostart (start the Engine), -Open (start it if needed and open the app window).
 Set sh = CreateObject("WScript.Shell")
 dir = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)

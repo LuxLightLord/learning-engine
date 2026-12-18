@@ -15,7 +15,7 @@
 body { margin: 0; }
 .app { display: flex; flex-direction: column; height: 100vh; }
 .app.dragging { outline: 3px dashed var(--accent); outline-offset: -6px; }
-/* Sandbox mode (Plans/sandbox-plan.md): a thin orange bar on every page. */
+/* Sandbox mode (Archive/sandbox-plan.md): a thin orange bar on every page. */
 .sandbox-bar { height: 16px; line-height: 16px; background: #e8820c; color: #000; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-align: center; }
 body.sandbox .app { height: calc(100vh - 16px); }
 
@@ -222,7 +222,7 @@ button.icon { padding: 2px 8px; }
 .math-kbd-toggle { padding: 0 8px; background: transparent; color: var(--muted); border: 1px solid #444; border-radius: 6px; cursor: pointer; }
 .math-kbd-toggle:hover { color: var(--text); }
 .given-answer .md { display: inline-block; }
-/* MathEditor (Plans/live-math-typing.md, phase 2) */
+/* MathEditor (Archive/live-math-typing.md, phase 2) */
 .math-editor { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 2px; background: var(--bg); border: 1px solid #555; border-radius: 6px; }
 .math-editor:focus-within { border-color: var(--accent); }
 .math-editor.disabled { opacity: 0.6; }
@@ -305,7 +305,7 @@ button.icon { padding: 2px 8px; }
 .drill-bar .drill-items { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Item-done box (Teacher: Drilla / Nästa item) */
 .item-done-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-/* Grader (Plans/grader.md): photo areas, QR popover, tenta card, result card, mock card, Provtenta panel */
+/* Grader (Archive/grader.md): photo areas, QR popover, tenta card, result card, mock card, Provtenta panel */
 .photo-drop { margin-top: 8px; padding: 8px 10px; border: 1px dashed #555; border-radius: 8px; outline: none; }
 .photo-drop:focus { border-color: var(--accent); }
 .photo-drop.over { border-color: var(--accent); background: #262a33; }
@@ -349,7 +349,7 @@ button.icon { padding: 2px 8px; }
 .mock-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mock-length { width: 5em; background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 2px 6px; }
 
-/* Memorera (/memorera, Plans/memorera.md) */
+/* Memorera (/memorera, Archive/memorera.md) */
 .header-link { color: var(--accent); text-decoration: none; font-size: 0.95em; }
 .header-link:hover { text-decoration: underline; }
 .memorize-head { flex-wrap: wrap; }
@@ -384,7 +384,7 @@ button.icon { padding: 2px 8px; }
 .filter-group label { cursor: pointer; }
 button.link { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font-size: 0.95em; }
 button.link:disabled { color: var(--muted); cursor: default; }
-/* Card groups (Plans/card-groups.md) */
+/* Card groups (Archive/card-groups.md) */
 .group-row { display: flex; align-items: center; gap: 8px; }
 .group-row label { flex: 1; }
 .group-row input, .group-new, .group-popover input:not([type="checkbox"]) { background: var(--bg); color: var(--text); border: 1px solid #555; border-radius: 6px; padding: 2px 6px; font: inherit; }
@@ -395,7 +395,7 @@ button.link:disabled { color: var(--muted); cursor: default; }
 .group-popover { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 20; min-width: 220px; max-height: 320px; overflow-y: auto; background: #24262b; border: 1px solid #3a3d44; border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 4px 14px rgba(0,0,0,0.5); }
 .group-popover label { cursor: pointer; white-space: nowrap; }
 header .model-choice { font-size: 0.85em; color: var(--muted); }
-/* Sandbox prototype blocks (Plans/sandbox-plan.md step 4). */
+/* Sandbox prototype blocks (Archive/sandbox-plan.md step 4). */
 .prototype { border: 1px dashed #e8820c; border-radius: 8px; padding: 6px 8px; margin: 8px 0; }
 .prototype-title { font-size: 0.8em; color: #e8820c; margin-bottom: 4px; }
 .prototype-host { display: block; min-width: 0; }
@@ -409,7 +409,7 @@ header .model-choice { font-size: 0.85em; color: var(--muted); }
 .pg-chatpane { container-type: inline-size; border: 1px dashed #444; padding: 8px 0; }
 .pg-column { max-width: 860px; margin: 0 auto; padding: 0 16px; }
 
-/* give_feedback's box (Plans/conversation-flow-plan.md 1.4; variant B of the prototype) */
+/* give_feedback's box (Archive/conversation-flow-plan.md 1.4; variant B of the prototype) */
 .feedback { margin: 10px 0; border-left: 3px solid var(--accent); background: #24262b; border-radius: 6px; padding: 8px 14px 12px; }
 .feedback-title { color: var(--accent); font-weight: 600; margin-bottom: 4px; }
 .feedback-rejudge { margin-bottom: 6px; font-size: 0.9em; color: var(--warn); }

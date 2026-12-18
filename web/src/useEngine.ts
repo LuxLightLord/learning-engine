@@ -35,7 +35,7 @@ export const SHOW_EXAMPLE_TOOL = "show_example";
 /** The worked-example player (Plans/worked-examples-plan.md). id = the example id (view.kind is the example's own kind). */
 export type ExamplePart = { kind: "example"; id: string; view: ExampleView };
 
-/** give_feedback's box under a card (Plans/conversation-flow-plan.md 1.4). sent: the follow-up answer is on its way. */
+/** give_feedback's box under a card (Archive/conversation-flow-plan.md 1.4). sent: the follow-up answer is on its way. */
 export type FeedbackPart = { kind: "feedback"; sent?: boolean } & FeedbackBox;
 
 /** The Grader's tenta card (ask_written). */
@@ -94,7 +94,7 @@ export type ExercisePart = {
 	attempt_id?: string;
 };
 
-/** Sandbox prototype block of a puppet reply (Plans/sandbox-plan.md step 4). */
+/** Sandbox prototype block of a puppet reply (Archive/sandbox-plan.md step 4). */
 export type PrototypePart = { kind: "prototype"; id: string } & PrototypeBlock;
 
 export type Part =
@@ -225,7 +225,7 @@ const SEED_AGENT: Record<SessionSeed["kind"], string> = {
 /** The drill role: never remembered as the wanted agent (a new chat with it would have no items). */
 export const DRILL_AGENT = SEED_AGENT.drill;
 /**
- * The page: "main" (course graph + chat) or "memorera" (/memorera: cards + its own chat, Plans/memorera.md §5.2).
+ * The page: "main" (course graph + chat) or "memorera" (/memorera: cards + its own chat, Archive/memorera.md §5.2).
  * Each page keeps its own open chat and agent, so the two tabs don't share a chat.
  */
 export type Page = "main" | "memorera";
@@ -455,7 +455,7 @@ function closeStaleCards(items: ChatItem[], open: ReadonlySet<string>): ChatItem
 }
 
 /**
- * Rebuild a resumed chat from its saved transcript. restored: open cards the server restored (Plans/card-restore.md §E):
+ * Rebuild a resumed chat from its saved transcript. restored: open cards the server restored (Archive/card-restore.md §E):
  * they stay open, every other open card is aborted, and no notice is added. running: the chat's turn is live (another
  * tab or the background): the cards in restored stay open, no notice.
  */
@@ -507,7 +507,7 @@ export function useEngine(page: Page = "main") {
 	});
 	const [running, setRunning] = useState(false);
 	const [connected, setConnected] = useState(false);
-	/** Not connected because the Engine is still starting (/api/health ready: false; Plans/desktop-app-plan.md step 2). */
+	/** Not connected because the Engine is still starting (/api/health ready: false; Archive/desktop-app-plan.md step 2). */
 	const [starting, setStarting] = useState(false);
 	const [agent, setAgent] = useState<AgentInfo | undefined>();
 	const [agents, setAgents] = useState<string[]>([]);

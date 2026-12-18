@@ -1,5 +1,5 @@
 /**
- * Check of the chat runtime (Plans/chat-runtime-plan.md, phases 1–2) against the running sandbox Engine: two (or more)
+ * Check of the chat runtime (Archive/chat-runtime-plan.md, phases 1–2) against the running sandbox Engine: two (or more)
  * WebSocket clients act like tabs, and this script answers the puppet itself through the puppet HTTP endpoints.
  * Checks 8–9 restart the sandbox Engine (they touch a src file; dev.mjs restarts the server, like any code edit).
  *
@@ -284,7 +284,7 @@ async function main(): Promise<void> {
 		check(lastText >= 0 && lastDone > lastText && !cHist.running && !cHist.interrupted, "4. the turn ran with no tab open: its reply and done are in the transcript", `text@${lastText} done@${lastDone} running=${String(cHist.running)}`);
 
 		// ---- 5. An idle chat with no viewer is removed (GET /api/puppet/state: not in memory); reopening it keeps the chat's
-		// stored model, not the resume's (Plans/sandbox-fixes-plan.md X6).
+		// stored model, not the resume's (Archive/sandbox-fixes-plan.md X6).
 		const c5 = C.mark();
 		C.send({ type: "start", agent: "Extractor", model: "puppet" });
 		await C.waitFor("started", () => true, c5);

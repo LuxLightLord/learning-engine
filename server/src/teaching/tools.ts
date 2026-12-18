@@ -109,7 +109,7 @@ export const startTeaching = defineTool({
 		const lastSummaryIdx = notes.map((x) => x.kind).lastIndexOf("item_summary");
 		const summaries = notes.filter((x) => x.kind === "item_summary");
 		const recent = notes.slice(lastSummaryIdx + 1).filter((x) => x.kind === "note");
-		// The graded check counts until an item is completed after it (a reopened item taught again; Plans/grader.md §2.1).
+		// The graded check counts until an item is completed after it (a reopened item taught again; Archive/grader.md §2.1).
 		const lastSummaryAt = summaries.at(-1)?.created_at;
 		const current = check && (!lastSummaryAt || new Date(check.finished_at ?? check.started_at) > new Date(lastSummaryAt)) ? check : undefined;
 		const graded = current ? await gradedProblemsOfRun(current.id) : [];
@@ -209,7 +209,7 @@ export const setLessonPlan = defineTool({
 		await updateTeachingRun(run.id, { plan });
 		const n = await names();
 		const activeItem = activeItemOf(plan, n.item);
-		// details: active_item → the web shows Testa mig (Plans/conversation-flow-plan.md 2.1).
+		// details: active_item → the web shows Testa mig (Archive/conversation-flow-plan.md 2.1).
 		return ok(`Lesson plan saved:\n${fmtPlan(plan, n.item).join("\n")}`, activeItem ? { active_item: activeItem } : undefined);
 	},
 });
@@ -616,7 +616,7 @@ export async function finishExercise(cardId: string, s: ExerciseState, answer: E
 		ui.showExerciseResult(cardId, cardResult(base, parts), attemptId === "?" ? undefined : attemptId);
 	}
 
-	// Drill and teaching cards get give_feedback (Plans/conversation-flow-plan.md 1.3, 2.1).
+	// Drill and teaching cards get give_feedback (Archive/conversation-flow-plan.md 1.3, 2.1).
 	const runKind = "drill_run_id" in runCols ? ("drill" as const) : ("teaching" as const);
 	const details = { attempt_id: attemptId, run_kind: runKind };
 	const feedbackCall = (judge: boolean) =>

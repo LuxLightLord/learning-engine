@@ -1,5 +1,5 @@
 /**
- * The Engine's light bootstrap (Plans/desktop-app-plan.md step 2): health, shutdown and (step 3) the built web listen
+ * The Engine's light bootstrap (Archive/desktop-app-plan.md step 2): health, shutdown and (step 3) the built web listen
  * right away; the heavy app (app.ts: the pi SDK, routes, jobs, …) is loaded after listen and then mounted. Until then
  * /api/* answers 503 {starting: true} and WebSocket upgrades are held.
  */
@@ -15,7 +15,7 @@ import { fingerprint } from "../../scripts/code-fingerprint.mjs";
 
 const startedAt = new Date().toISOString();
 /**
- * The code this Engine runs (the tray's "Kod ändrad", Plans/desktop-app-plan.md step 6): fingerprints of the server
+ * The code this Engine runs (the tray's "Kod ändrad", Archive/desktop-app-plan.md step 6): fingerprints of the server
  * code at start, and of the web: in prod the build it serves (web/dist/.build-stamp), in dev the files at start.
  */
 const buildStamp = path.join(ENGINE_ROOT, "web", "dist", ".build-stamp");
@@ -46,7 +46,7 @@ app.get("/api/health", (_req, res) => {
 		sandbox: config.sandbox,
 	});
 });
-// A proper shutdown from outside (the tray's Stop/Restart/Quit, Plans/desktop-app-plan.md step 1): same as Ctrl+C.
+// A proper shutdown from outside (the tray's Stop/Restart/Quit, Archive/desktop-app-plan.md step 1): same as Ctrl+C.
 app.post("/api/shutdown", (req, res) => {
 	if (!isLocal(req)) return void res.status(403).json({ error: "Shutdown is local only." });
 	if (req.get("X-Engine-Shutdown") !== "1") return void res.status(400).json({ error: "Missing header X-Engine-Shutdown: 1" });
@@ -74,7 +74,7 @@ const server = createServer(app);
 server.on("upgrade", onUpgrade);
 
 /**
- * Production mode (WEB_MODE=prod, Plans/desktop-app-plan.md step 3): the Engine also serves the built web on WEB_PORT,
+ * Production mode (WEB_MODE=prod, Archive/desktop-app-plan.md step 3): the Engine also serves the built web on WEB_PORT,
  * with /api and /ws on the same port. Client routes (/memorera, /playground) get index.html.
  */
 let webServer: Server | undefined;

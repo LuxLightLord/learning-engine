@@ -1,5 +1,5 @@
 /**
- * Sandbox prototype block of a puppet reply (Plans/sandbox-plan.md step 4, Plans/sandbox-fixes-plan.md Phase 1).
+ * Sandbox prototype block of a puppet reply (Archive/sandbox-plan.md step 4, Archive/sandbox-fixes-plan.md Phase 1).
  * - html: free HTML in an open Shadow DOM inside the chat page (styles isolated, the app's CSS adopted). Its <script>s
  *   run once per mount, in order, as `new Function("root", "proto", code)`. Clicks on [data-action] elements and
  *   submitted forms are sent as a user prompt: [prototyp "<title>"] <action>: <value> (prototypeActions.ts).

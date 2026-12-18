@@ -1,4 +1,4 @@
-# Sandbox prep for the tray (Plans/desktop-app-plan.md step 7): Docker Desktop running (started if needed; it is left
+# Sandbox prep for the tray (Archive/desktop-app-plan.md step 7): Docker Desktop running (started if needed; it is left
 # running afterwards) and the local Supabase started.
 # Exit codes: 0 = Supabase was already running, 10 = this script started it, 1 = failed.
 $ErrorActionPreference = 'Continue'

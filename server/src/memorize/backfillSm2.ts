@@ -1,5 +1,5 @@
 /**
- * One-time backfill of the SM-2 states (Plans/sm2-switch.md §3), after migration 0015_sm2: for each card, its
+ * One-time backfill of the SM-2 states (Archive/sm2-switch.md §3), after migration 0015_sm2: for each card, its
  * card_reviews are replayed in time order through sm2Review. A row with fsrs_before = null starts a new
  * sequence (a schedule reset; the same rule as the FSRS optimizer). prereq = whether another card builds on
  * the card now. Writes cards.sm2 (null when the card's schedule is reset now, i.e. fsrs is null) and each

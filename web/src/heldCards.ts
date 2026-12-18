@@ -1,8 +1,8 @@
-/** Which cards' keys wait for the feedback (Plans/conversation-flow-plan.md, "the key waits for the feedback"). Pure; tested in heldCards.test.ts. */
+/** Which cards' keys wait for the feedback (Archive/conversation-flow-plan.md, "the key waits for the feedback"). Pure; tested in heldCards.test.ts. */
 import type { ChatItem } from "./useEngine.ts";
 
 /**
- * Cards whose key is hidden until the feedback is done (Plans/conversation-flow-plan.md, "the key waits for the
+ * Cards whose key is hidden until the feedback is done (Archive/conversation-flow-plan.md, "the key waits for the
  * feedback"), by chat item index (comma-joined ids, so the memoized items only re-render when theirs change). A card is
  * held from its result until a feedback box for its attempt has no waiting follow-up, a new card comes, a new turn
  * starts (user message, system line, divider), or the turn ends (not running). A waiting follow-up holds its card again.

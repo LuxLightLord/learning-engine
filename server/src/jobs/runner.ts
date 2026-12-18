@@ -341,7 +341,7 @@ async function graphPrompt(subject: Subject, imp: ImportRow): Promise<string> {
 	].join("\n");
 }
 
-/** Card job (Plans/memorera.md §2.1): the topic's items in scope with sources, the required proofs, existing cards. */
+/** Card job (Archive/memorera.md §2.1): the topic's items in scope with sources, the required proofs, existing cards. */
 export async function cardsPrompt(subject: Subject, job: Job): Promise<string> {
 	const j = job as Job & { topic_id: string | null; card_scope: CardScope | null };
 	if (!j.topic_id) throw new Error("Card job without topic.");

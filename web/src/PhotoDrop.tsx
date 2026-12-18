@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from
 import type { ImageAttachment, PhoneTarget } from "../../server/src/protocol.ts";
 import { sameTarget, type PhoneToken, type PhoneUpload } from "./useEngine.ts";
 
-/** Photo input shared by the tenta card, the mock card and the composer (Plans/grader.md §2.4, §4.2). */
+/** Photo input shared by the tenta card, the mock card and the composer (Archive/grader.md §2.4, §4.2). */
 
 export type RequestPhoneToken = (target: PhoneTarget) => Promise<PhoneToken>;
 export type SubscribePhone = (fn: (u: PhoneUpload) => void) => () => void;

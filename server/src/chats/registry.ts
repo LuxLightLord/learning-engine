@@ -1,5 +1,5 @@
 /**
- * The open chat runtimes (Plans/chat-runtime-plan.md): one ChatRuntime per saved chat id. A viewer joins (an open
+ * The open chat runtimes (Archive/chat-runtime-plan.md): one ChatRuntime per saved chat id. A viewer joins (an open
  * runtime, else it is reopened from disk) and leaves. A runtime leaves memory only when it has no viewer and no
  * running turn (R4): checked when a viewer leaves and after every turn end. A private, unsaved runtime (R8) belongs to
  * its tab: registered once it is saved (first prompt), disposed when the tab leaves it before that.

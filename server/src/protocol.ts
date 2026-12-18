@@ -18,9 +18,9 @@ export type SessionSeed =
 	| { kind: "calibrate" | "teach"; subject: string; topic: string }
 	/** items: item ids. teaching_run_id: started from the Teacher's item-done box (the drill run is linked to it). */
 	| { kind: "drill"; subject: string; items: string[]; difficulty: DrillDifficulty; teaching_run_id?: string }
-	/** Till tentan: the Grader's tenta check after the topic's last item (Plans/grader.md §2.1). */
+	/** Till tentan: the Grader's tenta check after the topic's last item (Archive/grader.md §2.1). */
 	| { kind: "tenta"; subject: string; topic: string; teaching_run_id: string }
-	/** Provtenta: a mock exam run created by POST /api/mock (Plans/grader.md §2.2). */
+	/** Provtenta: a mock exam run created by POST /api/mock (Archive/grader.md §2.2). */
 	| { kind: "mock"; grading_run_id: string }
 	/** Memorera hand-in → Grader ("Kort: <item> – <prompt> [<card id>]"); only via card_submit (with the photos). */
 	| { kind: "card"; card_id: string }
@@ -35,7 +35,7 @@ export type PhoneTarget =
 	/** A Memorera write card's photo area. */
 	| { kind: "memorize_card"; card_id: string };
 
-/** Sandbox only (Plans/sandbox-plan.md): the chat's model. claude = the agent's model: from Agent/*.md; puppet = the AI in the terminal. */
+/** Sandbox only (Archive/sandbox-plan.md): the chat's model. claude = the agent's model: from Agent/*.md; puppet = the AI in the terminal. */
 export type ModelChoice = "claude" | "puppet";
 
 /** Sandbox prototype block (puppet reply): free HTML in a sandboxed frame, or a playground component by name. */
@@ -163,7 +163,7 @@ export interface ExerciseResult {
 	item: string;
 }
 
-// ---------- feedback box (give_feedback, Plans/conversation-flow-plan.md) ----------
+// ---------- feedback box (give_feedback, Archive/conversation-flow-plan.md) ----------
 
 /** The follow-up question of a feedback box. waiting: the answer field is open. */
 export interface FollowUpView {
@@ -247,7 +247,7 @@ export interface ExampleView extends ExampleContent {
 	state: ExampleStepState[];
 }
 
-// ---------- Grader (Plans/grader.md) ----------
+// ---------- Grader (Archive/grader.md) ----------
 
 /** One problem on a tenta card or a mock card. */
 export interface WrittenProblem {
@@ -306,7 +306,7 @@ export interface CardGradingData extends GradingResultData {
 	verdict: string;
 }
 
-// ---------- Memorera (Plans/memorera.md, REST /api/memorize/*) ----------
+// ---------- Memorera (Archive/memorera.md, REST /api/memorize/*) ----------
 
 export type CardKind = "definition" | "statement" | "proof_steps" | "proof" | "formula" | "method";
 /** Filter groups: Definitioner / Satser / Bevis / Formler & metoder. */
@@ -321,15 +321,15 @@ export interface MemorizeSettings {
 	taught_only: boolean;
 	new_per_day: number;
 	retention: number;
-	/** Ticked card group ids (Plans/card-groups.md); their cards are OR'ed with the normal filter. */
+	/** Ticked card group ids (Archive/card-groups.md); their cards are OR'ed with the normal filter. */
 	groups: string[];
 	/** "Använd vanliga filtret": false = only the ticked groups (the other choices are kept). */
 	use_filter: boolean;
-	/** The scheduler driving the queue (Plans/sm2-switch.md); both update on every review. */
+	/** The scheduler driving the queue (Archive/sm2-switch.md); both update on every review. */
 	scheduler: "sm2" | "fsrs";
 }
 
-/** A card group (Plans/card-groups.md) with its card count. */
+/** A card group (Archive/card-groups.md) with its card count. */
 export interface CardGroupInfo {
 	id: string;
 	name: string;
@@ -526,7 +526,7 @@ export interface JobsStateMessage {
 	current?: { id: string; title: string; import_id: string; started_at: string | null };
 }
 
-// ---------- saved chats (Plans/chat-persistence.md) ----------
+// ---------- saved chats (Archive/chat-persistence.md) ----------
 
 /** One line of a chat's UI transcript (.sessions/chats/<id>.events.jsonl). */
 export type ChatEvent =
@@ -543,7 +543,7 @@ export type ChatEvent =
 	| { kind: "example_lines_sent" };
 
 /**
- * A saved chat that is busy (Plans/chat-runtime-plan.md): working = the agent is busy without an open card;
+ * A saved chat that is busy (Archive/chat-runtime-plan.md): working = the agent is busy without an open card;
  * waiting = an open card waits for you (also a chat with saved cards on disk after a restart). Idle chats are not listed.
  */
 export interface ChatStatus {
@@ -574,8 +574,8 @@ export type ServerMessage =
 	| { type: "auto_prompt"; text: string }
 	/**
 	 * Replay of a resumed chat's transcript. interrupted: the last turn never finished. restored: ids of the open cards
-	 * that were restored and can be answered (Plans/card-restore.md); they stay open, no notice. running: the tab joined
-	 * a chat whose turn is live (Plans/chat-runtime-plan.md): restored then lists every open card, they stay open, the
+	 * that were restored and can be answered (Archive/card-restore.md); they stay open, no notice. running: the tab joined
+	 * a chat whose turn is live (Archive/chat-runtime-plan.md): restored then lists every open card, they stay open, the
 	 * tab shows Stop, and the live stream follows.
 	 */
 	| { type: "history"; events: ChatEvent[]; interrupted: boolean; restored?: string[]; running?: boolean }
@@ -616,7 +616,7 @@ export type ServerMessage =
 	/** Teacher exercise card: the server waits for exercise_answer. */
 	| ({ type: "exercise" } & ExerciseCard)
 	| ({ type: "exercise_result"; id: string; attempt_id?: string } & ExerciseResult)
-	/** give_feedback: the feedback box under a card (id = the tool call id; Plans/conversation-flow-plan.md). */
+	/** give_feedback: the feedback box under a card (id = the tool call id; Archive/conversation-flow-plan.md). */
 	| ({ type: "feedback" } & FeedbackBox)
 	/** The feedback box's follow-up question was answered / skipped / stopped. */
 	| { type: "feedback_update"; id: string; follow_up: FollowUpView }

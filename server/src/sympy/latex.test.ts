@@ -1,5 +1,5 @@
 /**
- * Unit tests of the LaTeX → SymPy-text conversion (Plans/live-math-typing.md, M5/L7): `npx tsx src/sympy/latex.test.ts`
+ * Unit tests of the LaTeX → SymPy-text conversion (Archive/live-math-typing.md, M5/L7): `npx tsx src/sympy/latex.test.ts`
  * (from server/). Each case checks the converted text and that checker.py's preview accepts it (needs Python + SymPy).
  */
 import assert from "node:assert/strict";

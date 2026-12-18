@@ -2,12 +2,12 @@ import { useState } from "react";
 import type { CourseGraphNode, DrillDifficulty, LevelValue } from "../../server/src/protocol.ts";
 import { LEVEL_NAMES } from "./CourseGraph.tsx";
 
-/** Drill mode (Plans/drill-mode.md): difficulty selector, level dots, the drill panel's item picker. */
+/** Drill mode (Archive/drill-mode.md): difficulty selector, level dots, the drill panel's item picker. */
 
 export const DIFFICULTIES: DrillDifficulty[] = ["easy", "medium", "hard", "exam"];
 export const DIFFICULTY_SV: Record<DrillDifficulty, string> = { easy: "Lätt", medium: "Medium", hard: "Svår", exam: "Tenta" };
 
-/** The level chip on drill cards (Plans/drill-difficulty-chip.md). */
+/** The level chip on drill cards (Archive/drill-difficulty-chip.md). */
 export function DifficultyChip({ difficulty }: { difficulty: DrillDifficulty }) {
 	return (
 		<span className={`difficulty-chip difficulty-${difficulty}`} title="Nivå">
@@ -16,7 +16,7 @@ export function DifficultyChip({ difficulty }: { difficulty: DrillDifficulty }) 
 	);
 }
 
-/** A new drill from the graph always starts at Medium (Plans/conversation-flow.md Q4c: no saved default level). */
+/** A new drill from the graph always starts at Medium (Archive/conversation-flow.md Q4c: no saved default level). */
 export const START_DIFFICULTY: DrillDifficulty = "medium";
 
 /** Swedish level name → key ("Nästa uppgift · nivå: Svår"). */

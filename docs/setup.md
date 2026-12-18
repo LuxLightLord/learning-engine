@@ -1,8 +1,8 @@
 # Setup
 
 Local web app that runs the learning-system agents (pi SDK) with agent definitions loaded from the
-Obsidian vault (`learning-vault`). Design: `Plans/learning-system.md` and
-`Plans/foundation-implementation.md` in the vault.
+Obsidian vault (`learning-vault`). Design: `Archive/learning-system.md` and
+`Archive/foundation-implementation.md` in the vault.
 
 ## Setup on a new machine (desktop/laptop)
 
@@ -39,8 +39,8 @@ server exits.
 ## Tray app (desktop and laptop)
 
 A tray icon (Windows PowerShell 5.1, nothing to install) that runs the Engine without a console, by default with
-Windows, and opens the UI in the browser or as an app window (`Plans/desktop-app-plan.md` and
-`Plans/open-in-browser-plan.md` in the vault).
+Windows, and opens the UI in the browser or as an app window (`Archive/desktop-app-plan.md` and
+`Archive/open-in-browser-plan.md` in the vault).
 
 **Install (once per machine):** `powershell -ExecutionPolicy Bypass -File tray\install.ps1` in `Engine/`. It creates
 the Start menu shortcut **Learning Engine (start)** (starts the tray if needed and opens the app) and the Startup

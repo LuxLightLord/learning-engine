@@ -1,5 +1,5 @@
 /**
- * The puppet's side (Plans/sandbox-plan.md step 3, Plans/sandbox-fixes-plan.md Phase 2), run from the Engine root
+ * The puppet's side (Archive/sandbox-plan.md step 3, Archive/sandbox-fixes-plan.md Phase 2), run from the Engine root
  * against the running sandbox Engine:
  *
  *   npm run puppet -- wait                  blocks until the next model request of a puppet chat and prints it

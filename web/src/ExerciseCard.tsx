@@ -194,7 +194,7 @@ function PartResult({ p, type, keyHidden }: { p: ExerciseResultPart; type: Exerc
  * preview), Thoughtbox, Svara, Vet inte. Empty fields = "vet inte" for that part. Keys: Enter in a field
  * = next field, in the last field (or outside a field) = Svara. After answering: Rätt / Delvis rätt / Fel
  * (or "Rättas…" until the Teacher judges), each part's answer and key, and "Visa lösning". keyHidden: the keys and
- * the solution wait for the feedback (Plans/conversation-flow-plan.md); the verdict and the answers show.
+ * the solution wait for the feedback (Archive/conversation-flow-plan.md); the verdict and the answers show.
  */
 export function ExerciseCard({
 	part,

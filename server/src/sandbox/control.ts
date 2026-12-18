@@ -1,5 +1,5 @@
 /**
- * Remote control of sandbox chats from the terminal (Plans/sandbox-fixes-plan.md Phase 2): `npm run puppet -- start |
+ * Remote control of sandbox chats from the terminal (Archive/sandbox-fixes-plan.md Phase 2): `npm run puppet -- start |
  * push | model | state` (puppetCli.ts) call the local-only HTTP routes in app.ts, which call these. They act on chat
  * ids: the Engine creates and drives the ChatRuntime itself (no tab needed). Never acts as the user (no card answers).
  */

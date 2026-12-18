@@ -20,7 +20,7 @@ let modelRuntimePromise: Promise<ModelRuntime> | undefined;
 /** Default ModelRuntime: uses your pi login (~/.pi/agent/auth.json). Shared by all sessions. */
 function getModelRuntime(): Promise<ModelRuntime> {
 	modelRuntimePromise ??= ModelRuntime.create().then((runtime) => {
-		// Sandbox: the puppet model (Plans/sandbox-plan.md step 3).
+		// Sandbox: the puppet model (Archive/sandbox-plan.md step 3).
 		if (config.sandbox) registerPuppet(runtime);
 		return runtime;
 	});

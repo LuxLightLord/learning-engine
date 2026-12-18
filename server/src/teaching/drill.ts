@@ -1,5 +1,5 @@
 /**
- * Drill mode (Plans/drill-mode.md): start_drill creates a light drill run for the items the user picked
+ * Drill mode (Archive/drill-mode.md): start_drill creates a light drill run for the items the user picked
  * and returns what the Driller needs to aim its cards. The cards themselves are ask_mcq / ask_exercise
  * with a difficulty; mastery and difficulties use the shared tools with the drill run id.
  */

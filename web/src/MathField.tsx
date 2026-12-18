@@ -1,5 +1,5 @@
 /**
- * MathLive `<math-field>` as a controlled React input (Plans/live-math-typing.md, Phase 1): value/onChange in LaTeX,
+ * MathLive `<math-field>` as a controlled React input (Archive/live-math-typing.md, Phase 1): value/onChange in LaTeX,
  * Enter → onEnter, a ⌨ button toggling MathLive's on-screen keyboard (hidden by default, M6). Setup per L10:
  * keyboard policy "manual", no sounds, fonts bundled by Vite from the mathlive package (mathlive/fonts.css), `.` decimals.
  */

@@ -9,8 +9,8 @@ import type { RequestPhoneToken, SubscribePhone } from "./PhotoDrop.tsx";
 import type { ChatItem } from "./useEngine.ts";
 
 /**
- * The Memorera card pane (Plans/memorera.md §2.2, §5.2): header (counts, Filter, Nya kort per dag, Schemaläggning
- * SM-2/FSRS (Plans/sm2-switch.md), paused cards, scheduler note), the card, Pausa / Fel i kortet / Grupper (Plans/card-groups.md), the done state and Översikt (forecast, new-card plan, card list).
+ * The Memorera card pane (Archive/memorera.md §2.2, §5.2): header (counts, Filter, Nya kort per dag, Schemaläggning
+ * SM-2/FSRS (Archive/sm2-switch.md), paused cards, scheduler note), the card, Pausa / Fel i kortet / Grupper (Archive/card-groups.md), the done state and Översikt (forecast, new-card plan, card list).
  * The server picks the next card; the current card id is kept in sessionStorage so a reload keeps it.
  * A hand-in's result comes from this tab's chat (grade_card details); a turn that ends without it = interrupted.
  */

@@ -1,5 +1,5 @@
 /**
- * Unsent card input kept in the browser (Plans/chat-runtime-plan.md, R5): localStorage `engine.draft.<cardId>` =
+ * Unsent card input kept in the browser (Archive/chat-runtime-plan.md, R5): localStorage `engine.draft.<cardId>` =
  * `{saved_at, …fields}`. Saved on change (debounced), read when an open card mounts, removed once the card is no
  * longer open. Not photos. Drafts older than 14 days are pruned at page load.
  */

@@ -13,9 +13,9 @@ const json = (method: string, body: unknown): RequestInit => ({ method, headers:
 export const createGroup = (name: string) => api<{ id: string; name: string }>("/api/memorize/groups", json("POST", { name }));
 
 /**
- * Memorera filter (Plans/memorera.md M7): course × topics × card kind, plus "bara undervisade". No decks: the
+ * Memorera filter (Archive/memorera.md M7): course × topics × card kind, plus "bara undervisade". No decks: the
  * selection is saved in Supabase (app_settings 'memorize'), so it is the same on both machines.
- * Card groups (Plans/card-groups.md): ticked groups are OR'ed with the normal filter; "Använd vanliga filtret"
+ * Card groups (Archive/card-groups.md): ticked groups are OR'ed with the normal filter; "Använd vanliga filtret"
  * off = only the ticked groups (the other choices are kept, greyed out).
  */
 export function CardFilter({
@@ -213,7 +213,7 @@ export function CardFilter({
 }
 
 /**
- * The Grupper popover under a card (Plans/card-groups.md §4.5): a checkbox per group and "Ny grupp…", which
+ * The Grupper popover under a card (Archive/card-groups.md §4.5): a checkbox per group and "Ny grupp…", which
  * creates the group and adds the card to it. Each change replaces the card's memberships (PUT card-groups).
  */
 export function CardGroupsPopover({

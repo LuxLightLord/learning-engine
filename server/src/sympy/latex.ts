@@ -1,5 +1,5 @@
 /**
- * LaTeX from the MathLive answer fields → calculator-style text for checker.py (Plans/live-math-typing.md, M5/L7).
+ * LaTeX from the MathLive answer fields → calculator-style text for checker.py (Archive/live-math-typing.md, M5/L7).
  * MathLive's own converter (`convertLatexToAsciiMath` from mathlive/ssr) does the bulk; the fix-ups below turn
  * the AsciiMath forms SymPy's parser reads differently into the calculator style it expects:
  * - `\operatorname{arccot}` / `\mathrm{arccot}` / `\arccot` keep their name (MathLive spells them out or drops them);

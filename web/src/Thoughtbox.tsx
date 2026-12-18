@@ -13,7 +13,7 @@ export type ThoughtboxState = ReturnType<typeof useThoughtbox>;
 /** Thoughts as sent with the answer: trimmed, empty → null (P2). Markdown with `$…$` math. */
 export const thoughtsOf = (tb: ThoughtboxState): string | null => tb.latest.current.trim() || null;
 
-/** "Tankar" on an open card: an always-visible math editor (Plans/live-math-typing.md, phase 3). Enter = new line. */
+/** "Tankar" on an open card: an always-visible math editor (Archive/live-math-typing.md, phase 3). Enter = new line. */
 export function Thoughtbox({ tb, disabled }: { tb: ThoughtboxState; disabled?: boolean }) {
 	return (
 		<div className="thoughtbox">

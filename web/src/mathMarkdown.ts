@@ -1,5 +1,5 @@
 /**
- * The MathEditor's document ⇄ Markdown text (Plans/live-math-typing.md, L3). Works on TipTap's JSON:
+ * The MathEditor's document ⇄ Markdown text (Archive/live-math-typing.md, L3). Works on TipTap's JSON:
  * paragraphs and hard breaks → "\n", an inlineMath node → `$latex$` (empty boxes dropped), a literal `$` in text → `\$`.
  * The parser does the reverse (split on unescaped `$`; an unclosed `$` stays text) so a field can be set from a string.
  */

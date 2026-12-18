@@ -1,5 +1,5 @@
 /**
- * give_feedback's judging (Plans/conversation-flow-plan.md 1.1 steps 3–5, D4): exercise parts judged or overridden,
+ * give_feedback's judging (Archive/conversation-flow-plan.md 1.1 steps 3–5, D4): exercise parts judged or overridden,
  * an MCQ's key changed, and the ↻ lines for the feedback box. Pure (no database): unit-tested in rejudge.test.ts.
  */
 import type { AttemptPart } from "./store.ts";

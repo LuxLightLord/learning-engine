@@ -3,7 +3,7 @@ import type { MockPanelData } from "../../server/src/protocol.ts";
 import { fmtDuration } from "./GradingResult.tsx";
 
 /**
- * Provtenta panel (graph pane header, Plans/grader.md §2.2): the course's reserved exams with their problems
+ * Provtenta panel (graph pane header, Archive/grader.md §2.2): the course's reserved exams with their problems
  * (points, tagged items, "ingår ej?", earlier mock results), whole exam or a subset, the scaled time, and the
  * unfinished (Fortsätt) and finished mocks.
  */

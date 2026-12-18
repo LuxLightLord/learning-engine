@@ -1,5 +1,5 @@
 /**
- * The puppet model (Plans/sandbox-plan.md step 3), sandbox mode only: a pi-ai faux provider ("puppet/puppet")
+ * The puppet model (Archive/sandbox-plan.md step 3), sandbox mode only: a pi-ai faux provider ("puppet/puppet")
  * registered on the shared ModelRuntime. Each model request of a chat that uses it waits in a queue until the AI in
  * the terminal answers with `npm run puppet -- reply` (HTTP: GET /api/puppet/wait, POST /api/puppet/reply).
  * No timeout; Stop (the request's abort signal) cancels it.
@@ -273,7 +273,7 @@ export function reply(body: unknown): { ok: true } {
 	return { ok: true };
 }
 
-// ---------- push (Plans/sandbox-fixes-plan.md Phase 2) ----------
+// ---------- push (Archive/sandbox-fixes-plan.md Phase 2) ----------
 
 /** A pushed reply per pi session: its next request takes it at once (never queued). */
 const presets = new Map<string, ParsedReply>();

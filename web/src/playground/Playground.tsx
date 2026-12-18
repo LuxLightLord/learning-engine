@@ -1,5 +1,5 @@
 /**
- * /playground (Plans/sandbox-plan.md step 4), sandbox only: the existing cards with made-up data in their states
+ * /playground (Archive/sandbox-plan.md step 4), sandbox only: the existing cards with made-up data in their states
  * (fixtures.ts), and the components promoted from prototypes (registry.ts, promoted: true). Answers go nowhere.
  */
 import { useCallback, useEffect, useState } from "react";
@@ -23,7 +23,7 @@ const fakePreview = async (_t: unknown, text: string) => ({ latex: text });
 const noPhone = async () => ({ url: null, qr_svg: null, error: "Ingen mobiluppladdning i playground." });
 const noSubscribe = () => noop;
 
-/** A sample HTML prototype block (Plans/sandbox-fixes-plan.md Phase 1): the rules of README → Sandbox in use. */
+/** A sample HTML prototype block (Archive/sandbox-fixes-plan.md Phase 1): the rules of README → Sandbox in use. */
 const protoSample: PrototypePart = {
 	kind: "prototype",
 	id: "pg-proto-html",

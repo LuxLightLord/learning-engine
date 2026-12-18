@@ -13,7 +13,7 @@ export interface SyncStatus {
 
 const DEBOUNCE_MS = 60_000;
 /**
- * Always-on Engine (Plans/desktop-app-plan.md step 4): a pull every 5 min. (A pull on chat start was dropped on
+ * Always-on Engine (Archive/desktop-app-plan.md step 4): a pull every 5 min. (A pull on chat start was dropped on
  * 2026-12-17: it made every chat start ~1.4 s slower, and the periodic pull keeps the vault at most 5 min old.)
  */
 const PULL_INTERVAL_MS = 5 * 60_000;
@@ -163,7 +163,7 @@ function onVaultEvent(): void {
 
 /**
  * On start: watch the vault, then pull (warn and continue on failure) and sync edits made while the Engine was off.
- * Runs after the server listens (Plans/desktop-app-plan.md step 2); the status is "syncing" until the pull is done.
+ * Runs after the server listens (Archive/desktop-app-plan.md step 2); the status is "syncing" until the pull is done.
  */
 export async function startVaultSync(): Promise<void> {
 	const vault = config.vaultPath;
@@ -187,7 +187,7 @@ export async function startVaultSync(): Promise<void> {
 	onVaultEvent();
 }
 
-/** Sandbox mode (Plans/sandbox-plan.md): no pull, no watcher, no commit or push; the status says so. */
+/** Sandbox mode (Archive/sandbox-plan.md): no pull, no watcher, no commit or push; the status says so. */
 export function disableVaultSync(): void {
 	setStatus({ state: "synced", message: "Sandbox: sync av" });
 }

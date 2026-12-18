@@ -1,7 +1,7 @@
 /**
- * Memorera tools (Plans/memorera.md §5.1).
+ * Memorera tools (Archive/memorera.md §5.1).
  * CardMaker (chat + job): list_cards, get_card, create_card, edit_card, delete_card, queue_card_jobs.
- * CardMaker (chat): list_card_groups, manage_card_group, group_cards (Plans/card-groups.md).
+ * CardMaker (chat): list_card_groups, manage_card_group, group_cards (Archive/card-groups.md).
  * Grader: start_card_grading, grade_card (a hand-in of a write card; the user confirms the rating on the card).
  */
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -57,7 +57,7 @@ const fmtP = (n: number) => `${Math.round(n * 100) / 100}`;
 
 /**
  * Card scope of a card job: items (null = the topic's items without cards) and kinds (null = all).
- * group_id: the job's new cards are added to this card group (Plans/card-groups.md G7).
+ * group_id: the job's new cards are added to this card group (Archive/card-groups.md G7).
  */
 export interface CardScope {
 	items: string[] | null;
@@ -65,7 +65,7 @@ export interface CardScope {
 	group_id?: string | null;
 }
 
-/** Schedule status in the active scheduler (Plans/sm2-switch.md). */
+/** Schedule status in the active scheduler (Archive/sm2-switch.md). */
 function statusOf(c: CardRow, algo: Algo): string {
 	if (algo === "sm2") {
 		if (!c.sm2) return "new";
@@ -84,7 +84,7 @@ function cardLine(c: CardRow, algo: Algo, itemName?: string, groups?: string[]):
 	].join("\n");
 }
 
-/** borrowed: the ladder proof card's reference shown when the card has none (get_card; Plans/memorera-references.md). */
+/** borrowed: the ladder proof card's reference shown when the card has none (get_card; Archive/memorera-references.md). */
 function fullCard(c: CardRow, algo: Algo, borrowed?: { reference: string; from: string } | null): string {
 	return [
 		`Card [${c.id}] · ${KIND_SV[c.kind]} (${c.kind}) · position ${c.position} · ${fmtP(c.points)} p · write: ${c.write}${c.after_id ? ` · after [${c.after_id}]` : ""}`,
@@ -482,7 +482,7 @@ export const queueCardJobs = defineTool({
 	},
 });
 
-// ---------- card groups (Plans/card-groups.md, chat only) ----------
+// ---------- card groups (Archive/card-groups.md, chat only) ----------
 
 export const listCardGroups = defineTool({
 	name: "list_card_groups",

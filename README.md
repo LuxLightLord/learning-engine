@@ -67,7 +67,7 @@ I designed the system and wrote the specifications; the code was written by AI c
 the [pi](https://github.com/earendil-works/pi) coding agent) under my direction. The workflow:
 
 1. **Design**: every design question is decided by me and logged (64 decisions so far, with rationale, in
-   [`Plans/learning-system.md`](https://github.com/LuxLightLord/learning-vault-public/blob/main/Plans/learning-system.md)).
+   [`Archive/learning-system.md`](https://github.com/LuxLightLord/learning-vault-public/blob/main/Archive/learning-system.md)).
 2. **Plan**: an implementation plan per step, reviewed and approved by me before any code is written
    ([`Plans/`](https://github.com/LuxLightLord/learning-vault-public/tree/main/Plans)).
 3. **Execute**: an agent with fresh context implements the approved plan mechanically; ambiguities go back to me
@@ -109,7 +109,7 @@ console (by default with Windows), serves a prebuilt web UI that opens in the br
 ## Sandbox
 
 A second, isolated Engine for trying prompts, tools, flows and UI without touching the real studies
-(`Plans/sandbox-plan.md` in the vault). It runs next to the real one (desktop only) with its own local database
+(`Archive/sandbox-plan.md` in the vault). It runs next to the real one (desktop only) with its own local database
 (Supabase in Docker), its own vault clone and its own chats. An orange **SANDBOX** bar is shown on every page.
 
 | | Real | Sandbox |

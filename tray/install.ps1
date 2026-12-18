@@ -1,4 +1,4 @@
-# Installs the Learning Engine tray on this machine (Plans/desktop-app-plan.md step 6.7). Run once per machine:
+# Installs the Learning Engine tray on this machine (Archive/desktop-app-plan.md step 6.7). Run once per machine:
 #   powershell -ExecutionPolicy Bypass -File tray\install.ps1
 # Creates the Start menu shortcut "Learning Engine (start)" (starts the tray if needed + opens the app window) and the
 # Startup shortcut "Learning Engine" ("Starta med Windows", on by default; the tray's menu toggles it later).

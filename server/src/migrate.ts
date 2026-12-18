@@ -17,7 +17,7 @@ import postgres from "postgres";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DIR = path.join(ROOT, "supabase", "migrations");
-/** Sandbox mode (ENGINE_ENV=sandbox): .env.sandbox and the local Supabase (Plans/sandbox-plan.md). */
+/** Sandbox mode (ENGINE_ENV=sandbox): .env.sandbox and the local Supabase (Archive/sandbox-plan.md). */
 const SANDBOX = process.env.ENGINE_ENV === "sandbox";
 const ENV = path.join(ROOT, SANDBOX ? ".env.sandbox" : ".env");
 

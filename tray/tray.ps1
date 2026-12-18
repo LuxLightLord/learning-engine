@@ -1,4 +1,4 @@
-﻿# Learning Engine tray (Plans/desktop-app-plan.md steps 6-7). Windows PowerShell 5.1, no installs.
+﻿# Learning Engine tray (Archive/desktop-app-plan.md steps 6-7). Windows PowerShell 5.1, no installs.
 # Start hidden via tray.vbs (or: powershell -WindowStyle Hidden -ExecutionPolicy Bypass -File tray.ps1).
 #   -Autostart  start the Engine (the Startup shortcut)
 #   -Open       start the Engine if needed and open the app window (the Start menu shortcut); if the tray already

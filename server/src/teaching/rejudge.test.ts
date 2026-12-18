@@ -1,5 +1,5 @@
 /**
- * Unit tests of give_feedback's judging (Plans/conversation-flow-plan.md 1.6): `npx tsx src/teaching/rejudge.test.ts`
+ * Unit tests of give_feedback's judging (Archive/conversation-flow-plan.md 1.6): `npx tsx src/teaching/rejudge.test.ts`
  * (from server/). Exercise parts judged / overridden, the MCQ key changed, and the ↻ lines.
  */
 import assert from "node:assert/strict";

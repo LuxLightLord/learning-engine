@@ -29,7 +29,7 @@ import type {
 } from "../protocol.ts";
 import type { CardTool } from "../chats/cards.ts";
 
-/** What a card needs to be finished after a restart (Plans/card-restore.md §B): saved with the card. */
+/** What a card needs to be finished after a restart (Archive/card-restore.md §B): saved with the card. */
 export interface CardRestore {
 	tool: CardTool;
 	/** The tool's finish state (finishMcq / finishExercise / finishWritten / finishFollowUp). */
