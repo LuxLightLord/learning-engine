@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config } from "../config.ts";
-import type { ChatEvent, ChatSummary } from "../protocol.ts";
+import type { ChatEvent, ChatSummary, ModelChoice } from "../protocol.ts";
 import { deleteCardsFile } from "./cards.ts";
 
 const CHATS_DIR = path.join(config.sessionsDir, "chats");
@@ -19,6 +19,8 @@ const META_THROTTLE_MS = 5000;
 export interface ChatMeta extends ChatSummary {
 	/** pi session file paths in order; the last one is the active session. */
 	sessions: string[];
+	/** Sandbox: the chat's model (Plans/sandbox-fixes-plan.md X6); missing in chats saved before it (and outside the sandbox). */
+	model?: ModelChoice;
 }
 
 const metaPath = (id: string) => path.join(CHATS_DIR, `${id}.json`);
@@ -114,6 +116,14 @@ export function addSession(id: string, file: string): void {
 	const meta = readMeta(id);
 	if (!meta || meta.sessions.includes(file)) return;
 	meta.sessions.push(file);
+	writeMeta(meta);
+}
+
+/** Sandbox: store the chat's model (saved chat, set_model). */
+export function setModel(id: string, model: ModelChoice): void {
+	const meta = readMeta(id);
+	if (!meta || meta.model === model) return;
+	meta.model = model;
 	writeMeta(meta);
 }
 

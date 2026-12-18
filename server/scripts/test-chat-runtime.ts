@@ -283,15 +283,21 @@ async function main(): Promise<void> {
 		const lastDone = cHist.events.map((e, i) => ({ e, i })).filter(({ e }) => e.kind === "server" && e.msg.type === "done").at(-1)?.i ?? -1;
 		check(lastText >= 0 && lastDone > lastText && !cHist.running && !cHist.interrupted, "4. the turn ran with no tab open: its reply and done are in the transcript", `text@${lastText} done@${lastDone} running=${String(cHist.running)}`);
 
-		// ---- 5. An idle chat with no viewer is removed (reopening creates it again, with the resume's model).
+		// ---- 5. An idle chat with no viewer is removed (GET /api/puppet/state: not in memory); reopening it keeps the chat's
+		// stored model, not the resume's (Plans/sandbox-fixes-plan.md X6).
 		const c5 = C.mark();
 		C.send({ type: "start", agent: "Extractor", model: "puppet" });
 		await C.waitFor("started", () => true, c5);
 		await sleep(300);
+		const st5 = ((await fetch(`${BASE}/api/puppet/state?chat=${chatId}`).then((r) => r.json())) as { state?: string }).state;
 		const c5b = C.mark();
 		C.send({ type: "resume", chat: chatId, agent: "Driller", model: "claude" });
 		const cStarted = await C.waitFor("started", () => true, c5b);
-		check(!cStarted.model.startsWith("puppet/"), "5. an idle chat with no tab is removed from memory (reopened fresh with the new model)", `model=${cStarted.model}`);
+		check(
+			st5 === "not_loaded" && cStarted.model.startsWith("puppet/"),
+			"5. an idle chat with no tab is removed from memory; reopened with its stored model (X6)",
+			`state=${st5} model=${cStarted.model}`,
+		);
 
 		// ---- 6. Stop from one viewer ends the turn for both.
 		const c6 = C.mark();

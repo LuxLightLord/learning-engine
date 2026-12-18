@@ -27,6 +27,7 @@ import { applyReview, checkCard, createGroup, deleteGroup, memorizeFilters, memo
 import { startOptimizer } from "./memorize/optimize.ts";
 import { emitPauseChanged } from "./pause.ts";
 import { PuppetReplyError, reply as puppetReply, waitForRequest } from "./sandbox/puppet.ts";
+import * as control from "./sandbox/control.ts";
 
 export interface EngineApp {
 	/** The /api routes (mounted by index.ts after its own health/shutdown routes). */
@@ -298,6 +299,23 @@ export function createApp(): EngineApp {
 				res.status(err instanceof PuppetReplyError ? 400 : 500).json({ error: (err as Error).message });
 			}
 		});
+		// Remote control of sandbox chats (Plans/sandbox-fixes-plan.md Phase 2): start / push / model / state.
+		const controlRoute =
+			(fn: (req: express.Request) => unknown) =>
+			async (req: express.Request, res: express.Response): Promise<void> => {
+				try {
+					res.json(await fn(req));
+				} catch (err) {
+					if (err instanceof control.ControlError) {
+						res.status(err.status).json({ error: err.message, ...(err.problems ? { problems: err.problems } : {}) });
+					} else res.status(500).json({ error: (err as Error).message });
+				}
+			};
+		const json = express.json({ limit: "5mb" });
+		api.post("/api/puppet/start", localOnly, json, controlRoute((req) => control.start(req.body)));
+		api.post("/api/puppet/push", localOnly, json, controlRoute((req) => control.push(req.body)));
+		api.post("/api/puppet/model", localOnly, json, controlRoute((req) => control.model(req.body)));
+		api.get("/api/puppet/state", localOnly, controlRoute((req) => control.state(req.query.chat)));
 	}
 
 	buildNoteIndex();

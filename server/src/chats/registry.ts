@@ -5,6 +5,7 @@
  * its tab: registered once it is saved (first prompt), disposed when the tab leaves it before that.
  * The registry also broadcasts the busy chats (chats_status) to every connected tab (R3, R11).
  */
+import { config } from "../config.ts";
 import type { ChatStatus, ModelChoice, ServerMessage } from "../protocol.ts";
 import { AgentLoadError, type AgentDefinition, loadAgent } from "../vault/agents.ts";
 import { ChatRuntime, type ChatViewer, currentRole, type RuntimeHooks } from "./runtime.ts";
@@ -79,7 +80,7 @@ export function removeViewer(viewer: ChatViewer): void {
 
 /** R4: no viewer and idle → removed from memory. */
 function check(rt: ChatRuntime): void {
-	if (rt.disposed || rt.creating || rt.viewers.size > 0 || rt.isBusy()) return;
+	if (rt.disposed || rt.creating || rt.holds > 0 || rt.viewers.size > 0 || rt.isBusy()) return;
 	remove(rt);
 }
 
@@ -89,11 +90,99 @@ function remove(rt: ChatRuntime): void {
 	changed();
 }
 
-/** A fresh, private runtime for one tab (New chat, a seeded start, a card hand-in). */
-export function create(model: ModelChoice, viewer: ChatViewer): ChatRuntime {
+/**
+ * A fresh, private runtime for one tab (New chat, a seeded start, a card hand-in). No viewer: the sandbox remote control
+ * (`puppet start`); the caller holds it (rt.holds) until it is saved, then release().
+ */
+export function create(model: ModelChoice, viewer?: ChatViewer): ChatRuntime {
 	const rt = new ChatRuntime(model, hooks);
-	rt.viewers.add(viewer);
+	if (viewer) rt.viewers.add(viewer);
+	else rt.holds++;
 	return rt;
+}
+
+/**
+ * Sandbox remote control: the chat's runtime for a command without a tab. The open runtime, else it is reopened from
+ * disk without a viewer. The runtime is held (stays in memory) until release(). undefined: unknown chat.
+ */
+export async function ensure(chatId: string): Promise<ChatRuntime | undefined> {
+	const open = runtimes.get(chatId);
+	if (open && !open.disposed) {
+		open.holds++;
+		if (open.creating) await open.creating.catch(() => undefined);
+		if (open.disposed) {
+			open.holds--;
+			return ensure(chatId);
+		}
+		return open;
+	}
+	// An old chat without a stored model: puppet (the remote control is the puppet's tool).
+	const r = openFromDisk(chatId, "puppet", undefined);
+	if (r.kind === "missing") return undefined;
+	if (r.kind === "load_error") throw new AgentLoadError(r.problems);
+	r.rt.holds++;
+	try {
+		await r.ready;
+	} catch (err) {
+		r.rt.holds--;
+		throw err;
+	}
+	return r.rt;
+}
+
+/** The command is done with the runtime: the R4 check (an idle chat with no tab leaves memory; it's all on disk). */
+export function release(rt: ChatRuntime): void {
+	if (rt.holds > 0) rt.holds--;
+	if (!rt.id && rt.holds === 0 && rt.viewers.size === 0) {
+		// Never saved (the start failed): nothing to keep.
+		rt.dispose();
+		return;
+	}
+	setTimeout(() => check(rt), 0);
+}
+
+/** What `puppet state` shows about a chat: the open runtime, else the chat on disk (never opened for this). */
+export interface ChatDescription {
+	id: string;
+	title: string;
+	/** The current role. */
+	agent: string;
+	/** The runtime's model; on disk: the stored one (undefined: saved before the model was stored). */
+	model: ModelChoice | undefined;
+	state: "working" | "waiting" | "idle" | "not_loaded";
+	viewers: number;
+	cards: { id: string; kind: string }[];
+}
+
+export function describe(chatId: string): ChatDescription | undefined {
+	const open = runtimes.get(chatId);
+	if (open && !open.disposed) {
+		return {
+			id: chatId,
+			title: open.title,
+			agent: open.role ?? open.agent,
+			model: open.model,
+			state: open.status() ?? "idle",
+			viewers: open.viewers.size,
+			cards: open.openCards(),
+		};
+	}
+	const chat = chats.readChat(chatId);
+	if (!chat) return undefined;
+	return {
+		id: chatId,
+		title: chat.meta.title,
+		agent: currentRole(chat.events, chat.meta.agent),
+		model: chat.meta.model,
+		state: "not_loaded",
+		viewers: 0,
+		cards: cards.listCards(chatId).map((c) => ({ id: c.id, kind: c.kind })),
+	};
+}
+
+/** The busy chats (as chats_status). */
+export function busyChats(): ChatStatus[] {
+	return statusList();
 }
 
 export type JoinResult =
@@ -126,7 +215,8 @@ function openFromDisk(chatId: string, model: ModelChoice, viewer: ChatViewer | u
 		if (!(err instanceof AgentLoadError)) throw err;
 		return { kind: "load_error", role, problems: err.problems };
 	}
-	const rt = new ChatRuntime(model, hooks);
+	// X6: the chat's stored model (sandbox only; older chats: the requested one).
+	const rt = new ChatRuntime(config.sandbox ? (chat.meta.model ?? model) : "claude", hooks);
 	if (viewer) rt.viewers.add(viewer);
 	runtimes.set(chatId, rt);
 	const ready = rt.resumeFrom(chat, def, viewer).then(

@@ -148,10 +148,12 @@ A second, isolated Engine for trying prompts, tools, flows and UI without touchi
 - `npx supabase stop` when done (the local Supabase uses a few GB of RAM).
 
 **The puppet loop.** In a sandbox chat, **Modell: Claude / Puppet** picks the model (also mid-chat, when the agent
-is idle). With Puppet, an AI in a terminal plays the agent, with the real tools and cards:
+is idle). A chat remembers its model: reopening it (Chattar, a link, a reload) uses the model it last had; the dropdown
+picks the model of new chats and switches the open one. With Puppet, an AI in a terminal plays the agent, with the
+real tools and cards:
 
 1. `npm run puppet -- wait` blocks until the next model request and prints what is new since the last reply (user
-   messages, tool results) and the path of the full request (`E:\Learning\Sandbox\puppet\<id>.json`: system
+   messages, tool results), the chat's link and the path of the full request (`E:\Learning\Sandbox\puppet\<id>.json`: system
    prompt, tool definitions, all messages).
 2. `npm run puppet -- reply <file.json | ->` answers it:
    ```json
@@ -161,6 +163,26 @@ is idle). With Puppet, an AI in a terminal plays the agent, with the real tools 
    ```
    Tool calls run for real in the sandbox Engine; their results come with the next `wait`. Prototype blocks show
    free HTML (below) or a component from `web/src/playground/registry.ts`.
+
+**Remote control.** The puppet can also create and drive chats itself (no tab needs to be open; open the printed
+link to watch). It never answers cards or presses buttons for you.
+
+- `npm run puppet -- start --teach "TMA976/Potensserier"` (also `--calibrate "<subject>/<topic>"`,
+  `--drill "<subject>/<item>[,<item>…]" [--level latt|medium|svar|tenta]`): a new chat with the same seeded start as
+  Starta / Kalibrera / Drilla in the graph (names are matched case-insensitively; an unknown one lists candidates).
+  `--agent <Role> --prompt "<text>"` starts a role with a message of yours; `--agent <Role> --push reply.json
+  [--note "<text>"]` makes a pushed reply the chat's first turn. `--model claude` uses Claude (costs usage even if you
+  never open the link); the default is puppet. It prints the chat and its link `http://127.0.0.1:5183/?chat=<id>`.
+- `npm run puppet -- push reply.json [--note "<text>"]`: the puppet starts **and** answers a turn (a grey "Puppet" /
+  "Puppet: <note>" line in the chat), e.g. to show a new prototype without a message first. The reply is the same
+  JSON as for `reply`, without `request_id`. Tool calls run for real and the following requests come to `wait`.
+  Refused while the chat is busy or uses Claude.
+- `npm run puppet -- model claude|puppet`: switch the chat's model (as the dropdown; open tabs follow).
+- `npm run puppet -- state`: the chat's role, model, arbetar / väntar / idle / inte i minnet, tabs, open cards,
+  waiting puppet requests, and the other busy chats.
+- `push`, `model` and `state` act on the last chat `start` created (`E:\Learning\Sandbox\puppet\last-chat.txt`), or
+  `--chat <id>` (an id or a pasted link). Every command prints the chat it acted on.
+- Test: `cd server && npx tsx scripts/test-sandbox-control.ts` (against `npm run dev:sandbox`).
 
 **Prototype HTML rules.** The HTML is rendered in a Shadow DOM inside the chat page (no iframe): the app's CSS and
 variables (`--text`, `--accent`, …) apply, the block's own `<style>` stays inside it, and its height follows the

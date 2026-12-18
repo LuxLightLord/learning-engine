@@ -79,6 +79,7 @@ export function registerPuppetSession(sessionId: string, info: PuppetSessionInfo
 /** The pi session was disposed: its open requests end as aborted. */
 export function unregisterPuppetSession(sessionId: string): void {
 	sessions.delete(sessionId);
+	presets.delete(sessionId);
 	for (const r of [...queue]) if (r.sessionId === sessionId) finish(r, aborted(r.view.request_id));
 }
 
@@ -158,7 +159,10 @@ const listening = () => waiters.size > 0 || Date.now() - lastWaitEnded < LISTEN_
 function request(context: TranscriptLike, sessionId: string | undefined, signal: AbortSignal | undefined): Promise<AssistantMessage> {
 	const info = sessionId ? sessions.get(sessionId) : undefined;
 	const id = randomUUID();
+	const preset = sessionId ? presets.get(sessionId) : undefined;
+	if (sessionId) presets.delete(sessionId);
 	if (signal?.aborted) return Promise.resolve(aborted(id));
+	if (preset) return Promise.resolve(replyMessage(preset, id));
 	const messages = context.messages ?? [];
 	const { system_prompt, tools } = systemState(messages);
 	const fullPath = path.join(PUPPET_DIR, `${id}.json`);
@@ -203,20 +207,27 @@ export function waitForRequest(onClose: (fn: () => void) => void): Promise<Puppe
 
 export class PuppetReplyError extends Error {}
 
-/** POST /api/puppet/reply: validate and answer a request. */
-export function reply(body: unknown): { ok: true } {
-	const b = (body ?? {}) as { request_id?: unknown; text?: unknown; tool_calls?: unknown; prototypes?: unknown };
-	const err = (msg: string): never => {
-		throw new PuppetReplyError(msg);
-	};
-	if (typeof b.request_id !== "string") err("request_id (string) is required.");
-	const r = queue.find((x) => x.view.request_id === b.request_id) ?? err(`Unknown or already answered request "${String(b.request_id)}". Run puppet wait for the current one.`);
+/** A validated puppet reply (reply's body without request_id). */
+export interface ParsedReply {
+	text: string;
+	calls: { name: string; args: Record<string, unknown> }[];
+	protos: PrototypeBlock[];
+}
+
+const replyErr = (msg: string): never => {
+	throw new PuppetReplyError(msg);
+};
+
+/** Validate a reply ({text?, tool_calls?, prototypes?}) against the session's tool names; PuppetReplyError on a bad one. */
+export function parseReply(body: unknown, tools: string[]): ParsedReply {
+	const b = (body ?? {}) as { text?: unknown; tool_calls?: unknown; prototypes?: unknown };
+	const err = replyErr;
 	if (b.text !== undefined && typeof b.text !== "string") err("text must be a string.");
 	const calls = b.tool_calls === undefined ? [] : Array.isArray(b.tool_calls) ? b.tool_calls : err("tool_calls must be a list of {name, args}.");
 	const parsedCalls = calls.map((c, i) => {
 		const call = (c ?? {}) as { name?: unknown; args?: unknown };
 		if (typeof call.name !== "string") err(`tool_calls[${i}].name (string) is required.`);
-		if (!r.view.tools.includes(call.name as string)) err(`tool_calls[${i}]: unknown tool "${String(call.name)}". This session's tools: ${r.view.tools.join(", ") || "(none)"}.`);
+		if (!tools.includes(call.name as string)) err(`tool_calls[${i}]: unknown tool "${String(call.name)}". This session's tools: ${tools.join(", ") || "(none)"}.`);
 		const args = call.args === undefined ? {} : call.args;
 		if (!args || typeof args !== "object" || Array.isArray(args)) err(`tool_calls[${i}].args must be an object.`);
 		return { name: call.name as string, args: args as Record<string, unknown> };
@@ -235,10 +246,48 @@ export function reply(body: unknown): { ok: true } {
 	});
 	const text = [typeof b.text === "string" ? b.text : "", ...parsedProtos.map((p) => `[prototyp: ${p.title}]`)].filter((t) => t.trim()).join("\n\n");
 	if (!text && parsedCalls.length === 0) err("A reply needs text, tool_calls or prototypes.");
+	return { text, calls: parsedCalls, protos: parsedProtos };
+}
 
-	const content = [...(text ? [fauxText(text)] : []), ...parsedCalls.map((c) => fauxToolCall(c.name, c.args as never))];
-	if (parsedProtos.length) prototypes.set(r.view.request_id, parsedProtos);
+/** The assistant message of a reply to request `requestId` (its prototype blocks are kept for takePrototypes). */
+function replyMessage(p: ParsedReply, requestId: string): AssistantMessage {
+	const content = [...(p.text ? [fauxText(p.text)] : []), ...p.calls.map((c) => fauxToolCall(c.name, c.args as never))];
+	if (p.protos.length) prototypes.set(requestId, p.protos);
+	return fauxAssistantMessage(content, { stopReason: p.calls.length ? "toolUse" : "stop", responseId: requestId });
+}
+
+/** POST /api/puppet/reply: validate and answer a request. */
+export function reply(body: unknown): { ok: true } {
+	const b = (body ?? {}) as { request_id?: unknown };
+	if (typeof b.request_id !== "string") replyErr("request_id (string) is required.");
+	const r =
+		queue.find((x) => x.view.request_id === b.request_id) ?? replyErr(`Unknown or already answered request "${String(b.request_id)}". Run puppet wait for the current one.`);
+	const parsed = parseReply(body, r.view.tools);
 	lastWaitEnded = Date.now();
-	finish(r, fauxAssistantMessage(content, { stopReason: parsedCalls.length ? "toolUse" : "stop", responseId: r.view.request_id }));
+	finish(r, replyMessage(parsed, r.view.request_id));
 	return { ok: true };
+}
+
+// ---------- push (Plans/sandbox-fixes-plan.md Phase 2) ----------
+
+/** A pushed reply per pi session: its next request takes it at once (never queued). */
+const presets = new Map<string, ParsedReply>();
+
+export function presetReply(sessionId: string, parsed: ParsedReply): void {
+	presets.set(sessionId, parsed);
+}
+
+/** The pushed turn ended without using its preset (e.g. Stop before the request): drop it. */
+export function clearPreset(sessionId: string): void {
+	presets.delete(sessionId);
+}
+
+/** The waiting requests of a chat (request ids, oldest first). */
+export function pendingFor(chatId: string): string[] {
+	return queue.filter((r) => r.view.chat_id === chatId).map((r) => r.view.request_id);
+}
+
+/** A `puppet wait` is listening (or was, within the grace period). */
+export function isListening(): boolean {
+	return listening();
 }

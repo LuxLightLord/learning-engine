@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { createSessionForAgent, modelForChoice } from "../agentSession.ts";
 import { config } from "../config.ts";
-import { PUPPET_PROVIDER, registerPuppetSession, takePrototypes, unregisterPuppetSession } from "../sandbox/puppet.ts";
+import { clearPreset, parseReply, presetReply, PUPPET_PROVIDER, registerPuppetSession, takePrototypes, unregisterPuppetSession } from "../sandbox/puppet.ts";
 import type {
 	ChatEvent,
 	DrillDifficulty,
@@ -59,6 +59,9 @@ export const MAX_PHOTOS = 12;
 /** Refusal texts (R16): an action failed because of the chat's state (someone else was first). */
 const REFUSED_CARD = "Kortet besvarades redan i en annan flik.";
 const REFUSED_BUSY = "Agenten svarar redan (i en annan flik).";
+/** Sandbox push refusals (Plans/sandbox-fixes-plan.md Phase 2). */
+const REFUSED_PUSH_CLAUDE = "Chatten använder Claude: kör `model puppet` först.";
+const REFUSED_PUSH_BUSY = "Chatten är upptagen (arbetar / väntar på ett kort). Använd `wait`/`reply`, eller vänta.";
 
 /** An action failed because of the chat's state: a `refused` toast to the acting viewer only, never logged (R16). */
 export class Refused extends Error {}
@@ -307,6 +310,10 @@ export class ChatRuntime {
 	disposed = false;
 	/** Set while the runtime is being reopened from disk (registry.join); joiners wait for it. */
 	creating: Promise<void> | undefined;
+	/** Sandbox remote control: commands using the runtime without a tab (registry.ensure/release); it stays in memory meanwhile. */
+	holds = 0;
+	/** A turn's session.prompt was called but pi's run isn't active yet (its preflight): counts as busy. */
+	private starting = 0;
 	private session: AgentSession | undefined;
 	private unsubscribe: (() => void) | undefined;
 	private agentName: string | undefined;
@@ -370,6 +377,16 @@ export class ChatRuntime {
 		return this.chatAgent;
 	}
 
+	/** The open session's role (a switch changes it; agent is the start role). */
+	get role(): string | undefined {
+		return this.agentName;
+	}
+
+	/** The open cards (live or restored): id + kind. */
+	openCards(): { id: string; kind: CardKind }[] {
+		return [...this.pending.entries()].map(([id, p]) => ({ id, kind: p.kind }));
+	}
+
 	/** waiting: an open card (live or restored); working: busy without an open card; undefined: idle. */
 	status(): "working" | "waiting" | undefined {
 		if (this.pending.size > 0) return "waiting";
@@ -384,7 +401,7 @@ export class ChatRuntime {
 
 	/** A turn is running: a pi run, open restored cards or their continuation, or the guard's reminder. */
 	isBusy(): boolean {
-		return !!this.session?.isStreaming || this.restoring || this.continuing || this.guarding;
+		return !!this.session?.isStreaming || this.starting > 0 || this.restoring || this.continuing || this.guarding;
 	}
 
 	/** The card is open (live or restored) with this kind. */
@@ -664,6 +681,7 @@ export class ChatRuntime {
 	private ensureChat(title: string): void {
 		if (this.chatId || !this.agentName || this.disposed) return;
 		const meta = chats.createChat(this.agentName, title);
+		if (config.sandbox) chats.setModel(meta.id, this.modelChoice);
 		this.chatId = meta.id;
 		this.chatTitle = meta.title;
 		this.chatAgent = meta.agent;
@@ -796,6 +814,7 @@ export class ChatRuntime {
 		await session.setModel(model);
 		if (choice === "claude") session.setThinkingLevel(this.def.thinking);
 		this.modelChoice = choice;
+		if (this.chatId) chats.setModel(this.chatId, choice);
 		this.send({ type: "model_set", model: `${session.model?.provider}/${session.model?.id}`, thinking: session.thinkingLevel });
 	}
 
@@ -901,11 +920,12 @@ export class ChatRuntime {
 	}
 
 	/** A user message. A failure after it was logged ends the turn for everyone (error + done). */
-	async prompt(actor: ChatViewer, text: string, images: ImageAttachment[], files: string[], displayFiles: string[]): Promise<void> {
+	async prompt(actor: ChatViewer | undefined, text: string, images: ImageAttachment[], files: string[], displayFiles: string[]): Promise<void> {
 		if (!this.session) throw new Error("No active chat. Start one first.");
 		if (this.isBusy()) throw new Refused(REFUSED_BUSY);
 		this.ensureChat(text || displayFiles[0] || "(bild)");
-		revokePhoneTokens(actor, (t) => t.kind === "composer");
+		// No actor: the sandbox remote control (no tab, no phone tokens).
+		if (actor) revokePhoneTokens(actor, (t) => t.kind === "composer");
 		this.log({ kind: "user", text, images, files: displayFiles }, actor);
 		if (files.length) text = `${text}\n\nBifogade filer: ${files.join(", ")}`.trim();
 		try {
@@ -1048,6 +1068,27 @@ export class ChatRuntime {
 		this.runDetached(prompt, photos);
 	}
 
+	/**
+	 * Sandbox remote control (`puppet push`): the puppet starts and answers a turn itself. The reply is validated against the
+	 * session's tools and kept as the session's preset (its next model request takes it at once); the grey line "Puppet" /
+	 * "Puppet: <note>" is the auto_prompt, the model gets the hidden prompt "[puppet push] <note>". Resolves once the turn
+	 * has started. Refused: the chat uses Claude, or is busy. PuppetReplyError: a bad reply.
+	 */
+	async push(reply: unknown, note?: string): Promise<void> {
+		const session = this.session;
+		if (!session || this.disposed) throw new Error("No active chat. Start one first.");
+		if (this.modelChoice !== "puppet") throw new Refused(REFUSED_PUSH_CLAUDE);
+		if (this.isBusy() || this.pending.size > 0) throw new Refused(REFUSED_PUSH_BUSY);
+		const parsed = parseReply(reply, session.getActiveToolNames());
+		const n = note?.trim() || undefined;
+		presetReply(session.sessionId, parsed);
+		this.ensureChat(n ?? `${this.agentName} · puppet`);
+		this.send({ type: "auto_prompt", text: n ? `Puppet: ${n}` : "Puppet" });
+		this.runDetached(n ? `[puppet push] ${n}` : "[puppet push]", []);
+		// The preset belongs to this turn only (e.g. Stop before its request).
+		void this.waitSettled().then(() => clearPreset(session.sessionId));
+	}
+
 	/** A turn that isn't awaited (card answers must keep flowing while it runs); a failure ends it for everyone. */
 	private runDetached(text: string, images: ImageAttachment[]): void {
 		void this.run(text, images).catch((err) => {
@@ -1062,9 +1103,26 @@ export class ChatRuntime {
 		if (!session) throw new Error("No active chat. Start one first.");
 		this.userStop = false;
 		this.resetTurn();
-		await session.prompt(text, {
-			images: images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType })),
-			expandPromptTemplates: false,
+		// Busy from here: pi's run becomes active only after its async preflight (the R4 check must not remove a tab-less runtime meanwhile).
+		this.starting++;
+		let done = false;
+		let off: (() => void) | undefined;
+		const started = () => {
+			if (done) return;
+			done = true;
+			off?.();
+			this.starting--;
+		};
+		off = session.subscribe(() => {
+			if (session.isStreaming) started();
 		});
+		try {
+			await session.prompt(text, {
+				images: images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType })),
+				expandPromptTemplates: false,
+			});
+		} finally {
+			started();
+		}
 	}
 }
