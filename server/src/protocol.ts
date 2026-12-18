@@ -473,6 +473,18 @@ export type ChatEvent =
 	/** text null = Hoppa över. */
 	| { kind: "follow_up_answer"; id: string; text: string | null };
 
+/**
+ * A saved chat that is busy (Plans/chat-runtime-plan.md): working = the agent is busy without an open card;
+ * waiting = an open card waits for you (also a chat with saved cards on disk after a restart). Idle chats are not listed.
+ */
+export interface ChatStatus {
+	id: string;
+	title: string;
+	/** Role at chat start (as in ChatSummary). */
+	agent: string;
+	state: "working" | "waiting";
+}
+
 /** GET /api/chats entry. */
 export interface ChatSummary {
 	id: string;
@@ -509,6 +521,8 @@ export type ServerMessage =
 	| { type: "chat_event"; event: ChatEvent }
 	/** This tab's action was refused because of the chat's state (another tab was first); a warning toast, never logged. */
 	| { type: "refused"; text: string }
+	/** The busy saved chats (on connect and on change): the header counter and the Chattar markers. */
+	| { type: "chats_status"; chats: ChatStatus[] }
 	| { type: "text_delta"; delta: string }
 	| { type: "thinking_delta"; delta: string }
 	| { type: "tool_start"; id: string; name: string; args: unknown }

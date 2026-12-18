@@ -39,6 +39,11 @@ export function chatDeleted(id: string): void {
 	registry.chatDeleted(id);
 }
 
+/** Stop from Chattar (POST /api/chats/:id/stop); false = unknown chat. */
+export function stopChat(id: string): Promise<boolean> {
+	return registry.stop(id);
+}
+
 /** Requests that belong to the tab, not the chat: their errors go to this tab only. */
 const VIEWER_LEVEL: ReadonlySet<ClientMessage["type"]> = new Set<ClientMessage["type"]>([
 	"preview_request",
@@ -67,8 +72,10 @@ class Viewer implements ChatViewer {
 			report: () => undefined,
 		});
 		void jobRunner.state().then((s) => this.send({ type: "jobs", ...s })).catch(() => undefined);
+		registry.addViewer(this);
 		ws.on("message", (raw) => void this.onMessage(raw.toString()));
 		ws.on("close", () => {
+			registry.removeViewer(this);
 			offSync();
 			offJobs();
 			offGraph();

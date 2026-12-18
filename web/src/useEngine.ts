@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
 	ChatEvent,
+	ChatStatus,
 	ClientMessage,
 	DrillDifficulty,
 	ExerciseAnswer,
@@ -442,6 +443,8 @@ export function useEngine(page: Page = "main") {
 	/** Bumped on graph_changed: the course graph refetches. */
 	const [graphVersion, setGraphVersion] = useState(0);
 	const [pause, setPause] = useState<PauseInfo | undefined>();
+	/** The busy saved chats (header counter, Chattar markers). */
+	const [chatsStatus, setChatsStatus] = useState<ChatStatus[]>([]);
 	const [now, setNow] = useState(() => Date.now());
 	const wsRef = useRef<WebSocket | undefined>(undefined);
 	const wantedAgent = useRef(initialAgent(page));
@@ -508,6 +511,9 @@ export function useEngine(page: Page = "main") {
 					break;
 				case "refused":
 					addToast(msg.text, "warning");
+					break;
+				case "chats_status":
+					setChatsStatus(msg.chats);
 					break;
 				case "chat_saved":
 					rememberChat(msg.chat_id);
@@ -862,6 +868,7 @@ export function useEngine(page: Page = "main") {
 	return {
 		items,
 		chatId,
+		chatsStatus,
 		running,
 		connected,
 		starting,

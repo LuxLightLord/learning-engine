@@ -43,6 +43,11 @@ function writeMeta(meta: ChatMeta): void {
 	writeFileSync(metaPath(meta.id), JSON.stringify(meta, null, "\t"));
 }
 
+/** The chat's meta (title, start role, sessions), or undefined if unknown. */
+export function getMeta(id: string): ChatMeta | undefined {
+	return readMeta(id);
+}
+
 export function makeTitle(text: string): string {
 	const t = text.replace(/\s+/g, " ").trim();
 	return t.length > TITLE_MAX ? `${t.slice(0, TITLE_MAX - 1)}…` : t;

@@ -38,6 +38,7 @@ import { jobRunner } from "../jobs/runner.ts";
 import { downscaleForModel, revokePhoneTokens, revokePhoneTokensWhere } from "../phone.ts";
 import { examLabel, finishFreeRuns, getExam, getGradingRun, getMockRun, mockProblems, mockTimer, updateGradingRun } from "../grading/store.ts";
 import { cardLabel, getCard } from "../memorize/store.ts";
+import { ToolError } from "../tools/util.ts";
 
 /** Role that receives final import reports in its open chats. */
 const REPORT_AGENT = "Extractor";
@@ -73,6 +74,8 @@ export interface RuntimeHooks {
 	saved(rt: ChatRuntime): void;
 	/** A turn ended (its done was sent): the R4 check. */
 	settled(rt: ChatRuntime): void;
+	/** Something that may change the chat's status happened (chats_status is debounced). */
+	changed(): void;
 }
 
 export const validDifficulty = (d: unknown): d is DrillDifficulty => typeof d === "string" && (DRILL_DIFFICULTIES as string[]).includes(d);
@@ -280,16 +283,20 @@ function notAnsweredText(restore: CardRestore, reason: string): string {
 	return writtenNotAnswered(reason);
 }
 
-/** A saved card can still be finished: its run is still active (tenta check: not finished). */
-async function cardStillValid(c: cards.SavedCard): Promise<boolean> {
+/**
+ * A saved card can still be finished: its run is still active (tenta check: not finished). gone: it definitely can't
+ * (no run id, or the DB says the run is finished / unknown: a ToolError); unknown: the check failed (e.g. Supabase
+ * unreachable), so the card is kept.
+ */
+async function cardValidity(c: cards.SavedCard): Promise<"valid" | "gone" | "unknown"> {
+	const runId = (c.state as { run_id?: unknown } | null)?.run_id;
+	if (typeof runId !== "string") return "gone";
 	try {
-		const runId = (c.state as { run_id?: unknown } | null)?.run_id;
-		if (typeof runId !== "string") return false;
-		if (c.tool === "ask_written") return (await getGradingRun(runId)).status !== "finished";
+		if (c.tool === "ask_written") return (await getGradingRun(runId)).status !== "finished" ? "valid" : "gone";
 		await getAnyActiveRun(runId);
-		return true;
-	} catch {
-		return false;
+		return "valid";
+	} catch (err) {
+		return err instanceof ToolError ? "gone" : "unknown";
 	}
 }
 
@@ -310,6 +317,8 @@ export class ChatRuntime {
 	/** Saved chat (undefined until the first prompt: a private chat of one tab, R8). */
 	private chatId: string | undefined;
 	private chatTitle = "";
+	/** The saved chat's start role (as in Chattar). */
+	private chatAgent = "";
 	/** Open cards (MCQ / exercise / tenta card) waiting for an answer, by card id. */
 	private readonly pending = new Map<string, PendingCard>();
 	/** Free grading runs opened in this chat (closed when the runtime is removed or deleted). */
@@ -355,6 +364,17 @@ export class ChatRuntime {
 
 	get title(): string {
 		return this.chatTitle;
+	}
+
+	get agent(): string {
+		return this.chatAgent;
+	}
+
+	/** waiting: an open card (live or restored); working: busy without an open card; undefined: idle. */
+	status(): "working" | "waiting" | undefined {
+		if (this.pending.size > 0) return "waiting";
+		if (this.isBusy()) return "working";
+		return undefined;
 	}
 
 	/** Sandbox: the chat's model choice. */
@@ -407,6 +427,7 @@ export class ChatRuntime {
 			});
 			this.saveCard(kind, id, restore);
 			if (msg) this.send(msg);
+			else this.hooks.changed();
 		});
 	}
 
@@ -427,6 +448,7 @@ export class ChatRuntime {
 		if (!p || p.kind !== kind) throw new Refused(REFUSED_CARD);
 		this.pending.delete(id);
 		if (this.chatId) cards.deleteCard(this.chatId, id);
+		this.hooks.changed();
 		if (p.restored) void this.finishRestored(id, p.restored, value);
 		else p.resolve(value);
 	}
@@ -618,6 +640,7 @@ export class ChatRuntime {
 			chats.appendEvent(this.chatId, { kind: "server", msg });
 		}
 		for (const v of this.viewers) v.send(msg);
+		this.hooks.changed();
 		if (msg.type === "done") {
 			const waiters = this.settledWaiters;
 			this.settledWaiters = [];
@@ -634,6 +657,7 @@ export class ChatRuntime {
 		if (this.chatId) chats.appendEvent(this.chatId, ev);
 		const msg: ServerMessage = { type: "chat_event", event: ev };
 		for (const v of this.viewers) if (ev.kind !== "user" || v !== actor) v.send(msg);
+		this.hooks.changed();
 	}
 
 	/** Create the saved chat (first prompt / auto_prompt) and tell the client its id. */
@@ -642,6 +666,7 @@ export class ChatRuntime {
 		const meta = chats.createChat(this.agentName, title);
 		this.chatId = meta.id;
 		this.chatTitle = meta.title;
+		this.chatAgent = meta.agent;
 		const file = this.session?.sessionManager.getSessionFile();
 		if (file) chats.addSession(meta.id, file);
 		this.hooks.saved(this);
@@ -660,6 +685,7 @@ export class ChatRuntime {
 		const waiters = this.settledWaiters;
 		this.settledWaiters = [];
 		for (const w of waiters) w();
+		this.hooks.changed();
 	}
 
 	private closeFreeRuns(): void {
@@ -777,20 +803,25 @@ export class ChatRuntime {
 	 * Reopen a saved chat from disk (registry.join): its latest pi session (model context), then `started` + the
 	 * transcript replay for the first viewer, and the restored cards (card-restore).
 	 */
-	async resumeFrom(chat: { meta: chats.ChatMeta; events: ChatEvent[] }, def: AgentDefinition, viewer: ChatViewer): Promise<void> {
+	async resumeFrom(chat: { meta: chats.ChatMeta; events: ChatEvent[] }, def: AgentDefinition, viewer: ChatViewer | undefined): Promise<void> {
 		this.chatId = chat.meta.id;
 		this.chatTitle = chat.meta.title;
+		this.chatAgent = chat.meta.agent;
 		const session = await this.openSession(def, chat.meta.sessions.at(-1));
 		if (!session) return;
 		const file = session.sessionManager.getSessionFile();
 		if (file) chats.addSession(chat.meta.id, file);
 		const toViewer = (msg: ServerMessage) => {
-			if (this.viewers.has(viewer)) viewer.send(msg);
+			if (viewer && this.viewers.has(viewer)) viewer.send(msg);
 		};
 		toViewer(this.startedMsg(def, session, { resumed: true }));
-		const restored = await this.restorableCards(session, chat.meta.id);
+		const check = await this.restorableCards(session, chat.meta.id);
 		if (this.session !== session || this.disposed) return; // replaced while checking
+		// Saved cards that definitely can't be restored any more are deleted (R11: they'd count as "väntar").
+		if (check.cleanup) cards.deleteCardsFile(chat.meta.id);
+		const restored = check.cards;
 		if (!restored) {
+			this.hooks.changed();
 			toViewer({ type: "history", events: chat.events, interrupted: isInterrupted(chat.events) });
 			return;
 		}
@@ -799,6 +830,7 @@ export class ChatRuntime {
 		this.restoredCalls = restored.map((c) => ({ id: c.id, name: c.tool, restore: { tool: c.tool, state: c.state, askedAt: new Date(c.asked_at) } }));
 		for (const c of this.restoredCalls) this.pending.set(c.id, { kind: restored.find((x) => x.id === c.id)!.kind, restored: c.restore });
 		this.restoring = true;
+		this.hooks.changed();
 	}
 
 	/**
@@ -832,25 +864,32 @@ export class ChatRuntime {
 
 	/**
 	 * The saved cards that reopen the last turn (§C3), in tool-call order: the session ends with an assistant tool-use
-	 * message whose every call is a card saved for this session file and still valid. Otherwise undefined (today's behaviour).
+	 * message whose every call is a card saved for this session file and still valid. Otherwise no cards (today's
+	 * behaviour); cleanup: the chat's saved cards definitely can't be restored (no open tool call, another session
+	 * file, another tool, or a finished run), so they are deleted. A failed check (e.g. Supabase unreachable) keeps them.
 	 */
-	private async restorableCards(session: AgentSession, chatId: string): Promise<cards.SavedCard[] | undefined> {
+	private async restorableCards(session: AgentSession, chatId: string): Promise<{ cards?: cards.SavedCard[]; cleanup: boolean }> {
+		const gone = { cleanup: cards.listCards(chatId).length > 0 };
 		try {
 			const last = session.messages.at(-1);
-			if (!last || last.role !== "assistant" || last.stopReason !== "toolUse") return undefined;
+			if (!last || last.role !== "assistant" || last.stopReason !== "toolUse") return gone;
 			const calls = last.content.filter((c) => c.type === "toolCall");
-			if (calls.length === 0) return undefined;
+			if (calls.length === 0) return gone;
 			const file = session.sessionManager.getSessionFile();
 			const out: cards.SavedCard[] = [];
 			for (const call of calls) {
 				const c = cards.getCard(chatId, call.id);
-				if (!c || !file || c.session_file !== file || c.tool !== call.name) return undefined;
+				if (!c || !file || c.session_file !== file || c.tool !== call.name) return gone;
 				out.push(c);
 			}
-			for (const c of out) if (!(await cardStillValid(c))) return undefined;
-			return out;
+			for (const c of out) {
+				const v = await cardValidity(c);
+				if (v === "gone") return gone;
+				if (v === "unknown") return { cleanup: false };
+			}
+			return { cards: out, cleanup: false };
 		} catch {
-			return undefined;
+			return { cleanup: false };
 		}
 	}
 

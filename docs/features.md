@@ -265,7 +265,14 @@ Chats are saved locally and survive a restart (design: `Plans/chat-persistence.m
 - **Interrupted turns:** if the Engine (or the page) stopped mid-turn without such a card, open cards show
   as aborted and a notice says the last turn was interrupted. Nothing is sent until you write.
 - **Chattar** (header): saved chats, newest first, filter by agent, search in titles, click to reopen.
-  🗑 deletes a chat **permanently** (transcript + its pi session files).
+  🗑 deletes a chat **permanently** (transcript + its pi session files). A busy chat is marked **arbetar**
+  (the agent is writing / running a tool / waiting on the puppet) or **väntar på dig** (an open card), and has
+  a **Stop** button (confirm "Stoppa '<titel>'? Öppna kort avbryts."): the same as Stop in the chat, its open
+  cards show as Avbruten when you open it (`POST /api/chats/:id/stop`).
+- **Background counter** (header, next to Chattar): "1 arbetar · 2 väntar" for busy chats other than the one
+  this tab shows (each part only when non-zero; hidden at zero). Click it to open Chattar. "Väntar" also counts
+  chats with saved open cards after an Engine restart; when such a chat is reopened and its cards can't be
+  restored any more (the turn moved on, or the card's run is finished), the saved cards are removed.
 - **The same chat in several tabs**, live: messages, card answers and the agent's output show up in every tab
   that has the chat open, and Stop / the model choice act on the chat for all of them. **Everyone may act; the
   first action counts.** A tab that comes second (e.g. answers a card that was already answered) gets a warning

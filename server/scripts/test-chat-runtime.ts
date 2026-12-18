@@ -1,6 +1,7 @@
 /**
- * Check of the chat runtime (Plans/chat-runtime-plan.md, phase 1) against the running sandbox Engine: two (or more)
+ * Check of the chat runtime (Plans/chat-runtime-plan.md, phases 1–2) against the running sandbox Engine: two (or more)
  * WebSocket clients act like tabs, and this script answers the puppet itself through the puppet HTTP endpoints.
+ * Checks 8–9 restart the sandbox Engine (they touch a src file; dev.mjs restarts the server, like any code edit).
  *
  *   npm run dev:sandbox                                   (in Engine/, first)
  *   cd server && npx tsx scripts/test-chat-runtime.ts     (KEEP=1 keeps the test chat in Chattar)
@@ -8,6 +9,9 @@
  * Don't run `npm run puppet -- wait` at the same time: it would take the requests. It writes to the sandbox DB (a drill
  * run with two MCQ attempts); `npm run sandbox:reset` clears that. The test chat is deleted at the end.
  */
+import { existsSync, utimesSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import type { ClientMessage, ServerMessage } from "../src/protocol.ts";
 import { sandboxEnv } from "../src/sandbox/env.ts";
@@ -15,6 +19,29 @@ import { sandboxEnv } from "../src/sandbox/env.ts";
 const PORT = sandboxEnv().PORT?.trim() || "5184";
 const BASE = `http://127.0.0.1:${PORT}`;
 const TIMEOUT_MS = 20_000;
+const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const CHATS_DIR = path.join(SERVER_DIR, "..", ".sessions-sandbox", "chats");
+
+/** Restart the sandbox Engine (dev.mjs restarts on a src change) and wait until it is ready again. */
+async function restartEngine(): Promise<void> {
+	const before = ((await fetch(`${BASE}/api/health`).then((r) => r.json())) as { pid: number }).pid;
+	const f = path.join(SERVER_DIR, "src", "chats", "registry.ts");
+	const now = new Date();
+	utimesSync(f, now, now);
+	const end = Date.now() + 60_000;
+	while (Date.now() < end) {
+		await sleep(500);
+		const h = (await fetch(`${BASE}/api/health`).then((r) => r.json()).catch(() => undefined)) as { pid?: number; ready?: boolean } | undefined;
+		if (h?.ready && h.pid !== before) return;
+	}
+	throw new Error("The sandbox Engine did not come back after the restart.");
+}
+
+/** The chat's state in the latest chats_status from index `from` (undefined: not listed or no status yet). */
+const statusOf = (msgs: ServerMessage[], from: number, id: string) => {
+	const last = msgs.slice(from).filter((m): m is Extract<ServerMessage, { type: "chats_status" }> => m.type === "chats_status").at(-1);
+	return last?.chats.find((c) => c.id === id)?.state;
+};
 
 let failed = 0;
 function check(ok: boolean, what: string, detail = ""): void {
@@ -286,6 +313,110 @@ async function main(): Promise<void> {
 		E.send({ type: "abort" });
 		const [dDone, eDone] = await Promise.all([D.maybe("done", () => true, d6, 5000), E.maybe("done", () => true, e6, 5000)]);
 		check(dDone?.aborted === true && eDone?.aborted === true, "6b. E presses Stop → the turn ends (aborted) in D and E", `D=${JSON.stringify(dDone)} E=${JSON.stringify(eDone)}`);
+
+		// ======== Phase 2: status, Stop from Chattar, saved cards after a restart ========
+		// ---- 7. chats_status: working → waiting → Stop (REST) → gone. C watches from another chat.
+		const c7 = C.mark();
+		D.send({ type: "drill_next", difficulty: "easy" });
+		const req7 = await puppetWait();
+		if (!req7) throw new Error("No puppet request for check 7.");
+		await C.maybe("chats_status", (m) => m.chats.some((c) => c.id === chatId && c.state === "working"), c7, 3000);
+		check(statusOf(C.msgs, c7, chatId) === "working", "7a. another tab's chats_status: the chat is 'working' while the puppet thinks", String(statusOf(C.msgs, c7, chatId)));
+		const c7b = C.mark();
+		const d7 = D.mark();
+		await puppetReply({ request_id: req7.request_id, tool_calls: [{ name: "ask_mcq", args: mcqArgs(runId, item.id, "Testkort 3?") }] });
+		const card3 = await D.waitFor("mcq", () => true, d7);
+		await C.maybe("chats_status", (m) => m.chats.some((c) => c.id === chatId && c.state === "waiting"), c7b, 3000);
+		check(statusOf(C.msgs, c7b, chatId) === "waiting", "7b. … 'waiting' while the card is open", String(statusOf(C.msgs, c7b, chatId)));
+		const c7c = C.mark();
+		const stopRes = await fetch(`${BASE}/api/chats/${chatId}/stop`, { method: "POST" });
+		const d7Done = await D.maybe("done", () => true, d7, 5000);
+		const d7End = D.msgs.slice(d7).find((m) => m.type === "tool_end" && m.id === card3.id);
+		check(stopRes.status === 204 && d7Done?.aborted === true && !!d7End, "7c. POST /api/chats/:id/stop ends the turn (done aborted, the card's tool_end)", `HTTP ${stopRes.status}`);
+		await C.maybe("chats_status", (m) => !m.chats.some((c) => c.id === chatId), c7c, 3000);
+		check(statusOf(C.msgs, c7c, chatId) === undefined && C.msgs.slice(c7c).some((m) => m.type === "chats_status"), "7d. … and the chat leaves chats_status");
+		const s404 = await fetch(`${BASE}/api/chats/00000000-0000-4000-8000-000000000000/stop`, { method: "POST" });
+		const sIdle = await fetch(`${BASE}/api/chats/${chatId}/stop`, { method: "POST" });
+		check(s404.status === 404 && sIdle.status === 204, "7e. Stop: 404 for an unknown chat, a no-op (204) when idle", `${s404.status} / ${sIdle.status}`);
+
+		// ---- 8. A card open at an Engine restart: 'waiting' from disk, restored when opened, Stop from Chattar.
+		const d8 = D.mark();
+		D.send({ type: "drill_next", difficulty: "easy" });
+		const req8 = await puppetWait();
+		if (!req8) throw new Error("No puppet request for check 8.");
+		await puppetReply({ request_id: req8.request_id, tool_calls: [{ name: "ask_mcq", args: mcqArgs(runId, item.id, "Testkort 4?") }] });
+		const card4 = await D.waitFor("mcq", () => true, d8);
+		for (const t of tabs) t.close();
+		tabs.length = 0;
+		await restartEngine();
+		const G = await connect("G");
+		tabs.push(G);
+		await G.waitFor("chats_status");
+		check(statusOf(G.msgs, 0, chatId) === "waiting", "8a. after a restart, a chat with a saved card counts as 'waiting' (from disk)", String(statusOf(G.msgs, 0, chatId)));
+		const g8 = G.mark();
+		G.send({ type: "resume", chat: chatId, agent: "Driller", model: "puppet" });
+		const gHist = await G.waitFor("history", () => true, g8);
+		check(!!gHist.restored?.includes(card4.id), "8b. opening it restores the card (card-restore as before)", JSON.stringify(gHist.restored));
+		const g8b = G.mark();
+		G.send({ type: "start", agent: "Extractor", model: "puppet" });
+		await G.waitFor("started", () => true, g8b);
+		const stop8 = await fetch(`${BASE}/api/chats/${chatId}/stop`, { method: "POST" });
+		await G.maybe("chats_status", (m) => !m.chats.some((c) => c.id === chatId), g8b, 3000);
+		check(stop8.status === 204 && statusOf(G.msgs, g8b, chatId) === undefined, "8c. Stop from Chattar on the restored card in the background → no longer counted");
+		const g8c = G.mark();
+		G.send({ type: "resume", chat: chatId, agent: "Driller", model: "puppet" });
+		const gHist2 = await G.waitFor("history", () => true, g8c);
+		const end4 = gHist2.events.some((e) => e.kind === "server" && e.msg.type === "tool_end" && e.msg.id === card4.id && e.msg.isError);
+		const lastEv = gHist2.events.at(-1);
+		check(end4 && lastEv?.kind === "server" && lastEv.msg.type === "done" && lastEv.msg.aborted, "8d. … and the card shows as Avbruten (error tool_end + done aborted in the transcript)");
+
+		// Stop from Chattar on a chat that only has a saved card on disk (no runtime).
+		const g8d = G.mark();
+		G.send({ type: "drill_next", difficulty: "easy" });
+		const req8b = await puppetWait();
+		if (!req8b) throw new Error("No puppet request for check 8e.");
+		await puppetReply({ request_id: req8b.request_id, tool_calls: [{ name: "ask_mcq", args: mcqArgs(runId, item.id, "Testkort 5?") }] });
+		const card5 = await G.waitFor("mcq", () => true, g8d);
+		for (const t of tabs) t.close();
+		tabs.length = 0;
+		await restartEngine();
+		const stop8e = await fetch(`${BASE}/api/chats/${chatId}/stop`, { method: "POST" });
+		const H = await connect("H");
+		tabs.push(H);
+		await H.waitFor("chats_status");
+		const h8 = H.mark();
+		H.send({ type: "resume", chat: chatId, agent: "Driller", model: "puppet" });
+		const hHist = await H.waitFor("history", () => true, h8);
+		const end5 = hHist.events.some((e) => e.kind === "server" && e.msg.type === "tool_end" && e.msg.id === card5.id && e.msg.isError);
+		check(
+			stop8e.status === 204 && statusOf(H.msgs, 0, chatId) === undefined && end5 && !hHist.restored?.length,
+			"8e. Stop from Chattar on a chat with only a saved card (after a restart): not counted, the card is Avbruten",
+			`HTTP ${stop8e.status} counted=${String(statusOf(H.msgs, 0, chatId))} aborted=${end5}`,
+		);
+
+		// ---- 9. Saved cards that can't be restored (the session has no open call) are removed when the chat is opened.
+		const h9 = H.mark();
+		H.send({ type: "start", agent: "Extractor", model: "puppet" });
+		await H.waitFor("started", () => true, h9);
+		await sleep(300);
+		const cardsFile = path.join(CHATS_DIR, `${chatId}.cards.json`);
+		writeFileSync(
+			cardsFile,
+			JSON.stringify({ "tool:stale": { id: "tool:stale", tool: "ask_mcq", kind: "mcq", session_file: "x", state: { run_id: runId }, asked_at: new Date().toISOString() } }),
+		);
+		const I = await connect("I");
+		tabs.push(I);
+		await I.waitFor("chats_status");
+		const staleCounted = statusOf(I.msgs, 0, chatId) === "waiting";
+		const i9 = I.mark();
+		I.send({ type: "resume", chat: chatId, agent: "Driller", model: "puppet" });
+		await I.waitFor("history", () => true, i9);
+		await I.maybe("chats_status", (m) => !m.chats.some((c) => c.id === chatId), i9, 3000);
+		check(
+			staleCounted && !existsSync(cardsFile) && I.msgs.slice(i9).some((m) => m.type === "chats_status") && statusOf(I.msgs, i9, chatId) === undefined,
+			"9. a stale saved card counts as 'waiting' until the chat is opened; then it is removed",
+			`counted=${staleCounted} file=${existsSync(cardsFile)}`,
+		);
 	} finally {
 		for (const t of tabs) t.close();
 		await sleep(300);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ChatSummary } from "../../server/src/protocol.ts";
+import type { ChatStatus, ChatSummary } from "../../server/src/protocol.ts";
 
 const SEARCH_DEBOUNCE_MS = 200;
 
@@ -7,6 +7,8 @@ interface Props {
 	agents: string[];
 	/** The open saved chat (highlighted). */
 	currentId: string | null;
+	/** The busy chats (chats_status): a marker and Stop per row. */
+	status: ChatStatus[];
 	onOpen: (id: string) => void;
 	onClose: () => void;
 }
@@ -16,8 +18,10 @@ function when(iso: string): string {
 	return new Date(iso).toLocaleString("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
-/** Saved chats: filter by agent, search titles, reopen, delete. */
-export function ChatsPanel({ agents, currentId, onOpen, onClose }: Props) {
+const STATE_SV: Record<ChatStatus["state"], string> = { working: "arbetar", waiting: "väntar på dig" };
+
+/** Saved chats: filter by agent, search titles, reopen, stop a busy one, delete. */
+export function ChatsPanel({ agents, currentId, status, onOpen, onClose }: Props) {
 	const [agent, setAgent] = useState("");
 	const [query, setQuery] = useState("");
 	const [q, setQ] = useState("");
@@ -59,6 +63,18 @@ export function ChatsPanel({ agents, currentId, onOpen, onClose }: Props) {
 		setVersion((v) => v + 1);
 	};
 
+	/** Stop a working / waiting chat (R13); its open cards end as Avbruten. */
+	const stop = async (c: ChatSummary) => {
+		if (!window.confirm(`Stoppa '${c.title}'? Öppna kort avbryts.`)) return;
+		try {
+			const r = await fetch(`/api/chats/${encodeURIComponent(c.id)}/stop`, { method: "POST" });
+			if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`);
+		} catch (e) {
+			setError((e as Error).message);
+		}
+	};
+	const stateOf = new Map(status.map((s) => [s.id, s.state]));
+
 	return (
 		<div className="jobs-overlay" onClick={onClose}>
 			<aside className="jobs-panel" onClick={(e) => e.stopPropagation()}>
@@ -83,25 +99,34 @@ export function ChatsPanel({ agents, currentId, onOpen, onClose }: Props) {
 				{error && <div className="msg error">{error}</div>}
 				{chats && chats.length === 0 && !error && <div className="muted">Inga sparade chattar.</div>}
 				<ul className="jobs-list">
-					{chats?.map((c) => (
-						<li key={c.id} className={`job chat-row ${c.id === currentId ? "current" : ""}`}>
-							<button
-								className="chat-open"
-								onClick={() => {
-									onOpen(c.id);
-									onClose();
-								}}
-							>
-								<span className="muted">
-									{when(c.updated_at)} · {c.agent} ·{" "}
-								</span>
-								<span className="chat-title">{c.title}</span>
-							</button>
-							<button className="chat-delete" onClick={() => void remove(c)} title="Radera">
-								🗑
-							</button>
-						</li>
-					))}
+					{chats?.map((c) => {
+						const state = stateOf.get(c.id);
+						return (
+							<li key={c.id} className={`job chat-row ${c.id === currentId ? "current" : ""}`}>
+								<button
+									className="chat-open"
+									onClick={() => {
+										onOpen(c.id);
+										onClose();
+									}}
+								>
+									<span className="muted">
+										{when(c.updated_at)} · {c.agent} ·{" "}
+									</span>
+									<span className="chat-title">{c.title}</span>
+									{state && <span className={`chat-state chat-state-${state}`}>{STATE_SV[state]}</span>}
+								</button>
+								{state && (
+									<button className="chat-stop" onClick={() => void stop(c)} title="Stoppa turen">
+										Stop
+									</button>
+								)}
+								<button className="chat-delete" onClick={() => void remove(c)} title="Radera">
+									🗑
+								</button>
+							</li>
+						);
+					})}
 				</ul>
 			</aside>
 		</div>

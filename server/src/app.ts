@@ -7,7 +7,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import express from "express";
 import { config } from "./config.ts";
-import { chatDeleted, createUpgradeHandler } from "./ws.ts";
+import { chatDeleted, createUpgradeHandler, stopChat } from "./ws.ts";
 import * as chats from "./chats/store.ts";
 import { listChatAgents } from "./vault/agents.ts";
 import { buildNoteIndex } from "./vault/knowledge.ts";
@@ -58,6 +58,15 @@ export function createApp(): EngineApp {
 			const agent = typeof req.query.agent === "string" && req.query.agent ? req.query.agent : undefined;
 			const q = typeof req.query.q === "string" ? req.query.q : undefined;
 			res.json({ chats: chats.listChats({ agent, q }) });
+		} catch (err) {
+			res.status(500).json({ error: (err as Error).message });
+		}
+	});
+	// Stop from Chattar (R13): the same as Stop in the chat; a no-op when the chat is idle.
+	api.post("/api/chats/:id/stop", async (req, res) => {
+		try {
+			if (!(await stopChat(req.params.id))) return void res.status(404).json({ error: "Unknown chat" });
+			res.status(204).end();
 		} catch (err) {
 			res.status(500).json({ error: (err as Error).message });
 		}

@@ -644,6 +644,14 @@ export function App({ page = "main" }: { page?: Page }) {
 
 	const pickerOptions = agent && !agents.includes(agent.agent) ? [agent.agent, ...agents] : agents;
 
+	/** Header counter (R11): background chats working / waiting, without this tab's own chat. */
+	const background = useMemo(() => {
+		const others = e.chatsStatus.filter((c) => c.id !== e.chatId);
+		const working = others.filter((c) => c.state === "working").length;
+		const waiting = others.filter((c) => c.state === "waiting").length;
+		return [working ? `${working} arbetar` : "", waiting ? `${waiting} väntar` : ""].filter(Boolean).join(" · ");
+	}, [e.chatsStatus, e.chatId]);
+
 	const drill = useMemo(() => (agent?.agent === DRILL_AGENT ? currentDrill(items) : undefined), [agent, items]);
 	const drillLevel = drill ? (barLevel?.id === drill.levelKey ? barLevel.level : drill.level) : undefined;
 	/** Nästa uppgift also works while a follow-up waits (it skips it); nothing else does. */
@@ -712,6 +720,11 @@ export function App({ page = "main" }: { page?: Page }) {
 					<a className="header-link" href="/memorera" target="_blank" rel="noopener" title="Memorera (öppnas i en ny flik)">
 						Memorera
 					</a>
+				)}
+				{background && (
+					<button className="background-badge" onClick={() => setChatsOpen(true)} disabled={!connected} title="Chattar i bakgrunden (öppnar Chattar)">
+						{background}
+					</button>
 				)}
 				<button onClick={() => setChatsOpen(true)} disabled={!connected}>
 					Chattar
@@ -855,7 +868,7 @@ export function App({ page = "main" }: { page?: Page }) {
 				/>
 			)}
 
-			{chatsOpen && <ChatsPanel agents={agents} currentId={e.chatId} onOpen={openChat} onClose={() => setChatsOpen(false)} />}
+			{chatsOpen && <ChatsPanel agents={agents} currentId={e.chatId} status={e.chatsStatus} onOpen={openChat} onClose={() => setChatsOpen(false)} />}
 
 			{pauseOver && !pauseDismissed && (
 				<PauseModal points={e.pausePoints} onTaken={e.pauseTaken} onLater={() => setPauseDismissed(true)} />

@@ -3,7 +3,7 @@
  * ask_exercise, ask_written, and give_feedback's waiting follow-up), so a card can be shown again and finished after a restart or reload.
  * File: .sessions/chats/<chatId>.cards.json = { [cardId]: SavedCard }. Contains the keys: server-only.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config } from "../config.ts";
 
@@ -77,7 +77,17 @@ export function listCards(chatId: string): SavedCard[] {
 	return Object.values(readCards(chatId));
 }
 
-/** Remove the chat's card file (chat deleted). */
+/** Ids of the chats that have saved cards (a card file); the header counter's "väntar" for chats not open (R11). */
+export function chatsWithCards(): string[] {
+	if (!existsSync(CHATS_DIR)) return [];
+	const suffix = ".cards.json";
+	return readdirSync(CHATS_DIR)
+		.filter((f) => f.endsWith(suffix))
+		.map((f) => f.slice(0, -suffix.length))
+		.filter((id) => validId(id) && Object.keys(readCards(id)).length > 0);
+}
+
+/** Remove the chat's card file (chat deleted, or its cards can't be restored any more). */
 export function deleteCardsFile(chatId: string): void {
 	if (validId(chatId)) rmSync(cardsPath(chatId), { force: true });
 }
