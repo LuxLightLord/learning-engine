@@ -62,13 +62,36 @@ prerequisites) is the first, greyed column. Topic edges are derived from item pr
 
 Started from the graph (or pick **Teacher** and write "Undervisa Taylorutveckling (TMA976)"). One topic
 per teaching run: it proposes a lesson plan for you to approve, then teaches item by item from the
-items' sources (`Plans/teaching-flow.md`): an explanation first (ask questions in the chat), then **Testa mig**
+items' sources (`Plans/teaching-flow.md`): an explanation first (**Vad säger den** → a **worked example** → Intuition /
+Metod / Vanliga fel / Koppling → a muted Källor line; ask questions in the chat), then **Testa mig**
 (a button under the chat while the item has no card yet) starts MCQ cards (no confidence slider) and stepwise
 **exercise cards**, one card per turn: each gets a **feedback box** that ends with **Fortsätt** for the next card
 (chat in between is fine). The item ends with an item-done box with a drill recommendation.
 The topic ends with a tenta check graded by the Grader (**Till tentan**, see below); back in the Teacher
 (**Tillbaka till Teachern**) it marks the node done or reopens weak items. The Teacher prompt includes a one-shot example (`examples: [_TeacherExample]`).
 
+- **Worked example** (`show_example`; `Plans/worked-examples-plan.md`): a step player in the chat, wider than the
+  text column (up to 1200 px; the step list on the left from 1000 px block width, numbered chips when narrower).
+  Subgoal steps, a board that fills up (earlier steps dimmed), colour pulses on what changes (`\hl{…}` blue,
+  `\hlb{…}` orange), a **Varför?** box per step, **Föregående / Nästa steg / Spela upp / Visa allt** and ←/→ while
+  the block has focus. "Skriver exempel…" shows while the call is written; when the example arrives the chat
+  scrolls it into view and stops following. Formats: method (steps), theorem (apply it, then counterexamples per
+  condition after a section), definition (example and non-example side by side). Every LaTeX string is checked
+  with KaTeX first (an error goes back to the agent). Stored in `worked_examples` (migration
+  `0016_worked_examples.sql`) per item with your answers; restored after a reload; `get_item` / `start_teaching`
+  list an item's earlier examples so the next one differs.
+  - **Pauses** lock Nästa steg (and the Varför? box) until answered or **Hoppa över**. *Förklara* (free text, at
+    most 2 per example): judged by the Teacher in a hidden turn (no chat bubble; queued as "Väntar på att
+    Teachern blir klar…" while a turn runs, Stop cancels it), feedback (Rätt / Delvis rätt / Inte riktigt) under the
+    step via `give_example_feedback`; the Engine reminds the Teacher once if it's missing. *Quick choice* (3–4
+    options): marked at once, every option explained. Choices and skips go to the Teacher as hidden
+    `[Exempel …]` lines before your next prompt (kept in the transcript across restarts). Pauses of examples from
+    an earlier session (above a divider) are closed ("Inte besvarad").
+  - **Fråga om steget** (💬 under the current step, math as in the other boxes): answered under the step by a
+    **side session** (in memory: the main session's entries, model, system prompt and tools, so the prompt cache
+    hits; only `answer_step_question` runs there). The main conversation gets one trace line before your next
+    prompt. One question at a time per example; works while a turn runs. The server log prints the side
+    session's tokens (`step question side session: input …, cacheRead …`).
 - **Exercise card**: the problem, a math answer field per part (see **Matte-inmatning**) with a live
   "Tolkat som:" preview from SymPy, **Existerar ej** for limits, **Vet inte** and **Svara** (needs an answer that
   parses). Keys: `Enter` = Svara. Afterwards: right/wrong, the

@@ -15,7 +15,7 @@ and use it daily for TMA976 (Mathematical Analysis, continuation).
 |---|---|---|
 | Extract | **Extractor** | Reads the course's Canvas page, the official syllabus, PDFs (lecture notes, book chapters, ~60 past exams with solutions) and photos of lecture notes. Builds a knowledge graph of topics → items (definitions, theorems, methods) with item-level prerequisites, tags every past exam part with the items it tests, and ranks the most examined items (frequency × points). |
 | Calibrate | **Quizzer** | Adaptive multiple-choice quiz, top-down from a topic into its prerequisites, to find my knowledge frontier. Records mastery per item on three levels (knows / understands / applies), tested or inferred. |
-| Teach | **Teacher** | One topic at a time along a lesson plan I approve, grounded in the course's own notes and notation: explanation first, then (on **Testa mig**) MCQs and stepwise exercise cards, one per **Fortsätt**. Answers are checked symbolically with **SymPy** (expressions, ODE solutions, limits, sets, intervals); only undecidable answers fall back to AI judgement. |
+| Teach | **Teacher** | One topic at a time along a lesson plan I approve, grounded in the course's own notes and notation: explanation first, with an animated **worked example** (a step player with self-explanation pauses, quick choices and questions per step), then (on **Testa mig**) MCQs and stepwise exercise cards, one per **Fortsätt**. Answers are checked symbolically with **SymPy** (expressions, ODE solutions, limits, sets, intervals); only undecidable answers fall back to AI judgement. |
 | Drill | **Driller** | Freshly generated exercises at a chosen difficulty (easy → exam level) for the items I pick; after each card it recommends the next level. |
 | Grade | **Grader** | Grades **handwritten solutions from photos** (uploaded from the phone via a QR code) like a strict examiner, with points per part. Runs timed **mock exams** on past exams that were reserved and hidden from all teaching agents. |
 | Memorize | **CardMaker** | Flashcards generated from the knowledge graph (definitions, theorems, step-by-step proof ladders, formulas), scheduled with FSRS (parameters fitted on my review log) or SM-2. |
@@ -74,7 +74,7 @@ the [pi](https://github.com/earendil-works/pi) coding agent) under my direction.
    as questions rather than guesses ([`AGENTS.md`](https://github.com/LuxLightLord/learning-vault-public/blob/main/AGENTS.md)).
 4. **Verify**: I use it for real studying, and feedback becomes the next plan.
 
-Built from 2026-11-03 onward: ~18.5k lines of TypeScript/TSX, ~600 lines of Python, 15 SQL migrations.
+Built from 2026-11-03 onward: ~18.5k lines of TypeScript/TSX, ~600 lines of Python, 16 SQL migrations.
 It replaces an earlier single-course Streamlit app of mine for linear algebra.
 
 ## Tech stack
@@ -161,7 +161,8 @@ real tools and cards:
      "prototypes": [{ "title": "Ledtråd", "html": "<button data-action=\"hint\">Visa ledtråd</button>" },
                     { "title": "Kort", "component": "McqCard", "props": { } }] }
    ```
-   Tool calls run for real in the sandbox Engine; their results come with the next `wait`. Prototype blocks show
+   Tool calls run for real in the sandbox Engine; their results come with the next `wait`. A worked example's
+   step question comes as a request marked **SIDE** (a side session): answer it with `answer_step_question`. Prototype blocks show
    free HTML (below) or a component from `web/src/playground/registry.ts`.
 
 **Remote control.** The puppet can also create and drive chats itself (no tab needs to be open; open the printed
