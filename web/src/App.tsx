@@ -178,6 +178,21 @@ interface ItemHandlers {
 	onPrototypeAction: (text: string) => void;
 	/** The worked example that arrived live last: its first step animates. */
 	liveExample?: string;
+	/** Worked example pauses: the Förklara explanation; a quick choice (index) or Hoppa över (undefined). */
+	onExampleExplain: (id: string, step: number, text: string) => void;
+	onExampleEvent: (id: string, step: number, choice: number | undefined) => void;
+}
+
+/** Worked examples above the last divider (an earlier session): their open pauses are closed. Ids per chat item index. */
+function closedExampleIds(items: ChatItem[]): Map<number, string> {
+	const lastDivider = items.map((it) => it.role).lastIndexOf("divider");
+	const out = new Map<number, string>();
+	items.forEach((it, i) => {
+		if (i > lastDivider || it.role !== "assistant") return;
+		const ids = it.parts.flatMap((p) => (p.kind === "example" ? [p.id] : []));
+		if (ids.length) out.set(i, ids.join(","));
+	});
+	return out;
 }
 
 const isTentaReady = (p: Part): boolean =>
@@ -318,7 +333,10 @@ const Item = memo(function Item({
 	continueBox,
 	superseded,
 	held,
+	closedExamples,
 }: {
+	/** Worked examples (comma-joined ids) from an earlier session: their pauses are closed. */
+	closedExamples?: string;
 	item: ChatItem;
 	h: ItemHandlers;
 	activeDone?: string;
@@ -360,7 +378,14 @@ const Item = memo(function Item({
 						) : p.kind === "prototype" ? (
 							<PrototypeView key={i} part={p} onAction={h.onPrototypeAction} />
 						) : p.kind === "example" ? (
-							<ExamplePlayer key={p.id} part={p} animateFirst={h.liveExample === p.id} />
+							<ExamplePlayer
+								key={p.id}
+								part={p}
+								animateFirst={h.liveExample === p.id}
+								closed={!!closedExamples?.split(",").includes(p.id)}
+								onExplain={h.onExampleExplain}
+								onEvent={h.onExampleEvent}
+							/>
 						) : p.kind === "tool" && p.name === SHOW_EXAMPLE_TOOL && p.status !== "error" ? (
 							p.status === "running" ? (
 								<div key={i} className="example-pending">
@@ -510,8 +535,10 @@ export function App({ page = "main" }: { page?: Page }) {
 	}, []);
 	// A new agent turn (any trigger) jumps to the bottom and re-pins.
 	const wasRunning = useRef(running);
+	const quietTurn = e.quietTurn;
 	useEffect(() => {
-		if (running && !wasRunning.current) scrollToBottom(true);
+		// Not for a hidden Förklara turn: its feedback comes under the step the user is looking at.
+		if (running && !wasRunning.current && !quietTurn.current) scrollToBottom(true);
 		wasRunning.current = running;
 	}, [running, scrollToBottom]);
 	// Another chat starts at the bottom.
@@ -606,7 +633,7 @@ export function App({ page = "main" }: { page?: Page }) {
 		[engineSwitchTo],
 	);
 	// Stable across keystrokes so the memoized Items don't re-render.
-	const { answerMcq, answerExercise, answerWritten, followUpAnswer, teachNext, mockSubmit, requestPhoneToken, subscribePhone, requestPreview } = e;
+	const { answerMcq, answerExercise, answerWritten, followUpAnswer, teachNext, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, exampleExplain, exampleEvent } = e;
 	/** Memorera "Lämna in för rättning": a fresh Grader chat in this tab. */
 	const engineCardSubmit = e.cardSubmit;
 	const cardSubmit = useCallback(
@@ -645,12 +672,15 @@ export function App({ page = "main" }: { page?: Page }) {
 			onSwitch: switchTo,
 			onPrototypeAction,
 			liveExample: exampleShown?.id,
+			onExampleExplain: exampleExplain,
+			onExampleEvent: exampleEvent,
 		}),
-		[answerMcq, answerExercise, answerWritten, followUpAnswer, teachNext, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo, onPrototypeAction, exampleShown],
+		[answerMcq, answerExercise, answerWritten, followUpAnswer, teachNext, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo, onPrototypeAction, exampleShown, exampleExplain, exampleEvent],
 	);
 	const doneBox = useMemo(() => latestActionBox(items), [items]);
 	const superseded = useMemo(() => supersededGradings(items), [items]);
 	const held = useMemo(() => heldCards(items, running), [items, running]);
+	const closedExamples = useMemo(() => closedExampleIds(items), [items]);
 
 	// Phone photos for the composer (📱) become attachments.
 	useEffect(
@@ -789,6 +819,7 @@ export function App({ page = "main" }: { page?: Page }) {
 										continueBox={continueBox?.index === i ? { id: continueBox.id, enabled: continueEnabled } : undefined}
 										superseded={superseded.get(i)}
 										held={held.get(i)}
+										closedExamples={closedExamples.get(i)}
 									/>
 								))}
 								{showTestMe && (

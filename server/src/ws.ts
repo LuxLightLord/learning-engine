@@ -199,6 +199,12 @@ class Viewer implements ChatViewer {
 					if (msg.text !== null && (typeof msg.text !== "string" || !msg.text.trim())) throw new Error("Skriv ett svar eller tryck Hoppa över.");
 					this.chat().answerFollowUp(this, msg.id, msg.text === null ? null : msg.text.trim());
 					break;
+				case "example_explain":
+					await this.chat().exampleExplain(msg.example_id, msg.step, msg.text);
+					break;
+				case "example_event":
+					await this.chat().exampleEvent(msg.example_id, msg.step, msg.choice, msg.skipped);
+					break;
 				case "preview_request": {
 					const r = await previewAnswer(msg.answer_type, latexToSympy(msg.answer_type, msg.text), undefined, validVars(msg.vars));
 					this.send("error" in r ? { type: "preview", id: msg.id, latex: null, error: r.error } : { type: "preview", id: msg.id, latex: r.latex });

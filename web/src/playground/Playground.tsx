@@ -16,7 +16,7 @@ import { MockCard } from "../MockCard.tsx";
 import { exerciseStates, feedbackStates, gradingStates, installMockStub, memorizeStates, mcqStates, mockStates, writtenStates } from "./fixtures.ts";
 import { registry } from "./registry.ts";
 import { ExamplePlayer } from "../ExamplePlayer.tsx";
-import { exampleStates } from "./exampleFixtures.ts";
+import { exampleStates, pauseStates } from "./exampleFixtures.ts";
 
 const noop = () => undefined;
 const fakePreview = async (_t: unknown, text: string) => ({ latex: text });
@@ -171,6 +171,15 @@ export function Playground() {
 							<div className="pg-column">
 								<ExamplePlayer part={s.part} />
 							</div>
+						</div>
+					</State>
+				))}
+			</Section>
+			<Section title="ExamplePlayer: pauser">
+				{pauseStates.map((s) => (
+					<State key={s.part.id} label={s.label}>
+						<div className="pg-chatpane">
+						<ExamplePlayer part={s.part} closed={s.closed} onExplain={(_id, step, text) => protoAction(`Förklaring steg ${step}: ${text}`)} onEvent={(_id, step, c) => protoAction(c === undefined ? `Hoppa över steg ${step}` : `Snabbval steg ${step}: ${String.fromCharCode(65 + c)}`)} />
 						</div>
 					</State>
 				))}

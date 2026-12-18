@@ -102,8 +102,46 @@ const definition: ExampleContent = {
 	],
 };
 
+const choicePause = {
+	kind: "choice" as const,
+	prompt: "Varför måste ändpunkterna undersökas för sig?",
+	options: [
+		{ text: "Kvotkriteriet ger gränsvärdet exakt $1$ där, och då säger det ingenting.", correct: true, explanation: "Ja: för $|x|=R$ är gränsvärdet $1$, och kriteriet avgör inte det fallet." },
+		{ text: "Serien divergerar alltid i ändpunkterna.", correct: false, explanation: "Nej: här konvergerar den i $x=-3$." },
+		{ text: "Radien är bara en uppskattning.", correct: false, explanation: "Nej, $R=3$ är exakt; det är fallet $|x|=R$ som inte avgörs." },
+	],
+};
+const explainPause = { kind: "explain" as const, prompt: "Förklara med egna ord: vad gör steget, och varför behövs det?" };
+/** Two steps; the first has the pause, so its state is visible at once. */
+const paused = (pause: typeof choicePause | typeof explainPause): ExampleContent => ({
+	...method,
+	steps: [{ ...method.steps[1]!, pause }, method.steps[2]!],
+});
+const st = (first: Partial<ExampleStepState>): ExampleStepState[] => [{ questions: [], ...first }, { questions: [] }];
+const answer = "Gränsvärdet blir $|x|/3$ och det ska vara mindre än $1$, så $R=3$.";
+
 export const exampleStates: { label: string; part: ExamplePart }[] = [
 	{ label: "Metod (4 steg)", part: part("pg-ex-method", "Konvergensradie", method) },
 	{ label: "Sats med sektion (motexempel)", part: part("pg-ex-theorem", "Leibniz kriterium", theorem) },
 	{ label: "Definition: exempel och icke-exempel sida vid sida", part: part("pg-ex-definition", "Likformig konvergens", definition) },
+];
+
+/** The pause states (Phase 2). */
+export const pauseStates: { label: string; part: ExamplePart; closed?: boolean }[] = [
+	{ label: "Snabbval: öppet (Nästa steg låst)", part: part("pg-ex-choice-open", "Konvergensradie", paused(choicePause)) },
+	{ label: "Snabbval: fel svar, alla alternativ förklarade", part: part("pg-ex-choice-wrong", "Konvergensradie", paused(choicePause), st({ choice: 1 })) },
+	{ label: "Förklara: öppen", part: part("pg-ex-explain-open", "Konvergensradie", paused(explainPause)) },
+	{ label: "Förklara: i kö (Teachern skriver fortfarande)", part: part("pg-ex-explain-queued", "Konvergensradie", paused(explainPause), st({ pause_answer: answer, pending: "queued" })) },
+	{ label: "Förklara: Teachern läser", part: part("pg-ex-explain-reading", "Konvergensradie", paused(explainPause), st({ pause_answer: answer, pending: "reading" })) },
+	{
+		label: "Förklara: Delvis rätt + återkoppling",
+		part: part(
+			"pg-ex-explain-judged",
+			"Konvergensradie",
+			paused(explainPause),
+			st({ pause_answer: answer, verdict: "delvis", feedback: "Rätt räknat. Men **varför** ger gränsvärdet $<1$ konvergens? Jämförelsen med en geometrisk serie saknas." }),
+		),
+	},
+	{ label: "Överhoppad", part: part("pg-ex-skipped", "Konvergensradie", paused(explainPause), st({ skipped: true })) },
+	{ label: "Tidigare sammanhang: stängd (Inte besvarad)", part: part("pg-ex-closed", "Konvergensradie", paused(choicePause)), closed: true },
 ];

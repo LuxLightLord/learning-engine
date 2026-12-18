@@ -10,10 +10,12 @@ import type { ExampleContent, ExampleStepState, ExampleView } from "../protocol.
 import { supabase } from "../supabase.ts";
 import type { ToolContext } from "../tools/registry.ts";
 import { ok, stringEnum, ToolError } from "../tools/util.ts";
+import { feedbackError } from "./exampleLines.ts";
 import { CHOICE_OPTIONS, EXAMPLE_KINDS, MAX_EXPLAIN_PAUSES, MAX_STEPS, validateExample } from "./exampleValidate.ts";
 import { getActiveTeachingRun } from "./store.ts";
 
 export const SHOW_EXAMPLE_TOOL = "show_example";
+export const EXAMPLE_FEEDBACK_TOOL = "give_example_feedback";
 
 /** A worked_examples row. */
 export interface WorkedExample {
@@ -23,6 +25,21 @@ export interface WorkedExample {
 	created_at: string;
 	content: ExampleContent;
 	state: ExampleStepState[];
+}
+
+export async function getExample(id: string): Promise<WorkedExample> {
+	if (!/^[0-9a-f-]{36}$/i.test(id.trim())) throw new ToolError(`Invalid example id "${id}".`);
+	const rows = await q<WorkedExample[]>(supabase.from("worked_examples").select("*").eq("id", id.trim()), "worked_examples");
+	if (!rows[0]) throw new ToolError(`Unknown example ${id}.`);
+	return rows[0];
+}
+
+/** Set one step's state (step 1-based); returns the new state of that step. */
+export async function setStepState(ex: WorkedExample, step: number, next: ExampleStepState): Promise<ExampleStepState> {
+	const state = ex.content.steps.map((_, i) => (i === step - 1 ? next : (ex.state[i] ?? { questions: [] })));
+	await q(supabase.from("worked_examples").update({ state }).eq("id", ex.id), "worked_examples");
+	ex.state = state;
+	return next;
 }
 
 /** Earlier examples listed per item (newest first). */
@@ -132,4 +149,35 @@ function buildShowExample(ctx: ToolContext) {
 	});
 }
 
-export const EXAMPLE_TOOL_FACTORIES: [string, (ctx: ToolContext) => ToolDefinition<any, any>][] = [[SHOW_EXAMPLE_TOOL, buildShowExample]];
+const VERDICTS = ["rätt", "delvis", "fel"] as const;
+
+function buildGiveExampleFeedback(ctx: ToolContext) {
+	return defineTool({
+		name: EXAMPLE_FEEDBACK_TOOL,
+		label: "Give example feedback",
+		description:
+			"Feedback on the user's explanation of a pause step, shown under the step in the player (verdict + 1–3 Swedish sentences: what was right, what was missing, above all the why). Call it last and alone; it ends the turn.",
+		parameters: Type.Object({
+			example_id: Type.String({ description: "The example id from show_example / the [Exempel …] prompt" }),
+			step: Type.Integer({ minimum: 1, description: "The step number (1-based, as in \"steg N\")" }),
+			verdict: stringEnum(VERDICTS, { description: "rätt / delvis (partly right) / fel" }),
+			feedback: Type.String({ description: "Swedish, Markdown + $…$ math, 1–3 sentences" }),
+		}),
+		async execute(_id, p) {
+			const ui = ctx.ui;
+			if (!ui) throw new ToolError("give_example_feedback needs the web chat (no UI in this session).");
+			const ex = await getExample(p.example_id);
+			const err = feedbackError(ex.content, ex.state, p.step, p.feedback);
+			if (err) throw new ToolError(err);
+			const { pending: _p, ...cur } = ex.state[p.step - 1]!;
+			const next = await setStepState(ex, p.step, { ...cur, verdict: p.verdict, feedback: p.feedback.trim() });
+			ui.updateExample(ex.id, p.step, next);
+			return ok(`Feedback shown under step ${p.step}.`, { example_id: ex.id, step: p.step }, true);
+		},
+	});
+}
+
+export const EXAMPLE_TOOL_FACTORIES: [string, (ctx: ToolContext) => ToolDefinition<any, any>][] = [
+	[SHOW_EXAMPLE_TOOL, buildShowExample],
+	[EXAMPLE_FEEDBACK_TOOL, buildGiveExampleFeedback],
+];

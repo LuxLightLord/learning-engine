@@ -413,7 +413,24 @@ function applyClientEvent(items: ChatItem[], ev: ChatEvent): ChatItem[] {
 		}
 		case "follow_up_answer":
 			return updateFeedback(items, ev.id, (p) => (p.follow_up?.state === "waiting" ? { ...p, sent: true } : p));
+		case "example_line":
+		case "example_lines_sent":
+			return items;
 	}
+}
+
+/** Example steps still marked pending (queued / reading) lose the mark: nothing is judging them any more. */
+function clearStalePending(items: ChatItem[]): ChatItem[] {
+	return items.map((it) =>
+		it.role === "assistant" && it.parts.some((p) => p.kind === "example" && p.view.state.some((s) => s.pending))
+			? {
+					...it,
+					parts: it.parts.map((p) =>
+						p.kind === "example" ? { ...p, view: { ...p.view, state: p.view.state.map(({ pending: _p, ...s }) => s) } } : p,
+					),
+				}
+			: it,
+	);
 }
 
 /** Joined a running chat: open cards the server doesn't have open any more can't be answered (answered ones stay sent). */
@@ -440,6 +457,8 @@ function closeStaleCards(items: ChatItem[], open: ReadonlySet<string>): ChatItem
 function replayHistory(events: ChatEvent[], interrupted: boolean, restored: string[] = [], running = false): ChatItem[] {
 	let items: ChatItem[] = [];
 	for (const ev of events) items = applyClientEvent(items, ev);
+	// A Förklara answer whose turn never ended (restart): its pause is open again.
+	if (!running) items = clearStalePending(items);
 	if (running) items = closeStaleCards(items, new Set(restored));
 	else if (interrupted && restored.length) items = abortOpenCards(items, new Set(restored));
 	else if (interrupted) items = [...abortOpenCards(items), { role: "notice", text: INTERRUPTED_NOTICE }];
@@ -496,6 +515,8 @@ export function useEngine(page: Page = "main") {
 	const [pause, setPause] = useState<PauseInfo | undefined>();
 	/** The latest worked example that arrived live (not from a replay): the chat scrolls it into view (E6). */
 	const [exampleShown, setExampleShown] = useState<{ id: string } | undefined>();
+	/** The running turn is a hidden Förklara turn (the chat doesn't jump to the bottom). Reset by every other turn start. */
+	const quietTurn = useRef(false);
 	/** The busy saved chats (header counter, Chattar markers). */
 	const [chatsStatus, setChatsStatus] = useState<ChatStatus[]>([]);
 	const [now, setNow] = useState(() => Date.now());
@@ -551,10 +572,16 @@ export function useEngine(page: Page = "main") {
 					}
 					break;
 				case "auto_prompt":
+					quietTurn.current = false;
 					setRunning(true);
 					break;
 				case "example":
 					setExampleShown({ id: msg.id });
+					break;
+				case "example_turn":
+					// A hidden Förklara turn: working indicator, but the view stays at the player.
+					quietTurn.current = true;
+					setRunning(true);
 					break;
 				case "history":
 					setItems(replayHistory(msg.events, msg.interrupted, msg.restored, msg.running));
@@ -588,6 +615,7 @@ export function useEngine(page: Page = "main") {
 					setNow(Date.now());
 					break;
 				case "done":
+					quietTurn.current = false;
 					setRunning(false);
 					break;
 				case "sync":
@@ -690,6 +718,7 @@ export function useEngine(page: Page = "main") {
 			const images = attachments.flatMap((a) => (a.image ? [a.image] : []));
 			const names = attachments.filter((a) => !a.image).map((a) => a.file.name);
 			setItems((it) => [...it, { role: "user", text, images, files: names }]);
+			quietTurn.current = false;
 			setRunning(true);
 			let files: string[] = [];
 			if (agent?.uploads === "material" && attachments.length) {
@@ -730,6 +759,15 @@ export function useEngine(page: Page = "main") {
 			setItems((it) => updateFeedback(it, id, (p) => (p.follow_up?.state === "waiting" ? { ...p, sent: true } : p)));
 			sendRaw({ type: "follow_up_answer", id, text });
 		},
+		[sendRaw],
+	);
+
+	/** Worked example: the Förklara pause's explanation (the server judges it in a hidden turn, queued while busy). */
+	const exampleExplain = useCallback((id: string, step: number, text: string) => sendRaw({ type: "example_explain", example_id: id, step, text }), [sendRaw]);
+	/** Worked example: a quick choice (option index) or Hoppa över (choice undefined). */
+	const exampleEvent = useCallback(
+		(id: string, step: number, choice: number | undefined) =>
+			sendRaw(choice === undefined ? { type: "example_event", example_id: id, step, skipped: true } : { type: "example_event", example_id: id, step, choice }),
 		[sendRaw],
 	);
 
@@ -924,6 +962,9 @@ export function useEngine(page: Page = "main") {
 	return {
 		items,
 		exampleShown,
+		quietTurn,
+		exampleExplain,
+		exampleEvent,
 		chatId,
 		chatsStatus,
 		running,

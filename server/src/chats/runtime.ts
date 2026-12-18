@@ -12,6 +12,7 @@ import { clearPreset, parseReply, presetReply, PUPPET_PROVIDER, registerPuppetSe
 import type {
 	ChatEvent,
 	DrillDifficulty,
+	ExampleStepState,
 	ExerciseAnswer,
 	ExerciseCard,
 	ImageAttachment,
@@ -31,7 +32,8 @@ import type { CardKind } from "./cards.ts";
 import { finishMcq, mcqNotAnswered, type McqState } from "../mastery/tools.ts";
 import { exerciseNotAnswered, type ExerciseState, finishExercise } from "../teaching/tools.ts";
 import { finishWritten, writtenNotAnswered, type WrittenState } from "../grading/tools.ts";
-import { SHOW_EXAMPLE_TOOL } from "../teaching/examples.ts";
+import { EXAMPLE_FEEDBACK_TOOL, getExample, setStepState, SHOW_EXAMPLE_TOOL, type WorkedExample } from "../teaching/examples.ts";
+import { bundle, choiceLine, explainGuardText, explainPrompt, pauseRefusal, queueFromEvents, skipLine } from "../teaching/exampleLines.ts";
 import { FEEDBACK_TOOL, finishFollowUp, FOLLOW_UP_STOPPED, type FollowUpAnswer, type FollowUpState } from "../teaching/feedback.ts";
 import type { CardRestore, ToolUi } from "../tools/registry.ts";
 import { AgentLoadError, type AgentDefinition, loadAgent } from "../vault/agents.ts";
@@ -182,6 +184,7 @@ const LOGGED: ReadonlySet<ServerMessage["type"]> = new Set<ServerMessage["type"]
 	"feedback_update",
 	"example",
 	"example_update",
+	"example_turn",
 	"written",
 	"context_reset",
 	"auto_prompt",
@@ -194,7 +197,11 @@ export function isInterrupted(events: ChatEvent[]): boolean {
 	let lastPrompt = -1;
 	let lastDone = -1;
 	events.forEach((ev, i) => {
-		if (ev.kind === "user" || (ev.kind === "server" && ((ev.msg.type === "started" && ev.msg.auto_prompt) || ev.msg.type === "auto_prompt"))) lastPrompt = i;
+		if (
+			ev.kind === "user" ||
+			(ev.kind === "server" && ((ev.msg.type === "started" && ev.msg.auto_prompt) || ev.msg.type === "auto_prompt" || ev.msg.type === "example_turn"))
+		)
+			lastPrompt = i;
 		else if (ev.kind === "server" && ev.msg.type === "done") lastDone = i;
 	});
 	return lastPrompt > lastDone;
@@ -276,6 +283,16 @@ const TEACH_PROMPT = { test: "Testa mig", continue: "Fortsätt" } as const;
 const guardText = (attemptId: string) =>
 	`[Engine] No give_feedback for attempt [${attemptId}]. The user has seen no feedback on that card: call give_feedback now.`;
 
+/** Worked examples (Plans/worked-examples-plan.md): refusal texts. */
+const REFUSED_OLD_EXAMPLE = "Exemplet hör till ett tidigare sammanhang i chatten.";
+const REFUSED_EXPLAIN_WAITING = "En förklaring väntar redan på Teachern.";
+
+/** The last assistant message ended normally (not an error or Stop): the guards may remind. */
+function endedNormally(session: AgentSession): boolean {
+	const last = [...session.messages].reverse().find((m) => m.role === "assistant");
+	return !(last?.role === "assistant" && (last.stopReason === "error" || last.stopReason === "aborted"));
+}
+
 /** An open card: live (a tool waits for resolve/reject) or restored after a restart (Plans/card-restore.md §C). */
 type PendingCard =
 	| { kind: CardKind; resolve: (a: unknown) => void; reject: (e: Error) => void; restored?: undefined }
@@ -355,6 +372,12 @@ export class ChatRuntime {
 	private readonly reminded = new Set<string>();
 	/** Waiting for the running turn to end (its done). */
 	private settledWaiters: (() => void)[] = [];
+	/** Worked examples: hidden lines for the next prompt (quick choices, skips, step-question traces); also in the transcript. */
+	private exampleLines: string[] = [];
+	/** A Förklara answer waiting for the running turn to end (Stop clears it). */
+	private queuedExplain: { id: string; step: number; prompt: string } | undefined;
+	/** The running hidden Förklara turn; the guard reminds once if it ends without give_example_feedback. */
+	private explainTurn: { id: string; step: number; fed: boolean; reminded: boolean } | undefined;
 	private readonly offJobs: () => void;
 
 	constructor(
@@ -528,12 +551,11 @@ export class ChatRuntime {
 	private settle(session: AgentSession, aborted: boolean): void {
 		if (this.session !== session) return;
 		this.guarding = false;
-		const attempt = aborted ? undefined : this.unansweredAttempt(session);
-		if (!attempt) {
+		const reminder = aborted ? undefined : this.reminder(session);
+		if (!reminder) {
 			this.send({ type: "done", aborted });
 			return;
 		}
-		this.reminded.add(attempt);
 		this.guarding = true;
 		// After pi has finished emitting agent_settled.
 		setTimeout(() => {
@@ -543,7 +565,7 @@ export class ChatRuntime {
 				this.send({ type: "done", aborted: true });
 				return;
 			}
-			session.prompt(guardText(attempt), { expandPromptTemplates: false }).catch((err: unknown) => {
+			session.prompt(reminder, { expandPromptTemplates: false }).catch((err: unknown) => {
 				if (this.session !== session) return;
 				this.guarding = false;
 				this.send({ type: "error", message: (err as Error).message ?? String(err) });
@@ -552,16 +574,39 @@ export class ChatRuntime {
 		}, 0);
 	}
 
+	/**
+	 * The guards' hidden reminder after a turn that ended normally, once each: a card of a guarded run without
+	 * give_feedback (D7), else a Förklara turn without give_example_feedback.
+	 */
+	private reminder(session: AgentSession): string | undefined {
+		const attempt = this.unansweredAttempt(session);
+		if (attempt) {
+			this.reminded.add(attempt);
+			return guardText(attempt);
+		}
+		const t = this.explainTurn;
+		if (t && !t.fed && !t.reminded && endedNormally(session)) {
+			t.reminded = true;
+			return explainGuardText(t.id, t.step);
+		}
+		return undefined;
+	}
+
 	/** The guard: the first card of this turn (guarded run) without give_feedback and not reminded yet, after a turn that ended normally. */
 	private unansweredAttempt(session: AgentSession): string | undefined {
-		const last = [...session.messages].reverse().find((m) => m.role === "assistant");
-		if (last?.role === "assistant" && (last.stopReason === "error" || last.stopReason === "aborted")) return undefined;
+		if (!endedNormally(session)) return undefined;
 		return this.turnAsked.find((a) => !this.turnFed.has(a) && !this.reminded.has(a));
 	}
 
 	/** The guard's bookkeeping from a tool_end (live or restored). */
 	private track(msg: Extract<ServerMessage, { type: "tool_end" }>): void {
 		if (msg.isError) return;
+		if (msg.name === EXAMPLE_FEEDBACK_TOOL) {
+			const d = (msg.details ?? {}) as { example_id?: unknown; step?: unknown };
+			const t = this.explainTurn;
+			if (t && d.example_id === t.id && d.step === t.step) t.fed = true;
+			return;
+		}
 		const d = (msg.details ?? {}) as { attempt_id?: unknown; run_kind?: unknown };
 		if (typeof d.attempt_id !== "string" || d.attempt_id === "?") return;
 		if ((msg.name === "ask_mcq" || msg.name === "ask_exercise") && typeof d.run_kind === "string" && GUARDED_RUN_KINDS.has(d.run_kind)) {
@@ -669,6 +714,9 @@ export class ChatRuntime {
 		for (const v of this.viewers) v.send(msg);
 		this.hooks.changed();
 		if (msg.type === "done") {
+			this.endExplainTurn();
+			// A Förklara answer that waited for this turn starts its own turn (Stop cleared it).
+			if (this.queuedExplain) setTimeout(() => this.startQueuedExplain(), 0);
 			const waiters = this.settledWaiters;
 			this.settledWaiters = [];
 			for (const w of waiters) w();
@@ -742,6 +790,8 @@ export class ChatRuntime {
 		this.continuing = false;
 		this.guarding = false;
 		this.restoredCalls = [];
+		this.queuedExplain = undefined;
+		this.explainTurn = undefined;
 	}
 
 	/** The started message for the current session. */
@@ -836,6 +886,7 @@ export class ChatRuntime {
 		this.chatId = chat.meta.id;
 		this.chatTitle = chat.meta.title;
 		this.chatAgent = chat.meta.agent;
+		this.exampleLines = queueFromEvents(chat.events);
 		const session = await this.openSession(def, chat.meta.sessions.at(-1));
 		if (!session) return;
 		const file = session.sessionManager.getSessionFile();
@@ -925,6 +976,9 @@ export class ChatRuntime {
 	/** Stop: ends the turn for every viewer. */
 	async abort(): Promise<void> {
 		this.userStop = true;
+		const queued = this.queuedExplain;
+		this.queuedExplain = undefined;
+		if (queued) void this.setExplainPending(queued.id, queued.step, undefined);
 		if (this.restoring && !this.continuing) this.stopRestored();
 		else await this.session?.abort();
 	}
@@ -1078,6 +1132,119 @@ export class ChatRuntime {
 		this.runDetached(prompt, photos);
 	}
 
+	// ---------- worked examples (Plans/worked-examples-plan.md, Phase 2) ----------
+
+	/** The ids of the examples shown in the current pi session (its show_example results). */
+	private sessionExamples(): Set<string> {
+		const out = new Set<string>();
+		for (const m of this.session?.messages ?? []) {
+			if (m.role !== "toolResult" || m.toolName !== SHOW_EXAMPLE_TOOL || m.isError) continue;
+			const id = (m.details as { example_id?: unknown } | undefined)?.example_id;
+			if (typeof id === "string") out.add(id);
+		}
+		return out;
+	}
+
+	/** An example of the current session (an older one's pauses are closed). */
+	private async exampleFor(id: unknown, step: unknown): Promise<WorkedExample> {
+		if (typeof id !== "string") throw new Error("Invalid example id.");
+		if (typeof step !== "number" || !Number.isInteger(step) || step < 1) throw new Error("Invalid step.");
+		if (!this.session || !this.sessionExamples().has(id)) throw new Refused(REFUSED_OLD_EXAMPLE);
+		return getExample(id);
+	}
+
+	/** Queue a hidden line for the next prompt (memory + transcript, so a restart keeps it). */
+	private queueExampleLine(text: string): void {
+		this.exampleLines.push(text);
+		if (this.chatId) chats.appendEvent(this.chatId, { kind: "example_line", text });
+	}
+
+	private takeExampleLines(): string[] {
+		const lines = this.exampleLines;
+		if (!lines.length) return lines;
+		this.exampleLines = [];
+		if (this.chatId) chats.appendEvent(this.chatId, { kind: "example_lines_sent" });
+		return lines;
+	}
+
+	/** Set or clear a Förklara step's pending state (DB + every tab). */
+	private async setExplainPending(id: string, step: number, pending: "queued" | "reading" | undefined): Promise<void> {
+		try {
+			const ex = await getExample(id);
+			const { pending: _p, ...cur } = ex.state[step - 1] ?? { questions: [] };
+			if (cur.verdict !== undefined && pending !== undefined) return;
+			const next = await setStepState(ex, step, pending ? { ...cur, pending } : cur);
+			this.send({ type: "example_update", id, step, state: next });
+		} catch (err) {
+			console.warn(`[engine] example ${id} step ${step}: ${(err as Error).message}`);
+		}
+	}
+
+	/**
+	 * The Förklara pause's answer: saved, then judged by the Teacher in a hidden turn (no chat bubble). While a turn runs it
+	 * is queued (pending: queued) and starts when that turn ends.
+	 */
+	async exampleExplain(id: unknown, step: unknown, text: unknown): Promise<void> {
+		const ex = await this.exampleFor(id, step);
+		const n = step as number;
+		const t = typeof text === "string" ? text.trim() : "";
+		if (!t) throw new Error("Skriv en förklaring eller tryck Hoppa över.");
+		const refusal = pauseRefusal(ex.content, ex.state, n, "explain");
+		if (refusal) throw new Refused(refusal);
+		if (this.queuedExplain || this.explainTurn) throw new Refused(REFUSED_EXPLAIN_WAITING);
+		const busy = this.isBusy() || this.pending.size > 0;
+		this.queuedExplain = { id: ex.id, step: n, prompt: explainPrompt(ex.id, n, ex.content.steps[n - 1]!.label, t) };
+		const { pending: _p, ...cur } = ex.state[n - 1] ?? { questions: [] };
+		const next = await setStepState(ex, n, { ...cur, pause_answer: t, pending: busy ? "queued" : "reading" });
+		this.send({ type: "example_update", id: ex.id, step: n, state: next });
+		if (!busy) this.startQueuedExplain(true);
+	}
+
+	/** Start the queued Förklara turn if the chat is idle (reading: the state already says so). */
+	private startQueuedExplain(reading = false): void {
+		const q = this.queuedExplain;
+		if (!q || this.disposed || !this.session || this.isBusy() || this.pending.size > 0) return;
+		this.queuedExplain = undefined;
+		this.explainTurn = { id: q.id, step: q.step, fed: false, reminded: false };
+		if (!reading) void this.setExplainPending(q.id, q.step, "reading");
+		this.send({ type: "example_turn", id: q.id, step: q.step });
+		this.runDetached(q.prompt, []);
+	}
+
+	/** The Förklara turn ended (its done): without give_example_feedback the pause is open again. */
+	private endExplainTurn(): void {
+		const t = this.explainTurn;
+		this.explainTurn = undefined;
+		if (t && !t.fed) void this.setExplainPending(t.id, t.step, undefined);
+	}
+
+	/** A quick choice (option index) or Hoppa över: saved and queued as a hidden line; no turn (also while one runs). */
+	async exampleEvent(id: unknown, step: unknown, choice: unknown, skipped: unknown): Promise<void> {
+		const ex = await this.exampleFor(id, step);
+		const n = step as number;
+		const skip = skipped === true;
+		if (!skip && (typeof choice !== "number" || !Number.isInteger(choice))) throw new Error("Invalid example event (choice or skipped).");
+		const refusal = pauseRefusal(ex.content, ex.state, n, skip ? "skip" : "choice");
+		if (refusal) throw new Refused(refusal);
+		if (this.queuedExplain?.id === ex.id && this.queuedExplain.step === n) throw new Refused("Förklaringen är redan skickad.");
+		const pause = ex.content.steps[n - 1]!.pause!;
+		const cur = ex.state[n - 1] ?? { questions: [] };
+		let line: string;
+		let next: ExampleStepState;
+		if (skip) {
+			next = { ...cur, skipped: true };
+			line = skipLine(ex.id, n);
+		} else {
+			const c = choice as number;
+			if (pause.kind !== "choice" || c < 0 || c >= pause.options.length) throw new Error("Invalid option.");
+			next = { ...cur, choice: c };
+			line = choiceLine(ex.id, n, c, pause.options.findIndex((o) => o.correct));
+		}
+		const saved = await setStepState(ex, n, next);
+		this.send({ type: "example_update", id: ex.id, step: n, state: saved });
+		this.queueExampleLine(line);
+	}
+
 	/**
 	 * Sandbox remote control (`puppet push`): the puppet starts and answers a turn itself. The reply is validated against the
 	 * session's tools and kept as the session's preset (its next model request takes it at once); the grey line "Puppet" /
@@ -1113,6 +1280,7 @@ export class ChatRuntime {
 		if (!session) throw new Error("No active chat. Start one first.");
 		this.userStop = false;
 		this.resetTurn();
+		text = bundle(this.takeExampleLines(), text);
 		// Busy from here: pi's run becomes active only after its async preflight (the R4 check must not remove a tab-less runtime meanwhile).
 		this.starting++;
 		let done = false;

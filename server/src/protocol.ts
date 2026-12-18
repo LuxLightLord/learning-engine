@@ -78,6 +78,10 @@ export type ClientMessage =
 	| ({ type: "mcq_answer"; id: string } & McqAnswer)
 	/** Answer to an open exercise card. answers null = "Vet inte" (whole card); a null element = an empty part. */
 	| ({ type: "exercise_answer"; id: string } & ExerciseAnswer)
+	/** Worked example: the Förklara pause's explanation (step 1-based); judged by the Teacher in a hidden turn (queued while busy). */
+	| { type: "example_explain"; example_id: string; step: number; text: string }
+	/** Worked example: a quick choice (option index) or Hoppa över on a pause; saved, no turn (a hidden line before the next prompt). */
+	| { type: "example_event"; example_id: string; step: number; choice?: number; skipped?: boolean }
 	/** Answer to a waiting follow-up question in a feedback box (id = the give_feedback call); text null = Hoppa över. */
 	| { type: "follow_up_answer"; id: string; text: string | null }
 	/** Live preview of an exercise answer: text = the field's LaTeX, converted to SymPy syntax and rendered by SymPy ("Tolkat som:"). */
@@ -223,6 +227,11 @@ export interface ExampleStepState {
 	skipped?: boolean;
 	/** Quick choice: the chosen option's index. */
 	choice?: number;
+	/**
+	 * Förklara pause sent and not judged yet: queued = waits for the running turn to end; reading = the Teacher's hidden
+	 * turn runs. Cleared with the verdict, or when the turn ends without one (the pause is open again).
+	 */
+	pending?: "queued" | "reading";
 	/** Fråga om steget: questions and answers. */
 	questions: { q: string; a: string }[];
 }
@@ -525,7 +534,11 @@ export type ChatEvent =
 	| { kind: "exercise_answer"; id: string; answer: ExerciseAnswer }
 	| { kind: "written_answer"; id: string; answer: WrittenAnswer }
 	/** text null = Hoppa över. */
-	| { kind: "follow_up_answer"; id: string; text: string | null };
+	| { kind: "follow_up_answer"; id: string; text: string | null }
+	/** Worked examples: a hidden line queued for the next prompt (quick choice, skip, step-question trace); not shown. */
+	| { kind: "example_line"; text: string }
+	/** The queued example lines went out with a prompt. */
+	| { kind: "example_lines_sent" };
 
 /**
  * A saved chat that is busy (Plans/chat-runtime-plan.md): working = the agent is busy without an open card;
@@ -607,6 +620,8 @@ export type ServerMessage =
 	| { type: "feedback_update"; id: string; follow_up: FollowUpView }
 	/** show_example: the worked-example player (saved in the transcript; Plans/worked-examples-plan.md). */
 	| ({ type: "example" } & ExampleView)
+	/** A hidden Förklara turn started (no chat bubble; the tabs show the working indicator). */
+	| { type: "example_turn"; id: string; step: number }
 	/** A step of a worked example got a new state (step: 1-based, as "steg N" everywhere). */
 	| { type: "example_update"; id: string; step: number; state: ExampleStepState }
 	/** Tenta card (Grader): the server waits for written_answer. */
