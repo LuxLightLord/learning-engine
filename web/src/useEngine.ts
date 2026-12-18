@@ -770,6 +770,15 @@ export function useEngine(page: Page = "main") {
 		[sendRaw],
 	);
 
+	/** Teacher chats: Testa mig (action test) / Fortsätt (action continue); the server sends the fixed prompt. */
+	const teachNext = useCallback(
+		(action: "test" | "continue") => {
+			setRunning(true);
+			sendRaw({ type: "teach_next", action });
+		},
+		[sendRaw],
+	);
+
 	/** Sandbox: Claude / Puppet for the open chat (set_model, only when idle) and for new chats. */
 	const setModel = useCallback(
 		(model: ModelChoice) => {
@@ -838,6 +847,7 @@ export function useEngine(page: Page = "main") {
 		startSeeded,
 		switchTo,
 		drillNext,
+		teachNext,
 		setModel,
 		modelChoice,
 		graphVersion,

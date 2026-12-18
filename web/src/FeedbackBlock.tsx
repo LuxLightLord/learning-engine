@@ -1,7 +1,7 @@
 /**
  * give_feedback's box under a card (Plans/conversation-flow-plan.md 1.4; the look is variant B of the prototype on
  * branch exp/feedback-proto): heading Återkoppling, ↻ lines for changed judgements, the comment, and an optional
- * follow-up question with its own answer field (Svara / Hoppa över). Teaching boxes end with Fortsätt (phase 2).
+ * follow-up question with its own answer field (Svara / Hoppa över). The latest teaching box ends with Fortsätt.
  */
 import { useState } from "react";
 import { Markdown } from "./Markdown.tsx";

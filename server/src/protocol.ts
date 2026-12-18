@@ -69,6 +69,8 @@ export type ClientMessage =
 	| { type: "abort" }
 	/** Driller chats: "Nästa uppgift" at this level (the server composes the prompt). */
 	| { type: "drill_next"; difficulty: DrillDifficulty }
+	/** Teacher chats: Testa mig (start förståelse) / Fortsätt (next card), as a fixed prompt. Only when idle. */
+	| { type: "teach_next"; action: "test" | "continue" }
 	| { type: "jobs_start" }
 	| { type: "jobs_pause" }
 	| { type: "job_retry"; id: string }

@@ -398,8 +398,8 @@ export async function finishMcq(cardId: string, s: McqState, answer: McqAnswer, 
 
 	const head = `Attempt [${attemptId}] · ${s.item_name} · level ${levelLabel(level)}${difficulty ? ` · ${DIFFICULTY_SV[difficulty]}` : ""}: `;
 	const th = thoughts ? ` · reasoning: "${clip(thoughts, 4000)}"` : " · no reasoning";
-	// Drill runs use give_feedback (Plans/conversation-flow-plan.md 1.3); teaching runs keep the reminder until phase 2.
-	const reminder = s.run_kind === "calibration" ? "" : s.run_kind === "drill" ? ` Now call give_feedback("${attemptId}").` : COMMENT_REMINDER;
+	// Drill and teaching cards get give_feedback (Plans/conversation-flow-plan.md 1.3, 2.1).
+	const reminder = s.run_kind === "calibration" ? "" : ` Now call give_feedback("${attemptId}").`;
 	const details = { attempt_id: attemptId, run_kind: s.run_kind };
 	const key = `key "${clip(shown[shownKey], 120)}", shown as ${letter(shownKey)}`;
 	if (idx === null) return ok(`${head}VET INTE (the user doesn't know; ${key})${th}.${reminder}`, details);

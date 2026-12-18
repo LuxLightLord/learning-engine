@@ -53,6 +53,12 @@ async function names() {
 	};
 }
 
+/** The plan's active item as { id, name } (tool details: the web's Testa mig button), or undefined. */
+function activeItemOf(plan: PlanEntry[], itemName: (id: string) => string): { id: string; name: string } | undefined {
+	const active = plan.find((e) => e.status === "active");
+	return active ? { id: active.item_id, name: itemName(active.item_id) } : undefined;
+}
+
 function fmtPlan(plan: PlanEntry[], itemName: (id: string) => string): string[] {
 	if (plan.length === 0) return ["(no plan yet)"];
 	return plan.map((e, i) => `${i + 1}. [${e.item_id}] ${itemName(e.item_id)} · ${e.status}`);
@@ -159,8 +165,10 @@ export const startTeaching = defineTool({
 			}
 		}
 		out.push("", ...(await formatScope(sc, { compactPrerequisites: true })));
-		// details: tenta_ready → the web shows a Till tentan box (a resumed run needs a button too).
-		return ok(out.join("\n"), tentaReady ? { tenta_ready: true, run_id: run.id, subject, topic } : undefined);
+		// details: tenta_ready → the web shows a Till tentan box (a resumed run needs a button too); active_item → Testa mig.
+		const activeItem = activeItemOf(run.plan, n.item);
+		const details = { ...(tentaReady ? { tenta_ready: true, run_id: run.id, subject, topic } : {}), ...(activeItem ? { active_item: activeItem } : {}) };
+		return ok(out.join("\n"), Object.keys(details).length ? details : undefined);
 	},
 });
 
@@ -201,7 +209,9 @@ export const setLessonPlan = defineTool({
 		const plan = normalizePlan([...keptDone, ...listed, ...dropped]);
 		await updateTeachingRun(run.id, { plan });
 		const n = await names();
-		return ok(`Lesson plan saved:\n${fmtPlan(plan, n.item).join("\n")}`);
+		const activeItem = activeItemOf(plan, n.item);
+		// details: active_item → the web shows Testa mig (Plans/conversation-flow-plan.md 2.1).
+		return ok(`Lesson plan saved:\n${fmtPlan(plan, n.item).join("\n")}`, activeItem ? { active_item: activeItem } : undefined);
 	},
 });
 
@@ -609,35 +619,26 @@ export async function finishExercise(cardId: string, s: ExerciseState, answer: E
 		ui.showExerciseResult(cardId, cardResult(base, parts), attemptId === "?" ? undefined : attemptId);
 	}
 
-	// Drill runs use give_feedback (Plans/conversation-flow-plan.md 1.3); teaching runs keep judge_exercise + the reminder until phase 2.
+	// Drill and teaching cards get give_feedback (Plans/conversation-flow-plan.md 1.3, 2.1).
 	const runKind = "drill_run_id" in runCols ? ("drill" as const) : ("teaching" as const);
 	const details = { attempt_id: attemptId, run_kind: runKind };
 	const feedbackCall = (judge: boolean) =>
 		` Now call give_feedback("${attemptId}")${judge ? " (judge the needs_judgement parts in its judgements)" : ""}.`;
-	const reminder = runKind === "drill" ? feedbackCall(false) : COMMENT_REMINDER;
 	const head = `Attempt [${attemptId}] · exercise [${s.exercise_id}] · ${s.item_name}${difficulty ? ` · ${DIFFICULTY_SV[difficulty]}` : ""}: `;
 	const thoughtsText = thoughts ? `reasoning: "${clip(thoughts, 4000)}"` : "no reasoning";
-	if (parts === null) return ok(`${head}VET INTE (the user doesn't know) · ${thoughtsText}.${reminder}`, details);
+	if (parts === null) return ok(`${head}VET INTE (the user doesn't know) · ${thoughtsText}.${feedbackCall(false)}`, details);
 	const keyText = (i: number) => {
 		const spec = keys[i]!.spec;
 		return spec.type === "text" ? spec.key : keys[i]!.display;
 	};
 	const pending = parts.map((x, i) => (x.answer !== null && x.checked_by === null ? i + 1 : 0)).filter((n) => n > 0);
-	const judgeCall = `call judge_exercise("${attemptId}", parts: [{part, correct, note}]) now`;
 
 	if (!multi) {
 		const x = parts[0]!;
 		const given = `answered "${x.answer ?? ""}"`;
-		if (x.checked_by !== null) return ok(`${head}${given} · ${x.correct ? "RIGHT" : "WRONG"} (SymPy: ${x.note}) · ${thoughtsText}.${reminder}`, details);
-		if (runKind === "drill") {
-			return ok(
-				`${head}${given} · NEEDS_JUDGEMENT (${x.note}; key: ${keyText(0)}) · ${thoughtsText}.${feedbackCall(true)} The card shows "Rättas…" until then.`,
-				details,
-			);
-		}
-		awaitingJudgement.set(attemptId, { cardId, ui, base });
+		if (x.checked_by !== null) return ok(`${head}${given} · ${x.correct ? "RIGHT" : "WRONG"} (SymPy: ${x.note}) · ${thoughtsText}.${feedbackCall(false)}`, details);
 		return ok(
-			`${head}${given} · NEEDS_JUDGEMENT (${x.note}) · ${thoughtsText}. Judge part 1 strictly against its key (${keyText(0)}) and ${judgeCall}; the card shows "Rättas…" until then.`,
+			`${head}${given} · NEEDS_JUDGEMENT (${x.note}; key: ${keyText(0)}) · ${thoughtsText}.${feedbackCall(true)} The card shows "Rättas…" until then.`,
 			details,
 		);
 	}
@@ -650,14 +651,8 @@ export async function finishExercise(cardId: string, s: ExerciseState, answer: E
 		return `${name}${given} · NEEDS_JUDGEMENT (${x.note}; key: ${keyText(i)})`;
 	});
 	const out = [`${head}${overallText(parts)}`, ...lines, `· ${thoughtsText}`];
-	if (pending.length && runKind === "drill") {
-		out.push(`${feedbackCall(true).trim()} The card shows "Rättas…" on ${pending.length > 1 ? "those parts" : "that part"} until then.`);
-	} else if (pending.length) {
-		awaitingJudgement.set(attemptId, { cardId, ui, base });
-		out.push(
-			`Judge part${pending.length > 1 ? "s" : ""} ${pending.join(", ")} strictly against ${pending.length > 1 ? "their keys" : "its key"} and ${judgeCall}; the card shows "Rättas…" on ${pending.length > 1 ? "those parts" : "that part"} until then.`,
-		);
-	} else out.push(reminder.trim());
+	if (pending.length) out.push(`${feedbackCall(true).trim()} The card shows "Rättas…" on ${pending.length > 1 ? "those parts" : "that part"} until then.`);
+	else out.push(feedbackCall(false).trim());
 	return ok(out.join("\n"), details);
 }
 

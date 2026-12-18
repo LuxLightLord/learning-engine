@@ -258,8 +258,10 @@ type ToolResultMsg = Extract<AgentMsg, { role: "toolResult" }>;
 const STOPPED = "Stopped by the user before the card was answered.";
 const stoppedText = (kind: CardKind) => (kind === "follow_up" ? FOLLOW_UP_STOPPED : STOPPED);
 
-/** Run kinds whose cards must get give_feedback; the guard reminds the model once per card (D7). Phase 1: drill only. */
-const GUARDED_RUN_KINDS = new Set(["drill"]);
+/** Run kinds whose cards must get give_feedback; the guard reminds the model once per card (D7). */
+const GUARDED_RUN_KINDS = new Set(["drill", "teaching"]);
+/** The Teacher's buttons (D3): Testa mig starts förståelse, Fortsätt gives the next card. Shown as the grey system line. */
+const TEACH_PROMPT = { test: "Testa mig", continue: "Fortsätt" } as const;
 /** The guard's hidden message (D7): agent-facing, never shown in the chat. */
 const guardText = (attemptId: string) =>
 	`[Engine] No give_feedback for attempt [${attemptId}]. The user has seen no feedback on that card: call give_feedback now.`;
@@ -718,6 +720,9 @@ class Connection {
 				case "drill_next":
 					await this.drillNext(msg.difficulty);
 					break;
+				case "teach_next":
+					this.teachNext(msg.action);
+					break;
 				case "resume":
 					this.modelChoice = validModel(msg.model);
 					await this.resume(msg.chat, msg.agent);
@@ -802,7 +807,7 @@ class Connection {
 				this.send({ type: "error", message: (err as Error).message ?? String(err) });
 			}
 			// Let the UI leave the "running" state if the prompt never started a run.
-			if ((msg.type === "prompt" || msg.type === "drill_next" || msg.type === "mock_submit" || msg.type === "card_submit") && !this.isBusy()) this.send({ type: "done", aborted: false });
+			if ((msg.type === "prompt" || msg.type === "drill_next" || msg.type === "teach_next" || msg.type === "mock_submit" || msg.type === "card_submit") && !this.isBusy()) this.send({ type: "done", aborted: false });
 		}
 	}
 
@@ -990,6 +995,21 @@ class Connection {
 		}
 		if (this.isBusy()) throw new Error("The agent is still answering. Stop it or wait.");
 		const text = `Nästa uppgift · nivå: ${DIFFICULTY_SV[difficulty]}`;
+		this.ensureChat(text);
+		this.send({ type: "auto_prompt", text });
+		// Not awaited: card answers must keep flowing while the turn runs.
+		void this.run(text, []).catch((err) => {
+			this.send({ type: "error", message: (err as Error).message ?? String(err) });
+			this.send({ type: "done", aborted: false });
+		});
+	}
+
+	/** Teacher chats: Testa mig / Fortsätt (Plans/conversation-flow-plan.md 2.1). Only when idle; the server sends the fixed prompt. */
+	private teachNext(action: keyof typeof TEACH_PROMPT): void {
+		if (!this.session || this.agentName !== SEED_AGENT.teach) throw new Error("Testa mig / Fortsätt only work in a Teacher chat.");
+		if (this.isBusy()) throw new Error("The agent is still answering. Stop it or wait.");
+		const text = Object.hasOwn(TEACH_PROMPT, action) ? TEACH_PROMPT[action] : undefined;
+		if (!text) throw new Error(`Unknown action "${String(action)}".`);
 		this.ensureChat(text);
 		this.send({ type: "auto_prompt", text });
 		// Not awaited: card answers must keep flowing while the turn runs.

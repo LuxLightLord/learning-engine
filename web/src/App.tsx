@@ -39,6 +39,9 @@ const START_DRILL_TOOL = "start_drill";
 const COMPLETE_ITEM_TOOL = "complete_item";
 /** start_teaching with details.tenta_ready: the Till tentan box (a resumed run whose items are all done). */
 const START_TEACHING_TOOL = "start_teaching";
+/** start_teaching / set_lesson_plan with details.active_item: the Teacher's Testa mig button (Plans/conversation-flow-plan.md 2.2). */
+const SET_LESSON_PLAN_TOOL = "set_lesson_plan";
+const TEACHER_AGENT = "Teacher";
 /** Grader (Plans/grader.md): result card, mock card, summary box. */
 const GRADE_TOOL = "grade_problem";
 /** Memorera hand-in (Plans/memorera.md): the same result card; the card pane reads its details. */
@@ -106,6 +109,45 @@ function currentDrill(items: ChatItem[]): DrillInfo | undefined {
 	return drill;
 }
 
+/**
+ * Testa mig: after the last divider there is an OK start_teaching / set_lesson_plan with an active item, and no card
+ * (MCQ / exercise) and no item end (complete_item) after it.
+ */
+function testMeReady(items: ChatItem[]): boolean {
+	let ready = false;
+	for (const it of items) {
+		if (it.role === "divider") ready = false;
+		if (it.role !== "assistant") continue;
+		for (const p of it.parts) {
+			if (p.kind === "mcq" || p.kind === "exercise") ready = false;
+			else if (p.kind === "tool" && p.status === "ok") {
+				if ((p.name === START_TEACHING_TOOL || p.name === SET_LESSON_PLAN_TOOL) && (p.details as { active_item?: unknown } | undefined)?.active_item) ready = true;
+				else if (p.name === COMPLETE_ITEM_TOOL) ready = false;
+			}
+		}
+	}
+	return ready;
+}
+
+/**
+ * Fortsätt: the latest feedback box of a teaching attempt (continue_button), if nothing card-like (a card, another
+ * feedback box, an item-done box, a divider) comes after it. Index of its chat item and its id.
+ */
+function latestContinue(items: ChatItem[]): { index: number; id: string } | undefined {
+	for (let i = items.length - 1; i >= 0; i--) {
+		const it = items[i]!;
+		if (it.role === "divider") return undefined;
+		if (it.role !== "assistant") continue;
+		for (let j = it.parts.length - 1; j >= 0; j--) {
+			const p = it.parts[j]!;
+			if (p.kind === "feedback") return p.continue_button ? { index: i, id: p.id } : undefined;
+			if (p.kind === "mcq" || p.kind === "exercise" || p.kind === "written") return undefined;
+			if (p.kind === "tool" && p.name === COMPLETE_ITEM_TOOL && p.status === "ok") return undefined;
+		}
+	}
+	return undefined;
+}
+
 /** A feedback box's follow-up question is waiting for the answer (Nästa uppgift skips it). */
 function followUpWaiting(items: ChatItem[]): boolean {
 	return items.some((it) => it.role === "assistant" && it.parts.some((p) => p.kind === "feedback" && p.follow_up?.state === "waiting"));
@@ -120,6 +162,8 @@ interface ItemHandlers {
 	onWrittenAnswer: (id: string, answer: WrittenAnswer) => void;
 	/** A feedback box's follow-up: the answer, or null = Hoppa över. */
 	onFollowUpAnswer: (id: string, text: string | null) => void;
+	/** Teacher: Testa mig / Fortsätt. */
+	onTeachNext: (action: "test" | "continue") => void;
 	onMockSubmit: (runId: string, problems: { number: number; images: ImageAttachment[] }[], text: string) => void;
 	requestPhoneToken: RequestPhoneToken;
 	subscribePhone: SubscribePhone;
@@ -263,7 +307,20 @@ function TentaReadyBox({ part, active, onSwitch }: { part: Extract<Part, { kind:
  * Memoized: only items whose object (or handlers) changed re-render, not the whole history on each keystroke.
  * activeDone: the tool call id of the item-done box whose buttons are active (only passed to the item holding it).
  */
-const Item = memo(function Item({ item, h, activeDone, superseded }: { item: ChatItem; h: ItemHandlers; activeDone?: string; superseded?: string }) {
+const Item = memo(function Item({
+	item,
+	h,
+	activeDone,
+	continueBox,
+	superseded,
+}: {
+	item: ChatItem;
+	h: ItemHandlers;
+	activeDone?: string;
+	/** The feedback box that shows Fortsätt (only passed to the item holding it); enabled when idle. */
+	continueBox?: { id: string; enabled: boolean };
+	superseded?: string;
+}) {
 	switch (item.role) {
 		case "user":
 			return (
@@ -305,7 +362,13 @@ const Item = memo(function Item({ item, h, activeDone, superseded }: { item: Cha
 						) : p.kind === "exercise" ? (
 							<ExerciseCard key={i} part={p} onAnswer={h.onExerciseAnswer} requestPreview={h.requestPreview} />
 						) : p.kind === "feedback" ? (
-							<FeedbackBlock key={i} part={p} onAnswer={h.onFollowUpAnswer} />
+							<FeedbackBlock
+								key={i}
+								part={p}
+								onAnswer={h.onFollowUpAnswer}
+								onContinue={continueBox?.id === p.id ? () => h.onTeachNext("continue") : undefined}
+								continueActive={continueBox?.id === p.id && continueBox.enabled}
+							/>
 						) : p.kind === "written" ? (
 							<WrittenCard key={i} part={p} onAnswer={h.onWrittenAnswer} requestToken={h.requestPhoneToken} subscribePhone={h.subscribePhone} />
 						) : (p.name === GRADE_TOOL || p.name === GRADE_CARD_TOOL) && p.status === "ok" && p.details ? (
@@ -522,7 +585,7 @@ export function App({ page = "main" }: { page?: Page }) {
 		[engineSwitchTo],
 	);
 	// Stable across keystrokes so the memoized Items don't re-render.
-	const { answerMcq, answerExercise, answerWritten, followUpAnswer, mockSubmit, requestPhoneToken, subscribePhone, requestPreview } = e;
+	const { answerMcq, answerExercise, answerWritten, followUpAnswer, teachNext, mockSubmit, requestPhoneToken, subscribePhone, requestPreview } = e;
 	/** Memorera "Lämna in för rättning": a fresh Grader chat in this tab. */
 	const engineCardSubmit = e.cardSubmit;
 	const cardSubmit = useCallback(
@@ -549,6 +612,10 @@ export function App({ page = "main" }: { page?: Page }) {
 			onExerciseAnswer: answerExercise,
 			onWrittenAnswer: answerWritten,
 			onFollowUpAnswer: followUpAnswer,
+			onTeachNext: (action: "test" | "continue") => {
+				pinned.current = true;
+				teachNext(action);
+			},
 			onMockSubmit: mockSubmit,
 			requestPhoneToken,
 			subscribePhone,
@@ -557,7 +624,7 @@ export function App({ page = "main" }: { page?: Page }) {
 			onSwitch: switchTo,
 			onPrototypeAction,
 		}),
-		[answerMcq, answerExercise, answerWritten, followUpAnswer, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo, onPrototypeAction],
+		[answerMcq, answerExercise, answerWritten, followUpAnswer, teachNext, mockSubmit, requestPhoneToken, subscribePhone, requestPreview, startSeeded, switchTo, onPrototypeAction],
 	);
 	const doneBox = useMemo(() => latestActionBox(items), [items]);
 	const superseded = useMemo(() => supersededGradings(items), [items]);
@@ -572,6 +639,10 @@ export function App({ page = "main" }: { page?: Page }) {
 		[subscribePhone],
 	);
 	const doneActive = doneBox && !running && connected ? doneBox : undefined;
+	const isTeacher = agent?.agent === TEACHER_AGENT;
+	const continueBox = useMemo(() => (isTeacher ? latestContinue(items) : undefined), [isTeacher, items]);
+	const continueEnabled = !running && connected;
+	const showTestMe = useMemo(() => isTeacher && testMeReady(items), [isTeacher, items]) && !running && connected;
 
 	const pickerOptions = agent && !agents.includes(agent.agent) ? [agent.agent, ...agents] : agents;
 
@@ -674,8 +745,22 @@ export function App({ page = "main" }: { page?: Page }) {
 						<main ref={scroller} onScroll={onChatScroll}>
 							<div ref={content} className="chat-content">
 								{items.map((item, i) => (
-									<Item key={i} item={item} h={handlers} activeDone={doneActive?.index === i ? doneActive.id : undefined} superseded={superseded.get(i)} />
+									<Item
+										key={i}
+										item={item}
+										h={handlers}
+										activeDone={doneActive?.index === i ? doneActive.id : undefined}
+										continueBox={continueBox?.index === i ? { id: continueBox.id, enabled: continueEnabled } : undefined}
+										superseded={superseded.get(i)}
+									/>
 								))}
+								{showTestMe && (
+									<div className="teach-actions">
+										<button className="send" onClick={() => handlers.onTeachNext("test")}>
+											Testa mig
+										</button>
+									</div>
+								)}
 								{running && <div className="working">{e.modelChoice === "puppet" ? "väntar på puppet…" : "…"}</div>}
 							</div>
 							{!atBottom && (

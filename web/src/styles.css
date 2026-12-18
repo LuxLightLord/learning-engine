@@ -415,3 +415,4 @@ header .model-choice { font-size: 0.85em; color: var(--muted); }
 .feedback-follow-answer { margin-top: 4px; padding: 4px 10px; border-left: 2px solid #555; color: var(--text); }
 .feedback-follow-closed { color: var(--muted); font-size: 0.9em; margin-top: 4px; }
 .drill-reason { color: var(--muted); font-size: 0.85em; margin: -4px 0 8px; }
+.teach-actions { margin: 4px 0 10px; }
