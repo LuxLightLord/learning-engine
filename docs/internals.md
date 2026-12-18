@@ -29,7 +29,9 @@ server/   Node + TypeScript (Express + ws, pi SDK)
   src/events.ts          graph_changed notifications
   src/uploads.ts         register_upload;  src/uploadRoute.ts  POST /api/upload
   src/agentSession.ts    pi session from an agent definition
-  src/ws.ts              WebSocket protocol (types in src/protocol.ts)
+  src/ws.ts              WebSocket: one Viewer per tab, routes chat messages (types in src/protocol.ts)
+  src/chats/             saved chats (store), saved cards (cards), ChatRuntime = one open chat shared by
+                         its tabs (runtime), the open runtimes (registry)
 web/      React + Vite UI: course graph (@xyflow/react + dagre) + node panel, chat (Markdown + KaTeX,
           images/PDFs, tool activity, agent picker, jobs panel, MCQ and exercise cards, summary boxes)
 sympy/    Python/SymPy answer checker (checker.py, JSON lines over stdin/stdout)

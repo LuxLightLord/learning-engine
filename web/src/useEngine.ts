@@ -310,6 +310,8 @@ function reduceItems(items: ChatItem[], msg: ServerMessage): ChatItem[] {
 			const { type: _t, ...block } = msg;
 			return updateTurn(items, (parts) => [...parts, { kind: "prototype", ...block }]);
 		}
+		case "chat_event":
+			return applyClientEvent(items, msg.event);
 		default:
 			return items;
 	}
@@ -338,28 +340,59 @@ function abortOpenCards(items: ChatItem[], keep: ReadonlySet<string> = new Set()
 }
 
 /**
- * Rebuild a resumed chat from its saved transcript. restored: open cards the server restored (Plans/card-restore.md §E):
- * they stay open, every other open card is aborted, and no notice is added.
+ * One transcript event (replay) or chat_event (live, from another tab or the server's answer): a user bubble, or a card
+ * answer shown as sent. The answer replaces an optimistic "sent" answer (the server's is authoritative); a follow-up
+ * answer marks the box as sending (its state comes from feedback_update).
  */
-function replayHistory(events: ChatEvent[], interrupted: boolean, restored: string[] = []): ChatItem[] {
-	let items: ChatItem[] = [];
-	for (const ev of events) {
-		if (ev.kind === "server") items = reduceItems(items, ev.msg);
-		else if (ev.kind === "user") items = [...items, { role: "user", text: ev.text, images: ev.images, files: ev.files }];
-		else if (ev.kind === "mcq_answer") {
+function applyClientEvent(items: ChatItem[], ev: ChatEvent): ChatItem[] {
+	switch (ev.kind) {
+		case "server":
+			return reduceItems(items, ev.msg);
+		case "user":
+			return [...items, { role: "user", text: ev.text, images: ev.images, files: ev.files }];
+		case "mcq_answer": {
 			const answer = ev.answer;
-			items = updateMcq(items, ev.id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p));
-		} else if (ev.kind === "follow_up_answer") {
-			// The box's state comes from feedback_update.
-		} else if (ev.kind === "written_answer") {
-			const answer = ev.answer;
-			items = updateWritten(items, ev.id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p));
-		} else {
-			const answer = ev.answer;
-			items = updateExercise(items, ev.id, (p) => (p.status === "open" ? { ...p, status: "sent", answer } : p));
+			return updateMcq(items, ev.id, (p) => (p.status === "open" || p.status === "sent" ? { ...p, status: "sent", answer } : p));
 		}
+		case "exercise_answer": {
+			const answer = ev.answer;
+			return updateExercise(items, ev.id, (p) => (p.status === "open" || p.status === "sent" ? { ...p, status: "sent", answer } : p));
+		}
+		case "written_answer": {
+			const answer = ev.answer;
+			return updateWritten(items, ev.id, (p) => (p.status === "open" || p.status === "sent" ? { ...p, status: "sent", answer } : p));
+		}
+		case "follow_up_answer":
+			return updateFeedback(items, ev.id, (p) => (p.follow_up?.state === "waiting" ? { ...p, sent: true } : p));
 	}
-	if (interrupted && restored.length) items = abortOpenCards(items, new Set(restored));
+}
+
+/** Joined a running chat: open cards the server doesn't have open any more can't be answered (answered ones stay sent). */
+function closeStaleCards(items: ChatItem[], open: ReadonlySet<string>): ChatItem[] {
+	return items.map((x) =>
+		x.role === "assistant"
+			? {
+					...x,
+					parts: x.parts.map((p): Part => {
+						if (p.kind === "feedback") return open.has(p.id) || p.sent ? p : abortFollowUp(p);
+						if ((p.kind === "mcq" || p.kind === "exercise" || p.kind === "written") && p.status === "open" && !open.has(p.id)) return { ...p, status: "aborted" as const };
+						return p;
+					}),
+				}
+			: x,
+	);
+}
+
+/**
+ * Rebuild a resumed chat from its saved transcript. restored: open cards the server restored (Plans/card-restore.md §E):
+ * they stay open, every other open card is aborted, and no notice is added. running: the chat's turn is live (another
+ * tab or the background): the cards in restored stay open, no notice.
+ */
+function replayHistory(events: ChatEvent[], interrupted: boolean, restored: string[] = [], running = false): ChatItem[] {
+	let items: ChatItem[] = [];
+	for (const ev of events) items = applyClientEvent(items, ev);
+	if (running) items = closeStaleCards(items, new Set(restored));
+	else if (interrupted && restored.length) items = abortOpenCards(items, new Set(restored));
 	else if (interrupted) items = [...abortOpenCards(items), { role: "notice", text: INTERRUPTED_NOTICE }];
 	return items;
 }
@@ -465,17 +498,23 @@ export function useEngine(page: Page = "main") {
 					setRunning(true);
 					break;
 				case "history":
-					setItems(replayHistory(msg.events, msg.interrupted, msg.restored));
-					// Restored cards: the turn is still running (Stop shown, input locked) until its done.
-					setRunning(msg.interrupted && !!msg.restored?.length);
+					setItems(replayHistory(msg.events, msg.interrupted, msg.restored, msg.running));
+					// Restored cards or a live turn: the turn is still running (Stop shown, input locked) until its done.
+					setRunning(!!msg.running || (msg.interrupted && !!msg.restored?.length));
+					break;
+				case "chat_event":
+					// Another tab's message starts a turn.
+					if (msg.event.kind === "user") setRunning(true);
+					break;
+				case "refused":
+					addToast(msg.text, "warning");
 					break;
 				case "chat_saved":
 					rememberChat(msg.chat_id);
 					break;
-				case "chat_taken_over":
 				case "chat_deleted":
 					rememberChat(null);
-					setItems(msg.type === "chat_taken_over" ? [{ role: "notice", text: "Chatten öppnades i en annan flik." }] : []);
+					setItems([]);
 					setRunning(false);
 					sendRaw({ type: "start", agent: wantedAgent.current, ...modelOpt() });
 					break;

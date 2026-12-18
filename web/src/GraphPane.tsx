@@ -29,15 +29,13 @@ interface Props {
 	/** Bumped on graph_changed. */
 	version: number;
 	connected: boolean;
-	/** A turn is running in the chat (starting asks for confirmation). */
-	running: boolean;
 	onStart: (seed: SessionSeed) => void;
 	/** Bumped to open the drill panel (agent picker → Driller); expands a collapsed pane. */
 	drillRequest: number;
 }
 
 /** Left pane: subject selector, course graph and the node side panel. Resizable and collapsible. */
-export function GraphPane({ version, connected, running, onStart, drillRequest }: Props) {
+export function GraphPane({ version, connected, onStart, drillRequest }: Props) {
 	const [subjects, setSubjects] = useState<{ code: string; name: string | null }[]>([]);
 	const [subject, setSubject] = useState<string | undefined>(stored(SUBJECT_KEY));
 	const [graph, setGraph] = useState<Graph | undefined>();
@@ -129,29 +127,26 @@ export function GraphPane({ version, connected, running, onStart, drillRequest }
 
 	const mock = useCallback(
 		(runId: string) => {
-			if (running && !window.confirm("En tur pågår i chatten. Avbryta den och starta en ny chatt?")) return;
 			setMockOpen(false);
 			onStart({ kind: "mock", grading_run_id: runId });
 		},
-		[running, onStart],
+		[onStart],
 	);
 
 	const start = useCallback(
 		(kind: TopicSeedKind, topic: string) => {
 			if (!subject) return;
-			if (running && !window.confirm("En tur pågår i chatten. Avbryta den och starta en ny chatt?")) return;
 			onStart({ kind, subject, topic });
 		},
-		[subject, running, onStart],
+		[subject, onStart],
 	);
 
 	const drill = useCallback(
 		(items: string[], difficulty: DrillDifficulty) => {
 			if (!subject || items.length === 0) return;
-			if (running && !window.confirm("En tur pågår i chatten. Avbryta den och starta en ny chatt?")) return;
 			onStart({ kind: "drill", subject, items, difficulty });
 		},
-		[subject, running, onStart],
+		[subject, onStart],
 	);
 
 	const markUndone = async (topic: string) => {

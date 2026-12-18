@@ -526,9 +526,8 @@ export function App({ page = "main" }: { page?: Page }) {
 		pinned.current = true;
 		e.switchAgent(name);
 	};
-	/** Reopen a saved chat from the Chattar panel; confirm when a turn is running. */
+	/** Reopen a saved chat from the Chattar panel (a running chat keeps running in the background). */
 	const openChat = (id: string) => {
-		if (running && !window.confirm("En tur pågår i chatten. Avbryta den och öppna en annan chatt?")) return;
 		pinned.current = true;
 		e.openChat(id);
 	};
@@ -571,14 +570,8 @@ export function App({ page = "main" }: { page?: Page }) {
 		void addFiles(ev.dataTransfer.files);
 	};
 
-	/** Seeded start (graph panel / summary box); confirm when a turn is running. */
-	const startSeeded = useCallback(
-		(seed: SessionSeed) => {
-			if (running && !window.confirm("En tur pågår i chatten. Avbryta den och starta en ny chatt?")) return;
-			startSeededNow(seed);
-		},
-		[running, startSeededNow],
-	);
+	/** Seeded start (graph panel / summary box); a running chat keeps running in the background. */
+	const startSeeded = startSeededNow;
 	/** Role switch within the chat (item-done box, drill bar). */
 	const engineSwitchTo = e.switchTo;
 	const switchTo = useCallback(
@@ -673,7 +666,7 @@ export function App({ page = "main" }: { page?: Page }) {
 					<select
 						value={agent?.agent ?? ""}
 						onChange={(ev) => switchAgent(ev.target.value)}
-						disabled={!connected || running}
+						disabled={!connected}
 						title="Agent (byte startar en ny chatt)"
 					>
 						{!agent && <option value="">…</option>}
@@ -743,7 +736,7 @@ export function App({ page = "main" }: { page?: Page }) {
 						subscribePhone={subscribePhone}
 					/>
 				) : (
-					<GraphPane version={e.graphVersion} connected={connected} running={running} onStart={startSeededNow} drillRequest={drillRequest} />
+					<GraphPane version={e.graphVersion} connected={connected} onStart={startSeededNow} drillRequest={drillRequest} />
 				)}
 				<div className="chat">
 					<IdleContext.Provider value={!running && connected}>

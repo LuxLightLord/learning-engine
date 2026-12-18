@@ -19,7 +19,7 @@ const WAIT_MS = 25_000;
 /** The puppet counts as listening this long after its last wait ended or reply came (the CLI's re-poll / reply→wait gap). */
 const LISTEN_GRACE_MS = 10_000;
 
-/** What a chat session tells the puppet (registered by ws.ts per pi session). */
+/** What a chat session tells the puppet (registered by chats/runtime.ts per pi session). */
 export interface PuppetSessionInfo {
 	agent: string;
 	chatId: () => string | null;
@@ -53,7 +53,7 @@ const sessions = new Map<string, PuppetSessionInfo>();
 const queue: PendingRequest[] = [];
 const waiters = new Set<(r: PuppetRequestView) => void>();
 let lastWaitEnded = 0;
-/** Prototype blocks of a reply, sent by ws.ts when the assistant message ends (responseId = request id). */
+/** Prototype blocks of a reply, sent by chats/runtime.ts when the assistant message ends (responseId = request id). */
 const prototypes = new Map<string, PrototypeBlock[]>();
 
 let registered = false;

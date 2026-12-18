@@ -3,8 +3,8 @@
  * (PHONE_PORT, default 5175) that ONLY serves GET/POST /p/:token: a tiny upload page and its multipart
  * upload. Everything else is 404; the main app stays on 127.0.0.1.
  *
- * Tokens are 128-bit random, bound to one connection (owner) and one target (composer, a tenta card's
- * problem, or a mock). They expire on submit/send, on chat change (revoked by the connection) or after
+ * Tokens are 128-bit random, bound to one viewer (a tab's socket: owner) and one target (composer, a tenta card's
+ * problem, or a mock). They expire on submit/send, on chat change (revoked by the viewer) or after
  * 30 min. Photos are downscaled (long side ≤ 1568 px, JPEG q 85) and pushed to the owner; nothing is
  * written to disk.
  */
@@ -72,6 +72,11 @@ export async function createPhoneToken(
 /** Revoke the owner's tokens (all, or those whose target matches). */
 export function revokePhoneTokens(owner: object, match?: (t: PhoneTarget) => boolean): void {
 	for (const [k, t] of tokens) if (t.owner === owner && (!match || match(t.target))) tokens.delete(k);
+}
+
+/** Revoke every owner's tokens whose target matches (a tenta card / mock handed in from any tab). */
+export function revokePhoneTokensWhere(match: (t: PhoneTarget) => boolean): void {
+	for (const [k, t] of tokens) if (match(t.target)) tokens.delete(k);
 }
 
 function live(token: string): TokenEntry | undefined {

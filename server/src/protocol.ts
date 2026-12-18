@@ -493,15 +493,22 @@ export type ServerMessage =
 	| { type: "auto_prompt"; text: string }
 	/**
 	 * Replay of a resumed chat's transcript. interrupted: the last turn never finished. restored: ids of the open cards
-	 * that were restored and can be answered (Plans/card-restore.md); they stay open, no notice.
+	 * that were restored and can be answered (Plans/card-restore.md); they stay open, no notice. running: the tab joined
+	 * a chat whose turn is live (Plans/chat-runtime-plan.md): restored then lists every open card, they stay open, the
+	 * tab shows Stop, and the live stream follows.
 	 */
-	| { type: "history"; events: ChatEvent[]; interrupted: boolean; restored?: string[] }
+	| { type: "history"; events: ChatEvent[]; interrupted: boolean; restored?: string[]; running?: boolean }
 	/** The chat got its files (first prompt): the client remembers the id for auto-resume. */
 	| { type: "chat_saved"; chat_id: string }
-	/** Another tab resumed this chat: this connection's chat was closed. */
-	| { type: "chat_taken_over" }
-	/** This connection's chat was deleted (Chattar panel). */
+	/** The tab's chat was deleted (Chattar panel): the tab starts a new chat. */
 	| { type: "chat_deleted" }
+	/**
+	 * A user message or card answer in the chat (the same event as in the transcript). A user message goes to the other
+	 * tabs of the chat (the sender shows it already); a card answer to all (the server's answer is authoritative).
+	 */
+	| { type: "chat_event"; event: ChatEvent }
+	/** This tab's action was refused because of the chat's state (another tab was first); a warning toast, never logged. */
+	| { type: "refused"; text: string }
 	| { type: "text_delta"; delta: string }
 	| { type: "thinking_delta"; delta: string }
 	| { type: "tool_start"; id: string; name: string; args: unknown }

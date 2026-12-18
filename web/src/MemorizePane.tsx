@@ -205,14 +205,12 @@ export function MemorizePane({
 
 	const submit = (images: ImageAttachment[]) => {
 		if (!card) return;
-		if (running && !window.confirm("En tur pågår i chatten. Avbryta den och lämna in kortet i en ny chatt?")) return;
 		setHandinFor(card.id);
 		onCardSubmit(card.id, images, cardSubmitText(card.item, card.prompt, card.id));
 	};
 
 	const fix = () => {
 		if (!card) return;
-		if (running && !window.confirm("En tur pågår i chatten. Avbryta den och starta en ny chatt om kortet?")) return;
 		onCardFix(card.id);
 	};
 

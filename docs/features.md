@@ -256,13 +256,21 @@ Chats are saved locally and survive a restart (design: `Plans/chat-persistence.m
   (prompt, model, tools) is re-read from the vault. **New chat**, an agent switch and a seeded start
   begin a fresh chat. A chat is saved from its first message on; empty chats are not saved.
 - **Open cards survive:** an open card (MCQ, exercise, tenta card) survives a restart or reload and can be
-  answered when the chat is reopened; the agent then continues its turn. Only Stop cancels it
-  (design: `Plans/card-restore.md`).
+  answered when the chat is reopened; the agent then continues its turn (design: `Plans/card-restore.md`).
+- **Leaving a chat never stops it** (design: `Plans/chat-runtime-plan.md`): New chat, opening another chat, a
+  graph start, the agent picker, a reload or closing the tab only move *that tab*. A working turn runs to its end
+  in the background, and a chat waiting on a card stays open until you answer it. The tab you leave gets a toast
+  "'<titel>' fortsätter i bakgrunden". **Only Stop (and deleting the chat) ends a turn.** Such a chat stays in
+  memory until its turn ends, Stop, or an Engine restart (then card-restore takes over).
 - **Interrupted turns:** if the Engine (or the page) stopped mid-turn without such a card, open cards show
   as aborted and a notice says the last turn was interrupted. Nothing is sent until you write.
 - **Chattar** (header): saved chats, newest first, filter by agent, search in titles, click to reopen.
   🗑 deletes a chat **permanently** (transcript + its pi session files).
-- The same chat open in two tabs: the newer tab takes over, the older one starts a new chat.
+- **The same chat in several tabs**, live: messages, card answers and the agent's output show up in every tab
+  that has the chat open, and Stop / the model choice act on the chat for all of them. **Everyone may act; the
+  first action counts.** A tab that comes second (e.g. answers a card that was already answered) gets a warning
+  toast ("Kortet besvarades redan i en annan flik." / "Agenten svarar redan (i en annan flik).") and nothing is
+  written to the chat. A new, empty chat is private to its tab until its first message.
 
 ## Graph review and reserved exams
 
