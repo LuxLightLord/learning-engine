@@ -81,12 +81,13 @@ function Move-Log([string]$log) {
 }
 
 function Load-Settings {
-	$s = [ordered]@{ devMode = $false; startWithWindows = $true }
+	$s = [ordered]@{ devMode = $false; startWithWindows = $true; openInBrowser = $true }
 	if (Test-Path $SettingsFile) {
 		try {
 			$j = Get-Content -LiteralPath $SettingsFile -Raw | ConvertFrom-Json
 			if ($null -ne $j.devMode) { $s.devMode = [bool]$j.devMode }
 			if ($null -ne $j.startWithWindows) { $s.startWithWindows = [bool]$j.startWithWindows }
+			if ($null -ne $j.openInBrowser) { $s.openInBrowser = [bool]$j.openInBrowser }
 		} catch { }
 	}
 	return $s
@@ -455,9 +456,11 @@ function Find-Browser {
 	return $null
 }
 
-# The installed PWA (its shortcut), else Chrome/Edge --app, else the default browser.
+# The default browser if the 'Öppna i webbläsare' setting is on; else the installed PWA (its shortcut),
+# else Chrome/Edge --app, else the default browser.
 function Open-Window($inst) {
 	$url = "http://127.0.0.1:$($inst.WebPort)/"
+	if ($Settings.openInBrowser) { Start-Process $url; return }
 	$lnk = Find-AppShortcut $inst.AppName
 	if ($lnk) { Start-Process -FilePath $lnk; return }
 	$browser = Find-Browser
@@ -593,6 +596,7 @@ $MiAuto = Add-Item $Menu 'Starta med Windows' {
 	Save-Settings
 	if ($Settings.startWithWindows) { New-Shortcut $StartupLnk '-Autostart' } elseif (Test-Path $StartupLnk) { Remove-Item -LiteralPath $StartupLnk -Force }
 }
+$MiBrowser = Add-Item $Menu 'Öppna i webbläsare' { $Settings.openInBrowser = -not $Settings.openInBrowser; Save-Settings }
 $MiLog = Add-Item $Menu 'Visa logg' { if (Test-Path $Main.Log) { Start-Process notepad.exe -ArgumentList ('"' + $Main.Log + '"') } }
 $MiSb = Add-Item $Menu 'Sandbox ○' $null
 $MiSbStart = Add-Item $MiSb 'Starta' { Start-Sandbox }
@@ -630,6 +634,7 @@ function Update-Ui {
 	$MiCode.Enabled = -not $mainBusy
 	$MiDev.Checked = [bool]$Settings.devMode
 	$MiAuto.Checked = [bool]$Settings.startWithWindows
+	$MiBrowser.Checked = [bool]$Settings.openInBrowser
 
 	$sbOn = Test-SandboxConfigured
 	$MiSb.Visible = $sbOn

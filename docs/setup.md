@@ -39,20 +39,23 @@ server exits.
 ## Tray app (desktop and laptop)
 
 A tray icon (Windows PowerShell 5.1, nothing to install) that runs the Engine without a console, by default with
-Windows, and opens the UI as an app window (`Plans/desktop-app-plan.md` in the vault).
+Windows, and opens the UI in the browser or as an app window (`Plans/desktop-app-plan.md` and
+`Plans/open-in-browser-plan.md` in the vault).
 
 **Install (once per machine):** `powershell -ExecutionPolicy Bypass -File tray\install.ps1` in `Engine/`. It creates
 the Start menu shortcut **Learning Engine (start)** (starts the tray if needed and opens the app) and the Startup
 shortcut (tray menu *Starta med Windows*, on by default). `tray\uninstall.ps1` removes both. Settings per machine:
-`tray/settings.json` (gitignored: `devMode`, `startWithWindows`).
+`tray/settings.json` (gitignored: `devMode`, `startWithWindows`, `openInBrowser`).
 
-**The app window (once per machine):** with the Engine running, open http://127.0.0.1:5173 in Chrome or Edge →
-*Install app* (the install icon in the address bar). The tray's *Öppna* then opens the installed app; without it,
-Chrome/Edge `--app`, else the default browser. The sandbox (http://127.0.0.1:5183) installs as its own orange app,
+**Browser tab or app window:** with *Öppna i webbläsare* checked (the default), the tray's *Öppna* (also the
+double-click, the Start menu shortcut and Sandbox ▸ Öppna) opens the UI in a tab in the Windows default browser.
+Unchecked, it opens the installed app, without it Chrome/Edge `--app`, else the default browser. To install the app
+(once per machine, only needed for the app window): with the Engine running, open http://127.0.0.1:5173 in Chrome or
+Edge → *Install app* (the install icon in the address bar). The sandbox (http://127.0.0.1:5183) installs as its own orange app,
 **Learning Engine SANDBOX**.
 
 **The menu:** Öppna (also a double-click) · Starta / Stoppa / Starta om · *Kod ändrad: Starta om* · Dev-läge ·
-Starta med Windows · Visa logg · Sandbox ● / ○ ▸ (Starta, Stoppa, Öppna, Snapshot, Reset ▸ Clean / `exp/*`; only
+Starta med Windows · Öppna i webbläsare · Visa logg · Sandbox ● / ○ ▸ (Starta, Stoppa, Öppna, Snapshot, Reset ▸ Clean / `exp/*`; only
 where `.env.sandbox` exists) · Avsluta. Icon: grey = stopped, yellow = starting / stopping / vault syncing or vault
 warning, green = running, red = error (with a notification). A blue dot = the code changed since the Engine started.
 

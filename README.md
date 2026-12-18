@@ -102,7 +102,7 @@ Windows paths. See [docs/setup.md](docs/setup.md). Feature reference: [docs/feat
 internals (layout, agent definitions): [docs/internals.md](docs/internals.md).
 
 Day to day it runs from a **tray app** (`tray/`, PowerShell, nothing to install): it starts the Engine without a
-console (by default with Windows), serves a prebuilt web UI that opens as an installed app window (PWA), shows
+console (by default with Windows), serves a prebuilt web UI that opens in the browser (or, optionally, as an installed app window, PWA), shows
 "Kod ändrad: Starta om" when the code changes, and has a Sandbox submenu. See
 [docs/setup.md → Tray app](docs/setup.md#tray-app-desktop-and-laptop).
 
